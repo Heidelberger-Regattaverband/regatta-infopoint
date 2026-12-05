@@ -1172,18 +1172,22 @@ for (const [name, channel] of [
   });
 }
 
-function loadComponentForCleanup() {
+function loadComponent(options = {}) {
   class ResourceBundle {}
+  const bundle = options.bundle ?? new ResourceBundle();
   class UIComponent {
     init() {}
     getModel() {
-      return { getResourceBundle: () => new ResourceBundle() };
+      return { getResourceBundle: () => bundle };
     }
     setModel() {
       return this;
     }
     getRouter() {
-      return { initialize() {} };
+      return { initialize: () => options.onInitialize?.(this) };
+    }
+    isDestroyed() {
+      return false;
     }
     exit() {
       this.baseExitCalls = (this.baseExitCalls ?? 0) + 1;
@@ -1207,7 +1211,7 @@ function loadComponentForCleanup() {
         if (id === "sap/ui/core/IconPool") return { registerFont() {} };
         if (id === "./controller/HeatsTable.controller") return { HEAT_MODEL: "heat", HEAT_NAV_MODEL: "heatNav" };
         if (id === "./controller/RacesTable.controller") return { RACE_MODEL: "race", RACE_NAV_MODEL: "raceNav" };
-        if (id === "./model/Formatter") return { init() {} };
+        if (id === "./model/Formatter") return { init: (bundle) => options.onFormatterInit?.(bundle) };
         throw new Error(`Unmocked component dependency: ${id}`);
       },
       sap: { ui: { require: { toUrl: (path) => path } } },
@@ -1221,7 +1225,7 @@ function loadComponentForCleanup() {
 }
 
 test("component destruction detaches its unload handler and preserves other live component instances", async () => {
-  const Component = loadComponentForCleanup();
+  const Component = loadComponent();
   const first = new Component();
   const second = new Component();
   // Exercise initialization and cleanup without starting unrelated backend requests.
@@ -1244,6 +1248,92 @@ test("component destruction detaches its unload handler and preserves other live
   assert.equal(browserListeners.get("beforeunload").has(secondHandler), false);
   first.exit(); // Repeated removal must not affect another instance or require a retained callback.
   await setImmediate();
+});
+
+test("i18n loads asynchronously and routing waits for the cached bundle and formatter initialization", async () => {
+  const manifest = JSON.parse(readFileSync(new URL("../webapp/manifest.json", import.meta.url), "utf8"));
+  assert.equal(manifest["sap.ui5"].models.i18n.settings.async, true);
+  let resolve;
+  const bundle = new Promise((done) => {
+    resolve = done;
+  });
+  const resolved = { getText: (key) => key };
+  const steps = [];
+  const Component = loadComponent({
+    bundle,
+    onFormatterInit: (value) => {
+      assert.equal(value, resolved);
+      steps.push("formatter");
+    },
+    onInitialize: (component) => {
+      assert.equal(component.getResourceBundle(), resolved);
+      steps.push("router");
+    }
+  });
+  const component = new Component();
+  component.bootstrap = async () => {
+    steps.push("backend");
+  };
+  assert.equal(component.init(), undefined, "the UI5 lifecycle hook must stay synchronous");
+  assert.deepEqual(steps, ["backend"]);
+  resolve(resolved);
+  await setImmediate();
+  assert.deepEqual(steps, ["backend", "formatter", "router"]);
+  component.exit();
+});
+
+test("an already loaded resource bundle also initializes routing exactly once", async () => {
+  let starts = 0;
+  const Component = loadComponent({
+    onInitialize: () => {
+      starts++;
+    }
+  });
+  const component = new Component();
+  component.bootstrap = async () => {};
+  assert.equal(component.init(), undefined);
+  await setImmediate();
+  assert.equal(starts, 1);
+  component.exit();
+});
+
+test("a resource-bundle rejection is handled without starting untranslated routes", async () => {
+  let starts = 0;
+  const error = new Error("Synthetic i18n failure");
+  const Component = loadComponent({
+    bundle: Promise.reject(error),
+    onInitialize: () => {
+      starts++;
+    }
+  });
+  const component = new Component();
+  component.bootstrap = async () => {};
+  assert.equal(component.init(), undefined);
+  await setImmediate();
+  assert.equal(starts, 0);
+  assert.ok(errors.some(([context, value]) => context === "Failed to load i18n resource bundle" && value === error));
+  component.exit();
+});
+
+test("resource-bundle completion does not start routing after component destruction", async () => {
+  let resolve;
+  const bundle = new Promise((done) => {
+    resolve = done;
+  });
+  const steps = [];
+  const Component = loadComponent({
+    bundle,
+    onFormatterInit: () => steps.push("formatter"),
+    onInitialize: () => steps.push("router")
+  });
+  const component = new Component();
+  component.bootstrap = async () => {};
+  component.init();
+  component.exit();
+  component.isDestroyed = () => true;
+  resolve({ getText: (key) => key });
+  await setImmediate();
+  assert.deepEqual(steps, []);
 });
 
 test("heat route arguments are consumed synchronously, before a pooled event is cleared", async () => {

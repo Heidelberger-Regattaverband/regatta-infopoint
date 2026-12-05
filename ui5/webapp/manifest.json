@@ -46,6 +46,7 @@
       "i18n": {
         "type": "sap.ui.model.resource.ResourceModel",
         "settings": {
+          "async": true,
           "bundleName": "de.regatta_hd.infoportal.i18n.i18n",
           "supportedLocales": ["de", "en"],
           "fallbackLocale": "de"

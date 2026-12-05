@@ -1,4 +1,4 @@
-import ResourceBundle from "sap/base/i18n/ResourceBundle";
+import type ResourceBundle from "sap/base/i18n/ResourceBundle";
 import Device from "sap/ui/Device";
 import IconPool from "sap/ui/core/IconPool";
 import UIComponent from "sap/ui/core/UIComponent";
@@ -68,8 +68,8 @@ export default class Component extends UIComponent {
   }
 
   /**
-   * Registers models before the first route match, then starts routing and background data bootstrap.
-   * Localization and backend failures are logged without blocking the navigable shell.
+   * Registers models and starts backend bootstrap, then initializes routing after translations are ready.
+   * The hook remains synchronous; localization and backend failures are logged.
    */
   init(): void {
     super.init();
@@ -99,44 +99,27 @@ export default class Component extends UIComponent {
     super.setModel(new JSONModel({ ...initialNavigationData }), RacesTableController.RACE_NAV_MODEL);
     super.setModel(new JSONModel({ ...initialNavigationData }), HeatsTableController.HEAT_NAV_MODEL);
 
-    // 2. Initialize the router as early as possible — *immediately* after
-    //    all view-bindable models are registered. This is the earliest
-    //    correct point: the static models above are needed by the first
-    //    matched view, while everything below (icon-font registration,
-    //    i18n bundle resolution, the `beforeunload` listener, and the async
-    //    backend fetches in `bootstrap()`) is independent of routing and
-    //    can run concurrently with — or after — the first paint.
-    super.getRouter().initialize();
-
-    // 3. Side-effects that do not need to precede the first route match.
-
     // Register the SAP TNT icon font once, at component start-up.
     Component.registerIconFonts();
 
-    // Resolve the i18n resource bundle (sync or async, depending on UI5
-    // config), cache it and inject it into the Formatter so static
-    // formatter methods can localise without performing a second
-    // (synchronous!) bundle load. Until the bundle is available, the
-    // Formatter falls back to returning the i18n key — matching the
-    // behaviour of UI5's `{i18n>...}` bindings before bundle resolution.
-
+    // Cache the asynchronously loaded bundle before routing creates controllers and runs formatters.
+    // Promise.resolve also accepts an already loaded bundle without changing the synchronous lifecycle hook.
     const bundle: ResourceBundle | Promise<ResourceBundle> = (
       super.getModel("i18n") as ResourceModel
     ).getResourceBundle();
-    if (bundle instanceof ResourceBundle) {
-      this.resourceBundle = bundle;
-      Formatter.init(bundle);
-    } else {
-      bundle.then(
-        (resolved: ResourceBundle) => {
-          this.resourceBundle = resolved;
-          Formatter.init(resolved);
-        },
-        (err: unknown) => {
-          console.error("Failed to load i18n resource bundle", err as Error);
+    void Promise.resolve(bundle).then(
+      (resolved: ResourceBundle) => {
+        if (this.isDestroyed()) {
+          return;
         }
-      );
-    }
+        this.resourceBundle = resolved;
+        Formatter.init(resolved);
+        super.getRouter().initialize();
+      },
+      (err: unknown) => {
+        console.error("Failed to load i18n resource bundle", err as Error);
+      }
+    );
 
     this.beforeUnloadListener = (event: BeforeUnloadEvent) => {
       // Cancel the event as stated by the standard.
@@ -144,8 +127,7 @@ export default class Component extends UIComponent {
     };
     globalThis.addEventListener("beforeunload", this.beforeUnloadListener);
 
-    // 4. Bootstrap async data in the background. Errors are logged but
-    //    cannot block the navigable shell from rendering.
+    // Bootstrap backend data in parallel; routing waits for i18n, not for backend availability.
     void this.bootstrap();
   }
 
@@ -159,14 +141,10 @@ export default class Component extends UIComponent {
   }
 
   /**
-   * Performs the asynchronous component bootstrap (runs in the background
-   * after the router is already initialized):
-   * loads regatta + filters in parallel and registers them as
-   * component-scoped models.
+   * Loads regatta and filters in parallel and registers them as component-scoped models.
+   * Runs in the background independently of translation loading and router initialization.
    *
-   * Errors at any step are logged. The router is **not** started here — it
-   * was already initialized synchronously by {@link init}, so the user gets
-   * a navigable shell regardless of backend availability.
+   * Errors are logged. Routing waits only for the translations resolved by {@link init}, not for these requests.
    *
    * @returns A promise resolving after both models are registered, or after a loading failure has been logged.
    */
@@ -201,7 +179,7 @@ export default class Component extends UIComponent {
 
   /**
    * Returns the resource bundle cached during initialization.
-   * Callers rely on the bundle having resolved; async bundle loading does not delay router initialization.
+   * Routing starts only after this bundle is cached, so route-created controllers can translate immediately.
    *
    * @returns The shared localization bundle; it may still be unset at runtime before async loading completes.
    */
