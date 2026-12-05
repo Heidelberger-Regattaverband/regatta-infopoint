@@ -3,7 +3,11 @@ import $ from "jquery";
 import { LatLng } from "leaflet";
 import Button from "sap/m/Button";
 import MessageToast from "sap/m/MessageToast";
+import MessageStrip from "sap/m/MessageStrip";
+import type Page from "sap/m/Page";
 import EventBus from "sap/ui/core/EventBus";
+import InvisibleMessage from "sap/ui/core/InvisibleMessage";
+import { InvisibleMessageMode } from "sap/ui/core/library";
 import Controller from "sap/ui/core/mvc/Controller";
 import View from "sap/ui/core/mvc/View";
 import History from "sap/ui/core/routing/History";
@@ -18,6 +22,9 @@ import { Routes, type RouteName } from "../model/Routes";
  * @namespace de.regatta_hd.infoportal.controller
  */
 export default class BaseController extends Controller {
+  private readonly failedLoads = new Set<JSONModel>();
+  private loadErrorStrip?: MessageStrip;
+
   /**
    * Shows a message toast with the result of a data update operation.
    *
@@ -162,7 +169,8 @@ export default class BaseController extends Controller {
   }
 
   /**
-   * Loads backend data into a model and logs request failures without rethrowing them.
+   * Loads backend data into a model and marks failed loads with persistent, view-local error feedback.
+   * A successful retry clears only this model's failure; other failed models keep the view marked unavailable/stale.
    *
    * @param model - Destination model updated by UI5's data loader.
    * @param url - Backend endpoint to request.
@@ -173,13 +181,45 @@ export default class BaseController extends Controller {
     button?.setBusy(true);
     try {
       await model.loadData(url);
+      this.setLoadError(model, false);
       return true;
     } catch (error: any) {
       const params: Model$RequestFailedEventParameters = error as Model$RequestFailedEventParameters;
       console.error((params.statusCode ?? "") + ": " + params.statusText);
+      this.setLoadError(model, true);
       return false;
     } finally {
       button?.setBusy(false);
+    }
+  }
+
+  /**
+   * Shows a persistent page banner when any of the view's data models failed to load, announcing its first appearance.
+   * The page owns the message strip, so normal view destruction also releases it.
+   *
+   * @param model - Data model whose failure is added or cleared; unrelated failures are retained.
+   * @param failed - Whether loading failed; `false` marks a successful load or retry.
+   */
+  protected setLoadError(model: JSONModel, failed: boolean): void {
+    const wasFailed = this.failedLoads.size > 0;
+    if (failed) {
+      this.failedLoads.add(model);
+    } else {
+      this.failedLoads.delete(model);
+    }
+    const view = this.getView();
+    const page = view && !view.isDestroyed() ? view.getContent()[0] : undefined;
+    if (!page?.isA("sap.m.Page")) {
+      return;
+    }
+    const hasFailures = this.failedLoads.size > 0;
+    if (hasFailures && !this.loadErrorStrip) {
+      this.loadErrorStrip = new MessageStrip({ text: "{i18n>msg.dataLoadFailed}", type: "Error", showIcon: true });
+      (page as Page).insertContent(this.loadErrorStrip, 0);
+    }
+    this.loadErrorStrip?.setVisible(hasFailures);
+    if (hasFailures && !wasFailed) {
+      InvisibleMessage.getInstance().announce(this.i18n("msg.dataLoadFailed"), InvisibleMessageMode.Polite);
     }
   }
 
