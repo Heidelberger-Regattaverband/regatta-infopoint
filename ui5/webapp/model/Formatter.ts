@@ -328,7 +328,7 @@ export default class Formatter {
   /**
    * Formats a crew label with position and athlete information.
    *
-   * @param crews - Crew members in display order; coxswains use `St` as their position label.
+   * @param crews - Crew members in display order; coxswains use a localized abbreviation as their position label.
    * @returns Formatted crew label
    */
   static crewLabel(crews?: Crew[]): string {
@@ -337,7 +337,7 @@ export default class Formatter {
     }
 
     const crewLabels: string[] = crews.map((crew: Crew) => {
-      const position: string = crew.cox ? "St" : crew.pos?.toString() || "";
+      const position: string = crew.cox ? Formatter.i18n("common.coxAbbr") : crew.pos?.toString() || "";
       return `${position}: ${Formatter.athleteLabel(crew.athlete)}`;
     });
 
@@ -367,7 +367,7 @@ export default class Formatter {
       }
     }
     if (entry.boatNumber) {
-      label += ` - Boot ${entry.boatNumber}`;
+      label += ` - ${Formatter.i18n("common.boat")} ${entry.boatNumber}`;
     }
 
     return label;
@@ -402,7 +402,7 @@ export default class Formatter {
   }
 
   /**
-   * Formats a date-time string using a German weekday abbreviation and UTC hours/minutes.
+   * Formats a date-time string using a localized weekday abbreviation and UTC hours/minutes.
    * Weekday and clock both use UTC, preserving the existing schedule-clock convention without a local-time shift.
    *
    * @param dateTime - ISO date-time string.
@@ -584,10 +584,10 @@ export default class Formatter {
    * Maps a group value number to its corresponding label.
    *
    * @param groupValue - Encoded age-group value from {@link GroupValue}.
-   * @returns The formatted group label (e.g., "AK A", "AK B")
+   * @returns The localized age-class prefix followed by the unchanged group code, or empty text for an unknown value.
    */
   private static groupValueLabel(groupValue: number): string {
-    const prefix: string = "AK ";
+    const prefix: string = `${Formatter.i18n("common.ageClassAbbr")} `;
 
     switch (groupValue) {
       case GroupValue.A:
@@ -634,28 +634,28 @@ export default class Formatter {
   }
 
   /**
-   * Returns a short German label for the weekday.
+   * Returns a localized short label for the weekday.
    *
    * @param weekday - Weekday number: 0 = Sunday through 6 = Saturday; 7 also maps to Sunday.
-   * @returns The short German label for the weekday
+   * @returns The localized weekday abbreviation, or empty text for an unsupported weekday number.
    */
   private static weekdayLabel(weekday: number): string {
     switch (weekday) {
       case 0:
       case 7:
-        return "So";
+        return Formatter.i18n("weekday.sunday.short");
       case 1:
-        return "Mo";
+        return Formatter.i18n("weekday.monday.short");
       case 2:
-        return "Di";
+        return Formatter.i18n("weekday.tuesday.short");
       case 3:
-        return "Mi";
+        return Formatter.i18n("weekday.wednesday.short");
       case 4:
-        return "Do";
+        return Formatter.i18n("weekday.thursday.short");
       case 5:
-        return "Fr";
+        return Formatter.i18n("weekday.friday.short");
       case 6:
-        return "Sa";
+        return Formatter.i18n("weekday.saturday.short");
       default:
         return "";
     }

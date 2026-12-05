@@ -90,10 +90,15 @@
     <Dialog id="notificationDialog" title="{i18n>notifications.dialog.title}">
       <content>
         <VBox class="sapUiSmallMargin">
-          <Label text="{i18n>common.title}" required="true" />
-          <Input id="titleInput" value="{dialog>/title}" placeholder="{i18n>notifications.dialog.title.placeholder}" />
+          <Label text="{i18n>common.title}" labelFor="titleInput" required="true" />
+          <Input
+            id="titleInput"
+            required="true"
+            value="{dialog>/title}"
+            placeholder="{i18n>notifications.dialog.title.placeholder}"
+          />
 
-          <Label text="{i18n>notifications.dialog.text.label}" />
+          <Label text="{i18n>notifications.dialog.text.label}" labelFor="textInput" />
           <TextArea
             id="textInput"
             value="{dialog>/text}"
@@ -102,7 +107,7 @@
             width="100%"
           />
 
-          <Label text="{i18n>notifications.dialog.priority.label}" />
+          <Label text="{i18n>notifications.dialog.priority.label}" labelFor="prioritySelect" />
           <Select id="prioritySelect" selectedKey="{dialog>/priority}">
             <core:Item key="0" text="{i18n>notifications.priority.none}" />
             <core:Item key="1" text="{i18n>notifications.priority.low}" />

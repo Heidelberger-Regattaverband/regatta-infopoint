@@ -121,7 +121,7 @@ export enum HeatState {
 /** Aquarius round codes: division, repechage, main race, forerun, semifinal, and final. */
 export type RoundCode = "A" | "H" | "R" | "V" | "S" | "F";
 
-/** Encoded age-group values mapped to display labels `AK A` through `AK J`. */
+/** Encoded age-group values displayed with a localized age-class prefix and group codes A through J. */
 export enum GroupValue {
   A = 0,
   B = 4,

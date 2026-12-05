@@ -189,9 +189,9 @@ export default class MapController extends BaseController {
         "OpenStreetMap.HOT": layerOsmHOT
       };
       const overlayMaps = {
-        "Regatta Orte": regattaLayer[0],
-        Vereine: clubsLayer[0],
-        "Entfernung 250km": this.getCircleLayerGroup()
+        [super.i18n("map.regattaLocations")]: regattaLayer[0],
+        [super.i18n("map.clubLocations")]: clubsLayer[0],
+        [super.i18n("map.distance", [250])]: this.getCircleLayerGroup()
       };
       const options: MapOptions = {
         doubleClickZoom: true,
@@ -259,11 +259,15 @@ export default class MapController extends BaseController {
     const posFinsih: LatLng = latLng(49.41160717484899, 8.678471999709972);
     const posStart1000m: LatLng = latLng(49.41216728849354, 8.692195935777665);
     const posStart1500m: LatLng = latLng(49.41322332864892, 8.700159951566343);
-    const mark1: Marker = marker(pos1).bindPopup(popup().setContent("Sattelplatz"));
-    const markOffice: Marker = marker(posOffice).bindPopup(popup().setContent("Regattabüro"));
-    const markFinish: Marker = marker(posFinsih).bindPopup(popup().setContent("Ziel"));
-    const markStart1000m: Marker = marker(posStart1000m).bindPopup(popup().setContent("Start 1000m"));
-    const markStart1500m: Marker = marker(posStart1500m).bindPopup(popup().setContent("Start 1500m"));
+    const mark1: Marker = marker(pos1).bindPopup(popup().setContent(super.i18n("map.boatArea")));
+    const markOffice: Marker = marker(posOffice).bindPopup(popup().setContent(super.i18n("map.regattaOffice")));
+    const markFinish: Marker = marker(posFinsih).bindPopup(popup().setContent(super.i18n("common.finish")));
+    const markStart1000m: Marker = marker(posStart1000m).bindPopup(
+      popup().setContent(`${super.i18n("common.start")} 1000m`)
+    );
+    const markStart1500m: Marker = marker(posStart1500m).bindPopup(
+      popup().setContent(`${super.i18n("common.start")} 1500m`)
+    );
     const layer: LayerGroup = layerGroup([mark1, markOffice, markFinish, markStart1000m, markStart1500m]);
     const bounds: LatLngBounds = latLngBounds([
       mark1.getLatLng(),

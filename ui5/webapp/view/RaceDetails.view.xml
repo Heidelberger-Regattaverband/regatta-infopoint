@@ -15,7 +15,7 @@
           type="Transparent"
           icon="sap-icon://close-command-field"
           press=".onFirstPress"
-          tooltip="First"
+          tooltip="{i18n>common.first}"
           enabled="{=!${raceNav>/isFirst}}"
           visible="{=!${raceNav>/disabled}}"
         />
@@ -23,7 +23,7 @@
           type="Transparent"
           icon="sap-icon://navigation-left-arrow"
           press=".onPreviousPress"
-          tooltip="Previous"
+          tooltip="{i18n>common.previous}"
           enabled="{=!${raceNav>/isFirst}}"
           visible="{=!${raceNav>/disabled}}"
         />
@@ -31,7 +31,7 @@
           type="Transparent"
           icon="sap-icon://navigation-right-arrow"
           press=".onNextPress"
-          tooltip="Next"
+          tooltip="{i18n>common.next}"
           enabled="{=!${raceNav>/isLast}}"
           visible="{=!${raceNav>/disabled}}"
         />
@@ -39,7 +39,7 @@
           type="Transparent"
           icon="sap-icon://open-command-field"
           press=".onLastPress"
-          tooltip="Last"
+          tooltip="{i18n>common.last}"
           enabled="{=!${raceNav>/isLast}}"
           visible="{=!${raceNav>/disabled}}"
         />

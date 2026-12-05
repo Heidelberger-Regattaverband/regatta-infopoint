@@ -60,7 +60,13 @@ const fakeLeaflet = {
     getLatLng: () => position,
     openPopup() {}
   }),
-  control: { layers: () => ({ addTo() {} }), scale: () => ({ addTo() {} }) },
+  control: {
+    layers: (_, overlays) => {
+      leafletState.overlayNames = Object.keys(overlays);
+      return { addTo() {} };
+    },
+    scale: () => ({ addTo() {} })
+  },
   map: (container, options) => {
     const instance = {
       container,
@@ -550,7 +556,25 @@ test("map uses the latest route focus when club loading completes and ignores co
   assert.equal(leafletState.maps.length, 1);
 });
 
-function loadFormatter() {
+function readBundle(locale) {
+  const entries = readFileSync(new URL(`../webapp/i18n/i18n_${locale}.properties`, import.meta.url), "utf8")
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      const match = line.match(/^([^#!\s][^=]*)=(.*)$/);
+      return match ? [[match[1].trim(), match[2]]] : [];
+    });
+  const texts = new Map(entries);
+  assert.equal(texts.size, entries.length, `duplicate translation keys in ${locale}`);
+  return {
+    texts,
+    getText(key, args = []) {
+      assert.ok(texts.has(key), `missing ${locale} translation: ${key}`);
+      return texts.get(key).replace(/\{(\d+)\}/g, (placeholder, index) => args[Number(index)] ?? placeholder);
+    }
+  };
+}
+
+function loadFormatter(locale = "de") {
   const types = {};
   vm.runInNewContext(
     ts.transpileModule(readFileSync(new URL("../webapp/model/Types.ts", import.meta.url), "utf8"), {
@@ -574,8 +598,154 @@ function loadFormatter() {
       throw new Error(`Unmocked formatter dependency: ${id}`);
     }
   });
-  return module.exports.default;
+  const formatter = module.exports.default;
+  formatter.init(readBundle(locale));
+  return formatter;
 }
+
+test("weekday labels follow the selected locale without shifting UTC calendar dates", () => {
+  for (const [locale, weekdays] of [
+    ["de", ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"]],
+    ["en", ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]]
+  ]) {
+    const formatter = loadFormatter(locale);
+    weekdays.forEach((weekday, index) => {
+      const date = `2026-05-${17 + index}`;
+      assert.equal(formatter.dayTimeIsoLabel(`${date}T23:30:00Z`), `${weekday}, 23:30`, locale);
+      assert.equal(formatter.weekDayDateLabel(date), `${weekday}, ${17 + index}.05.2026`, locale);
+    });
+    assert.equal(formatter.dayTimeIsoLabel(undefined), "");
+    assert.equal(formatter.weekDayDateLabel(undefined), "");
+  }
+});
+
+test("crew, boat, and age-group labels localize display words while preserving names and domain codes", () => {
+  const athlete = { firstName: "Ada", lastName: "River", year: 2000, club: {} };
+  for (const [locale, cox, boat, ageClass] of [
+    ["de", "St", "Boot", "AK"],
+    ["en", "Cox", "Boat", "Age group"]
+  ]) {
+    const formatter = loadFormatter(locale);
+    assert.equal(formatter.crewLabel([{ cox: true, athlete }]), `${cox}: Ada River (2000)`);
+    assert.equal(formatter.crewLabel([{ cox: false, pos: 2, athlete }]), "2: Ada River (2000)");
+    assert.equal(
+      formatter.boatLabel(2, { shortLabel: "M1x", groupValue: 4, boatNumber: 2 }),
+      `M1x - ${ageClass} B - ${boat} 2`
+    );
+    assert.equal(formatter.boatLabel(0, { shortLabel: "M1x", boatNumber: 2 }), `M1x - ${boat} 2`);
+    assert.equal(formatter.boatLabel(0, { shortLabel: "M1x" }), "M1x");
+    assert.equal(formatter.boatLabel(0, undefined), "");
+    assert.equal(formatter.crewLabel([]), "");
+  }
+});
+
+test("map overlays and fixed-location popups use the selected locale", () => {
+  for (const locale of ["de", "en"]) {
+    const bundle = readBundle(locale);
+    const { controller, rendered } = mapFixture(false);
+    controller.component.getResourceBundle = () => bundle;
+    rendered();
+    assert.deepEqual(leafletState.overlayNames, [
+      bundle.getText("map.regattaLocations"),
+      bundle.getText("map.clubLocations"),
+      bundle.getText("map.distance", [250])
+    ]);
+    const popups = controller.map.options.layers[1].layers.map((marker) => marker.popup.content);
+    assert.equal(
+      Array.from(popups).join("|"),
+      [
+        bundle.getText("map.boatArea"),
+        bundle.getText("map.regattaOffice"),
+        bundle.getText("common.finish"),
+        `${bundle.getText("common.start")} 1000m`,
+        `${bundle.getText("common.start")} 1500m`
+      ].join("|")
+    );
+  }
+});
+
+test("detail navigation tooltips bind localized texts without changing navigation handlers", () => {
+  for (const view of ["RaceDetails", "HeatDetails"]) {
+    const source = readFileSync(new URL(`../webapp/view/${view}.view.xml`, import.meta.url), "utf8");
+    for (const [handler, key] of [
+      ["onFirstPress", "common.first"],
+      ["onPreviousPress", "common.previous"],
+      ["onNextPress", "common.next"],
+      ["onLastPress", "common.last"]
+    ]) {
+      assert.match(source, new RegExp(`press="\\.${handler}"\\s+tooltip="\\{i18n>${key}\\}"`), view);
+    }
+  }
+});
+
+test("notification-dialog labels target their controls and expose the title required state", () => {
+  const source = readFileSync(new URL("../webapp/view/Notifications.view.xml", import.meta.url), "utf8");
+  const tags = (name) =>
+    Array.from(source.matchAll(new RegExp(`<${name}\\b(?:[^>"']|"[^"]*"|'[^']*')*/>`, "g")), (match) => match[0]);
+  const labels = tags("Label");
+  for (const id of ["titleInput", "textInput", "prioritySelect"]) {
+    assert.ok(
+      labels.some((label) => label.includes(`labelFor="${id}"`)),
+      id
+    );
+  }
+  assert.match(
+    labels.find((label) => label.includes('labelFor="titleInput"')),
+    /required="true"/
+  );
+  assert.match(
+    tags("Input").find((input) => input.includes('id="titleInput"')),
+    /required="true"/
+  );
+  assert.match(
+    tags("CheckBox").find((checkbox) => checkbox.includes('id="visibleCheckBox"')),
+    /text="\{i18n>notifications\.dialog\.visible\.label\}"/
+  );
+});
+
+test("locale bundles have matching keys and placeholders, and every static translation reference resolves", () => {
+  const bundles = [readBundle("de"), readBundle("en")];
+  assert.deepEqual([...bundles[0].texts.keys()].sort(), [...bundles[1].texts.keys()].sort());
+  for (const [key, text] of bundles[0].texts) {
+    const placeholders = (value) => Array.from(value.matchAll(/\{\d+\}/g), (match) => match[0]).sort();
+    assert.deepEqual(placeholders(text), placeholders(bundles[1].texts.get(key)), key);
+  }
+  const english = bundles[1];
+  assert.equal(english.getText("launchpad.title", ["Test Regatta"]), "Information portal for Test Regatta");
+  assert.equal(english.getText("app.title"), "Information portal for the Heidelberg Rowing Regatta");
+  assert.equal(english.getText("app.description"), "Information portal for the Heidelberg Rowing Regatta");
+  assert.equal(english.getText("common.assignment"), "Assignments");
+  assert.equal(english.getText("common.overall"), "Overall");
+
+  const root = new URL("../webapp/", import.meta.url);
+  let checked = 0;
+  const check = (key) => {
+    for (const bundle of bundles) assert.ok(bundle.texts.get(key), `missing translation: ${key}`);
+    checked++;
+  };
+  for (const file of readdirSync(root, { recursive: true }).filter((file) => /\.(ts|xml)$/.test(file))) {
+    const text = readFileSync(new URL(file, root), "utf8");
+    if (file.endsWith(".xml")) {
+      for (const match of text.matchAll(/i18n>([\w.-]+)/g)) check(match[1]);
+    } else {
+      const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+      const visit = (node) => {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === "i18n" &&
+          node.arguments[0] &&
+          ts.isStringLiteral(node.arguments[0])
+        ) {
+          check(node.arguments[0].text);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    }
+  }
+  assert.ok(checked > 350);
+});
 
 test("schedule weekday and UTC clock remain consistent across browser timezones and DST boundaries", () => {
   const formatter = loadFormatter();
