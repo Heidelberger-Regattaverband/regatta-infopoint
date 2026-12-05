@@ -35,6 +35,12 @@ export default class HeatDetailsController extends BaseController {
       }, this);
   }
 
+  /** Releases visibility-scoped navigation listeners on destruction and retains inherited cleanup. */
+  onExit(): void {
+    this.onBeforeHide();
+    super.onExit?.();
+  }
+
   /**
    * Captures the route's heat ID before awaiting the initial load.
    * Loading starts here, not in {@link onBeforeShow}, so direct links have an ID before the request URL is built.

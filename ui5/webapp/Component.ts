@@ -17,6 +17,7 @@ import { NavigationData } from "./model/Types";
 export default class Component extends UIComponent {
   private contentDensityClass: string;
   private resourceBundle: ResourceBundle;
+  private beforeUnloadListener?: (event: BeforeUnloadEvent) => void;
 
   // Memoised promises ensure concurrent callers share a single in-flight request and the cached model thereafter
   private regattaModelPromise?: Promise<JSONModel>;
@@ -137,14 +138,24 @@ export default class Component extends UIComponent {
       );
     }
 
-    globalThis.addEventListener("beforeunload", (event: BeforeUnloadEvent) => {
+    this.beforeUnloadListener = (event: BeforeUnloadEvent) => {
       // Cancel the event as stated by the standard.
       event.preventDefault();
-    });
+    };
+    globalThis.addEventListener("beforeunload", this.beforeUnloadListener);
 
     // 4. Bootstrap async data in the background. Errors are logged but
     //    cannot block the navigable shell from rendering.
     void this.bootstrap();
+  }
+
+  /** Removes the component's browser unload handler before framework destruction. */
+  exit(): void {
+    if (this.beforeUnloadListener) {
+      globalThis.removeEventListener("beforeunload", this.beforeUnloadListener);
+      this.beforeUnloadListener = undefined;
+    }
+    super.exit?.();
   }
 
   /**

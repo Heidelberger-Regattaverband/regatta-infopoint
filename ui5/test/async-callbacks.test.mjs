@@ -104,6 +104,37 @@ class JSONModel {
   setData(data) {
     this.data = data;
   }
+  setDefaultBindingMode() {
+    return this;
+  }
+}
+
+const browserListeners = new Map();
+const addBrowserListener = (type, callback) => {
+  if (!browserListeners.has(type)) browserListeners.set(type, new Set());
+  browserListeners.get(type).add(callback);
+};
+const removeBrowserListener = (type, callback) => browserListeners.get(type)?.delete(callback);
+
+class FakeEventBus {
+  subscriptions = [];
+  published = [];
+  subscribe(channel, event, callback, context) {
+    this.subscriptions.push({ channel, event, callback, context });
+  }
+  unsubscribe(channel, event, callback, context) {
+    this.subscriptions = this.subscriptions.filter(
+      (entry) =>
+        entry.channel !== channel || entry.event !== event || entry.callback !== callback || entry.context !== context
+    );
+  }
+  publish(channel, event, parameters) {
+    this.published.push({ channel, event });
+    for (const entry of [...this.subscriptions]) {
+      if (entry.channel === channel && entry.event === event)
+        entry.callback.call(entry.context, channel, event, parameters);
+    }
+  }
 }
 
 class FakeFilter {
@@ -272,7 +303,9 @@ function loadController(name) {
       require,
       WebSocket: FakeWebSocket,
       location: { protocol: "https:", host: "test.invalid" },
-      removeEventListener() {},
+      addEventListener: addBrowserListener,
+      removeEventListener: removeBrowserListener,
+      window: { addEventListener: addBrowserListener, removeEventListener: removeBrowserListener },
       console: { error: (...args) => errors.push(args), debug() {}, warn() {} }
     },
     { filename: filename.pathname }
@@ -1089,6 +1122,128 @@ test("real base-table cleanup tolerates UI5's absent abstract onExit hook", () =
     if (original === undefined) delete BaseController.prototype.onExit;
     else BaseController.prototype.onExit = original;
   }
+});
+
+for (const [name, channel] of [
+  ["RaceDetails", "race"],
+  ["HeatDetails", "heat"]
+]) {
+  test(`${name} destruction reuses hide cleanup without breaking cached navigation`, async () => {
+    const controller = new (loadController(name))();
+    const bus = new FakeEventBus();
+    let loads = 0;
+    controller.component.getEventBus = () => bus;
+    controller[name === "RaceDetails" ? "loadRaceModel" : "loadHeatModel"] = async () => {
+      loads++;
+      return true;
+    };
+    controller.onInit();
+    controller.onBeforeShow();
+    assert.ok(browserListeners.get("keydown").has(controller.keyListener));
+    bus.publish(channel, "itemChanged", {});
+    assert.equal(loads, 1);
+    controller.keyListener({ key: "ArrowRight" });
+    assert.equal(bus.published.at(-1).event, "next");
+    controller.onBeforeHide();
+    assert.equal(browserListeners.get("keydown").has(controller.keyListener), false);
+    assert.equal(bus.subscriptions.length, 0);
+    controller.onBeforeShow();
+    bus.publish(channel, "itemChanged", {});
+    assert.equal(loads, 2);
+    assert.equal(bus.subscriptions.length, 1);
+    const previous = BaseController.prototype.onExit;
+    let calls = 0;
+    BaseController.prototype.onExit = () => {
+      calls++;
+    };
+    try {
+      controller.onExit();
+      assert.equal(calls, 1);
+    } finally {
+      if (previous) BaseController.prototype.onExit = previous;
+      else delete BaseController.prototype.onExit;
+    }
+    assert.equal(bus.subscriptions.length, 0);
+    assert.equal(browserListeners.get("keydown").has(controller.keyListener), false);
+    bus.publish(channel, "itemChanged", {});
+    assert.equal(loads, 2);
+    controller.onExit(); // Cleanup is also safe after hide or a previous cleanup, without an abstract base hook.
+    await setImmediate();
+  });
+}
+
+function loadComponentForCleanup() {
+  class ResourceBundle {}
+  class UIComponent {
+    init() {}
+    getModel() {
+      return { getResourceBundle: () => new ResourceBundle() };
+    }
+    setModel() {
+      return this;
+    }
+    getRouter() {
+      return { initialize() {} };
+    }
+    exit() {
+      this.baseExitCalls = (this.baseExitCalls ?? 0) + 1;
+    }
+  }
+  const module = { exports: {} };
+  const filename = new URL("../webapp/Component.ts", import.meta.url);
+  const output = ts.transpileModule(readFileSync(filename, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }
+  }).outputText;
+  vm.runInNewContext(
+    output,
+    {
+      module,
+      exports: module.exports,
+      require: (id) => {
+        if (id === "sap/ui/core/UIComponent") return UIComponent;
+        if (id === "sap/base/i18n/ResourceBundle") return ResourceBundle;
+        if (id === "sap/ui/model/json/JSONModel") return JSONModel;
+        if (id === "sap/ui/Device") return { support: { touch: false } };
+        if (id === "sap/ui/core/IconPool") return { registerFont() {} };
+        if (id === "./controller/HeatsTable.controller") return { HEAT_MODEL: "heat", HEAT_NAV_MODEL: "heatNav" };
+        if (id === "./controller/RacesTable.controller") return { RACE_MODEL: "race", RACE_NAV_MODEL: "raceNav" };
+        if (id === "./model/Formatter") return { init() {} };
+        throw new Error(`Unmocked component dependency: ${id}`);
+      },
+      sap: { ui: { require: { toUrl: (path) => path } } },
+      addEventListener: addBrowserListener,
+      removeEventListener: removeBrowserListener,
+      console: { error: (...args) => errors.push(args), debug() {} }
+    },
+    { filename: filename.pathname }
+  );
+  return module.exports.default;
+}
+
+test("component destruction detaches its unload handler and preserves other live component instances", async () => {
+  const Component = loadComponentForCleanup();
+  const first = new Component();
+  const second = new Component();
+  // Exercise initialization and cleanup without starting unrelated backend requests.
+  first.bootstrap = second.bootstrap = async () => {};
+  first.init();
+  second.init();
+  const firstHandler = first.beforeUnloadListener;
+  const secondHandler = second.beforeUnloadListener;
+  assert.notEqual(firstHandler, secondHandler);
+  let prevented = 0;
+  firstHandler({ preventDefault: () => prevented++ });
+  assert.equal(prevented, 1);
+  first.exit();
+  assert.equal(first.baseExitCalls, 1);
+  assert.equal(browserListeners.get("beforeunload").has(firstHandler), false);
+  assert.equal(browserListeners.get("beforeunload").has(secondHandler), true);
+  secondHandler({ preventDefault: () => prevented++ });
+  assert.equal(prevented, 2);
+  second.exit();
+  assert.equal(browserListeners.get("beforeunload").has(secondHandler), false);
+  first.exit(); // Repeated removal must not affect another instance or require a retained callback.
+  await setImmediate();
 });
 
 test("heat route arguments are consumed synchronously, before a pooled event is cleared", async () => {
