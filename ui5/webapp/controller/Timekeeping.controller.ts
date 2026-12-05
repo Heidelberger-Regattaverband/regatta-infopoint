@@ -259,7 +259,10 @@ export default class TimekeepingController extends BaseTableController {
         super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL).setData(data.TimeStrip.time_stamps);
         super.showInfoMessageToast("Timestrip retrieved successfully");
       } else if (data.HeatsReadyToStart) {
-        super.getViewJSONModel(TimekeepingController.HEATS_MODEL).setData(data.HeatsReadyToStart.heats);
+        const heats: any[] = data.HeatsReadyToStart.heats;
+        const heatsModel = super.getViewJSONModel(TimekeepingController.HEATS_MODEL);
+        heatsModel.setSizeLimit(Math.max(1, heats.length));
+        heatsModel.setData(heats);
         super.showInfoMessageToast("Heats ready to start retrieved successfully");
       } else {
         console.warn(`Received unknown Timekeeping WebSocket event type: ${JSON.stringify(data)}`);

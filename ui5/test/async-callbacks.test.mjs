@@ -97,12 +97,16 @@ const fakeLeaflet = {
 class JSONModel {
   constructor(data = {}) {
     this.data = data;
+    this.iSizeLimit = 100;
   }
   getData() {
     return this.data;
   }
   setData(data) {
     this.data = data;
+  }
+  setSizeLimit(limit) {
+    this.iSizeLimit = limit;
   }
   setDefaultBindingMode() {
     return this;
@@ -1388,6 +1392,7 @@ function athletesFixture(athletes = []) {
       const item = controller.models
         .get("clubFilter")
         .getData()
+        .slice(0, controller.models.get("clubFilter").iSizeLimit)
         .find((choice) => choice.key === key);
       // Match UI5: unknown keys retain the old visual selection unless cleared first.
       if (!key) this.value = "";
@@ -1417,6 +1422,49 @@ function athletesFixture(athletes = []) {
     });
   return { controller, comboBox, model, match, visibleIds, select };
 }
+
+test("club choices exceed 100 entries and track collection growth, shrinkage, and empty refreshes", async () => {
+  const { controller, comboBox, model, match, select, visibleIds } = athletesFixture();
+  let athletes = [];
+  model.loadData = async () => model.setData(athletes);
+  for (const count of [150, 225, 3, 0]) {
+    athletes = Array.from({ length: count }, (_, index) => ({
+      id: index + 1,
+      club: { id: index + 1, shortName: `Club ${String(index + 1).padStart(3, "0")}` }
+    }));
+    match();
+    await setImmediate();
+    const choices = controller.models.get("clubFilter");
+    assert.equal(choices.getData().slice(0, choices.iSizeLimit).length, count);
+    assert.equal(choices.iSizeLimit, Math.max(1, count));
+    assert.equal(model.iSizeLimit, 100, "the athlete-table model must keep its own default limit");
+    if (count) {
+      select(String(count));
+      assert.equal(comboBox.selectedKey, String(count));
+      assert.equal(comboBox.value, `Club ${String(count).padStart(3, "0")}`);
+      assert.deepEqual(visibleIds(), [count]);
+    } else {
+      assert.equal(comboBox.selectedKey, "");
+      assert.equal(comboBox.value, "");
+    }
+  }
+});
+
+test("ready-heat updates expose all choices without expanding the other timekeeping models", () => {
+  const { controller } = timekeepingFixture();
+  for (const count of [150, 225, 3, 0]) {
+    const heats = Array.from({ length: count }, (_, index) => ({ id: index + 1, number: index + 1 }));
+    controller.socket.onmessage({ data: JSON.stringify({ HeatsReadyToStart: { heats } }) });
+    const model = controller.models.get("heats");
+    assert.equal(model.getData().slice(0, model.iSizeLimit).length, count);
+    assert.equal(model.iSizeLimit, Math.max(1, count));
+    if (count) assert.equal(model.getData().slice(0, model.iSizeLimit).at(-1).number, count);
+    for (const name of ["timestrip", "aquariusHeats", "bibs"]) {
+      assert.equal(controller.models.get(name).iSizeLimit, 100, `${name} must keep its own limit`);
+    }
+  }
+  controller.onExit();
+});
 
 test("club athlete routes replace A with empty B, including during loading and on failure", async () => {
   const { controller, comboBox, model, match, visibleIds } = athletesFixture([

@@ -196,6 +196,7 @@ export default class AthletesTable extends BaseTableController {
   /**
    * Builds alphabetically sorted club choices, deduplicated by ID, from the loaded athletes.
    * Equal display names include their IDs so that users can distinguish the choices.
+   * The choice model's list-binding limit follows the collection size so every club can be selected.
    *
    * @param athletesModel - Model containing the athlete array from which club choices are derived.
    */
@@ -217,7 +218,9 @@ export default class AthletesTable extends BaseTableController {
     });
     items.sort((a, b) => a.text.localeCompare(b.text));
 
-    super.getViewJSONModel(AthletesTable.CLUB_FILTER_MODEL).setData(items);
+    const clubFilterModel = super.getViewJSONModel(AthletesTable.CLUB_FILTER_MODEL);
+    clubFilterModel.setSizeLimit(Math.max(1, items.length));
+    clubFilterModel.setData(items);
     this.synchronizeClubSelection();
   }
 
