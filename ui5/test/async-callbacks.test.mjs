@@ -211,16 +211,27 @@ function loadController(name) {
     if (id === "jquery") return () => ({ addClass() {} });
     if (id === "sap/m/MessageToast") return { show() {} };
     if (id === "sap/m/GroupHeaderListItem" || id === "sap/m/Dialog") return class {};
+    if (id === "sap/m/ViewSettingsFilterItem" || id === "sap/m/ViewSettingsItem") return class {};
     if (id === "sap/ui/model/Filter") return FakeFilter;
     if (id === "sap/m/MessageBox") return {};
     if (id === "sap/ui/model/FilterOperator") return { Contains: "Contains", EQ: "EQ" };
-    if (id === "sap/ui/model/Sorter") return class {};
+    if (id === "sap/ui/model/Sorter") {
+      return class {
+        constructor(path, descending) {
+          this.sPath = path;
+          this.bDescending = descending;
+        }
+      };
+    }
     if (id === "sap/base/Log") return { debug() {}, error: (...args) => errors.push(args) };
     if (id === "leaflet") return fakeLeaflet;
     if (id === "sap/ui/core/Fragment") return {};
-    if (id === "sap/ui/core/library") return { SortOrder: {} };
+    if (id === "sap/ui/core/library") {
+      return { SortOrder: { None: "None", Ascending: "Ascending", Descending: "Descending" } };
+    }
     if (id === "./Base.controller") return loadController("Base");
     if (id === "./BaseTable.controller") {
+      if (name === "RacesTable") return loadController("BaseTable");
       return class extends loadController("Base") {
         init(table) {
           this.table = table;
@@ -286,6 +297,69 @@ function mapFixture(render = true) {
   if (render) rendered();
   return { controller, container, rendered, match };
 }
+
+test('race "Number" sort preserves the default number order and supports descending order', () => {
+  const controller = new (loadController("RacesTable"))();
+  const races = [
+    { id: 10, number: "120" },
+    { id: 20, number: "101" },
+    { id: 30, number: "115a" }
+  ];
+  const columns = ["raceNumber", "raceDistance"].map((name) => ({
+    getId: () => `racesTable--${name}`,
+    setSortIndicator(value) {
+      this.indicator = value;
+    }
+  }));
+  let sortedIds;
+  let selectedSorter;
+  controller.control = {
+    getBindingInfo: () => ({ model: "races" }),
+    getColumns: () => columns,
+    getBinding: () => ({
+      sort: ([sorter]) => {
+        selectedSorter = sorter;
+        sortedIds = [...races]
+          .sort((a, b) => {
+            const left = a[sorter.sPath];
+            const right = b[sorter.sPath];
+            const order = left === right ? 0 : left < right ? -1 : 1;
+            return sorter.bDescending ? -order : order;
+          })
+          .map((race) => race.id);
+      }
+    })
+  };
+  controller.component.getEventBus = () => undefined;
+  controller.initFilterDialog = async () => {};
+  controller.onInit();
+  assert.equal(selectedSorter.sPath, "number");
+  assert.deepEqual(sortedIds, [20, 30, 10]);
+  const defaultOrder = sortedIds;
+
+  const fragment = readFileSync(new URL("../webapp/view/RacesSortDialog.fragment.xml", import.meta.url), "utf8");
+  const numberItem = fragment.match(/<ViewSettingsItem\b[^>]*text="\{i18n>common\.number\}"[^>]*\/>/)?.[0];
+  assert.ok(numberItem, "Number sort item exists");
+  assert.match(numberItem, /selected="true"/);
+  const key = numberItem.match(/\bkey="([^"]+)"/)?.[1];
+  const column = numberItem.match(/\bcust:column="([^"]+)"/)?.[1];
+  for (const descending of [false, true]) {
+    controller.onSortDialogConfirm({
+      getParameters: () => ({
+        sortItem: {
+          getKey: () => key,
+          getCustomData: () => [{ getKey: () => "column", getValue: () => column }]
+        },
+        sortDescending: descending
+      })
+    });
+    assert.equal(selectedSorter.sPath, "number");
+    assert.equal(selectedSorter.bDescending, descending);
+    assert.deepEqual(sortedIds, descending ? [...defaultOrder].reverse() : defaultOrder);
+    assert.equal(columns[0].indicator, descending ? "Descending" : "Ascending");
+    assert.equal(columns[1].indicator, "None");
+  }
+});
 
 test("map renders fixed regatta locations even when the first club request fails", async () => {
   const { controller, container, match } = mapFixture();
