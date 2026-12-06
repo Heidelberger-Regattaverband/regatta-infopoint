@@ -1,11 +1,11 @@
-import Button, { Button$PressEvent } from "sap/m/Button";
+import { Button$PressEvent } from "sap/m/Button";
 import { Route$PatternMatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData } from "../model/Types";
+import { NavigationData, type HeatRow } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /**
@@ -61,7 +61,7 @@ export default class HeatDetailsController extends BaseController {
    * view via a deep link instead of via the heats list — see {@link onPatternMatched}.
    */
   private updateNavOnPatternMatched(): void {
-    const heat: any = super.getComponentJSONModel(ModelNames.Heat).getData();
+    const heat = super.getComponentJSONModel(ModelNames.Heat).getData() as HeatRow | undefined;
     const cameFromList: boolean = heat?.id != null && String(heat.id) === String(this.heatId);
     if (!cameFromList) {
       const navData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: undefined };
@@ -115,17 +115,7 @@ export default class HeatDetailsController extends BaseController {
    * @returns A promise resolving after loading, feedback, and button restoration, including handled failures.
    */
   async onRefreshButtonPress(event: Button$PressEvent): Promise<void> {
-    const source: Button = event.getSource();
-    source.setEnabled(false);
-    try {
-      const succeeded: boolean = await this.loadHeatModel();
-      super.showDataUpdatedMessage(succeeded);
-    } catch (error) {
-      console.error("Failed to refresh heat details:", error);
-      super.showDataUpdatedMessage(false);
-    } finally {
-      source.setEnabled(true);
-    }
+    await super.refreshWithFeedback(event.getSource(), () => this.loadHeatModel(), "Failed to refresh heat details:");
   }
 
   /**
@@ -134,7 +124,7 @@ export default class HeatDetailsController extends BaseController {
    * @returns Whether the heat-detail request succeeded.
    */
   private async loadHeatModel(): Promise<boolean> {
-    const heat: any = super.getComponentJSONModel(ModelNames.Heat).getData();
+    const heat = super.getComponentJSONModel(ModelNames.Heat).getData() as HeatRow | undefined;
     if (heat?.id) {
       this.heatId = heat.id;
     }

@@ -6,6 +6,7 @@ import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
 import BaseController from "./Base.controller";
+import { Regatta } from "../model/Types";
 
 /**
  * Regatta statistics view transforming backend totals into localized, grouped table rows.
@@ -59,7 +60,7 @@ export default class StatisticsController extends BaseController {
    * @returns Whether the statistics request succeeded; active-regatta loading failures still reject.
    */
   private async loadStatistics(): Promise<boolean> {
-    const regatta: any = await super.getActiveRegatta();
+    const regatta: Regatta = await super.getActiveRegatta();
     // load statistic data from backend
     const succeeded: boolean = await super.updateJSONModel(this.dataLoader, `/api/regattas/${regatta.id}/statistics`);
     const statistics: any = succeeded ? this.dataLoader.getData() : {};

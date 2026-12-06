@@ -1,11 +1,9 @@
-import Button, { Button$PressEvent } from "sap/m/Button";
+import { Button$PressEvent } from "sap/m/Button";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
-import ListItemBase from "sap/m/ListItemBase";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Table from "sap/m/Table";
 import ViewSettingsDialog from "sap/m/ViewSettingsDialog";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
-import Context from "sap/ui/model/Context";
 import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
 import JSONModel from "sap/ui/model/json/JSONModel";
@@ -13,7 +11,7 @@ import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData } from "../model/Types";
+import { NavigationData, type Filters, type HeatRow, type Regatta } from "../model/Types";
 import BaseTableController from "./BaseTable.controller";
 import { insertFilterCategory } from "./FilterCategory";
 
@@ -55,24 +53,22 @@ export default class HeatsTableController extends BaseTableController {
    * @param event - Selection event whose list item is bound to the heat to display.
    */
   onItemPress(event: ListBase$SelectionChangeEvent): void {
-    const selectedItem: ListItemBase | undefined = event.getParameter("listItem");
-    if (selectedItem) {
-      const bindingCtx: Context | null | undefined = selectedItem.getBindingContext("heats");
-      const heat: any = bindingCtx?.getModel().getProperty(bindingCtx.getPath());
-
-      const index: number = this.table.indexOfItem(selectedItem);
-      const count = this.table.getItems().length;
-      const navData: NavigationData = {
-        isFirst: index === 0,
-        isLast: index === count - 1,
-        disabled: false,
-        back: undefined
-      };
-      super.updateNavModel(navData);
-
-      this.onItemChanged(heat);
-      super.navToHeatDetails(heat.id);
+    const selectedItem = event.getParameter("listItem");
+    const heat = selectedItem?.getBindingContext(HeatsTableController.HEATS_MODEL)?.getObject() as HeatRow | undefined;
+    if (!selectedItem || !heat) {
+      return;
     }
+    const index = this.table.indexOfItem(selectedItem);
+    const count = this.table.getItems().length;
+    const navData: NavigationData = {
+      isFirst: index === 0,
+      isLast: index === count - 1,
+      disabled: false,
+      back: undefined
+    };
+    super.updateNavModel(navData);
+    this.onItemChanged(heat);
+    super.navToHeatDetails(heat.id);
   }
 
   /** Returns to the launchpad and reduces the growing threshold for the next visit. */
@@ -104,17 +100,7 @@ export default class HeatsTableController extends BaseTableController {
    * @returns A promise resolving after loading, feedback, and button restoration, including handled failures.
    */
   async onRefreshButtonPress(event: Button$PressEvent): Promise<void> {
-    const source: Button = event.getSource();
-    source.setEnabled(false);
-    try {
-      const succeeded: boolean = await this.loadHeatsModel();
-      super.showDataUpdatedMessage(succeeded);
-    } catch (error) {
-      console.error("Failed to refresh heats:", error);
-      super.showDataUpdatedMessage(false);
-    } finally {
-      source.setEnabled(true);
-    }
+    await super.refreshWithFeedback(event.getSource(), () => this.loadHeatsModel(), "Failed to refresh heats:");
   }
 
   /**
@@ -122,7 +108,7 @@ export default class HeatsTableController extends BaseTableController {
    *
    * @param item - Selected heat data to place in the component's shared heat model.
    */
-  protected onItemChanged(item: any): void {
+  protected onItemChanged(item: HeatRow): void {
     super.getComponentJSONModel(ModelNames.Heat).setData(item);
     super.getEventBus()?.publish(EventBusChannels.Heat, EventBusEvents.ItemChanged, {});
   }
@@ -211,7 +197,7 @@ export default class HeatsTableController extends BaseTableController {
 
   /** Adds multi-choice date, block, and race categories using keys decoded by the base table controller. */
   private async populateFilterDialog(): Promise<void> {
-    const filters: any = await super.getFilters();
+    const filters: Filters = await super.getFilters();
     const viewSettingsDialog: ViewSettingsDialog = await super.getViewSettingsDialog(
       HeatsTableController.FILTER_DIALOG
     );
@@ -219,7 +205,7 @@ export default class HeatsTableController extends BaseTableController {
       insertFilterCategory(
         viewSettingsDialog,
         { multiSelect: true, key: "day", text: "{i18n>common.day}" },
-        filters.dates.map((date: any) => ({
+        filters.dates.map((date) => ({
           text: Formatter.weekDayDateLabel(date),
           key: `dateTime___Contains___${date}`
         })),
@@ -230,7 +216,7 @@ export default class HeatsTableController extends BaseTableController {
       insertFilterCategory(
         viewSettingsDialog,
         { multiSelect: true, key: "block", text: "Block" },
-        filters.blocks.map((block: any) => ({
+        filters.blocks.map((block) => ({
           text: `${Formatter.dayTimeIsoLabel(block.begin)} - ${Formatter.dayTimeIsoLabel(block.end)}: ${block.heats} {i18n>common.heats}`,
           key: `dateTime___BT___${block.begin}___${block.end}`
         })),
@@ -241,7 +227,7 @@ export default class HeatsTableController extends BaseTableController {
       insertFilterCategory(
         viewSettingsDialog,
         { multiSelect: true, key: "boatClass", text: "{i18n>common.boatClass}" },
-        filters.boatClasses.map((boatClass: any) => ({
+        filters.boatClasses.map((boatClass) => ({
           text: `${boatClass.caption} (${boatClass.abbreviation})`,
           key: `race/boatClass/id___EQ___${boatClass.id}`
         })),
@@ -252,7 +238,7 @@ export default class HeatsTableController extends BaseTableController {
       insertFilterCategory(
         viewSettingsDialog,
         { multiSelect: true, key: "ageClass", text: "{i18n>common.ageClass}" },
-        filters.ageClasses.map((ageClass: any) => ({
+        filters.ageClasses.map((ageClass) => ({
           text: `${ageClass.caption} ${ageClass.suffix}`,
           key: `race/ageClass/id___EQ___${ageClass.id}`
         })),
@@ -263,7 +249,7 @@ export default class HeatsTableController extends BaseTableController {
       insertFilterCategory(
         viewSettingsDialog,
         { multiSelect: true, key: "distance", text: "{i18n>common.distance}" },
-        filters.distances.map((distance: any) => ({ text: distance + "m", key: `race/distance___EQ___${distance}` })),
+        filters.distances.map((distance) => ({ text: distance + "m", key: `race/distance___EQ___${distance}` })),
         5
       );
     }
@@ -271,7 +257,7 @@ export default class HeatsTableController extends BaseTableController {
       insertFilterCategory(
         viewSettingsDialog,
         { multiSelect: true, key: "round", text: "{i18n>common.round}" },
-        filters.rounds.map((round: any) => ({
+        filters.rounds.map((round) => ({
           text: Formatter.roundLabel(round.code),
           key: `roundCode___EQ___${round.code}`
         })),
@@ -282,7 +268,7 @@ export default class HeatsTableController extends BaseTableController {
       insertFilterCategory(
         viewSettingsDialog,
         { multiSelect: false, key: "lightweight", text: "{i18n>common.lightweight}" },
-        filters.lightweight.map((lightweight: any) => ({
+        filters.lightweight.map((lightweight) => ({
           text: lightweight ? this.i18n("common.yes") : this.i18n("common.no"),
           key: `race/lightweight___EQ___${lightweight}`
         })),
@@ -297,7 +283,7 @@ export default class HeatsTableController extends BaseTableController {
    * @returns Whether the list request succeeded; active-regatta loading failures still reject.
    */
   private async loadHeatsModel(): Promise<boolean> {
-    const regatta: any = await super.getActiveRegatta();
+    const regatta: Regatta = await super.getActiveRegatta();
     const url: string = `/api/regattas/${regatta.id}/heats`;
     const heatsModel: JSONModel = super.getViewJSONModel(HeatsTableController.HEATS_MODEL);
     return await super.updateJSONModel(heatsModel, url);

@@ -12,6 +12,7 @@ import JSONModel from "sap/ui/model/json/JSONModel";
 import { Model$RequestFailedEventParameters } from "sap/ui/model/Model";
 import type { ComponentModelName } from "../model/ModelNames";
 import { Routes, type RouteName } from "../model/Routes";
+import type { Filters, Regatta } from "../model/Types";
 
 /**
  * Shared model access, translations, navigation, and asynchronous error reporting for view controllers.
@@ -67,6 +68,33 @@ export default class BaseController extends Controller {
   protected showErrorMessageToast(message: string): void {
     MessageToast.show(message);
     $(".sapMMessageToast").addClass("sapMMessageToastDanger");
+  }
+
+  /** Shows a nonblocking success toast with the application's existing success styling. */
+  protected showSuccessMessageToast(message: string): void {
+    MessageToast.show(message);
+    $(".sapMMessageToast").addClass("sapMMessageToastSuccess");
+  }
+
+  /** Disables a refresh button until loading and feedback settle, handling rejection once. */
+  protected async refreshWithFeedback(
+    button: Button,
+    load: () => Promise<boolean>,
+    errorContext: string
+  ): Promise<void> {
+    button.setEnabled(false);
+    try {
+      this.showDataUpdatedMessage(await load());
+    } catch (error) {
+      console.error(errorContext, error);
+      const view = this.getView();
+      // Preserve runAsync's established behavior for late failures after view destruction.
+      if (view && !view.isDestroyed()) {
+        this.showDataUpdatedMessage(false);
+      }
+    } finally {
+      button.setEnabled(true);
+    }
   }
 
   /**
@@ -271,8 +299,8 @@ export default class BaseController extends Controller {
    *
    * @returns A promise resolving to the active regatta's filter-option payload, not the JSON model itself.
    */
-  protected async getFilters(): Promise<any> {
-    return (await this.getComponent().getFilters()).getData();
+  protected async getFilters(): Promise<Filters> {
+    return (await this.getComponent().getFilters()).getData() as Filters;
   }
 
   /**
@@ -280,8 +308,8 @@ export default class BaseController extends Controller {
    *
    * @returns A promise resolving to the active-regatta payload, including its backend ID, not the JSON model itself.
    */
-  protected async getActiveRegatta(): Promise<any> {
-    return (await this.getComponent().getActiveRegatta()).getData();
+  protected async getActiveRegatta(): Promise<Regatta> {
+    return (await this.getComponent().getActiveRegatta()).getData() as Regatta;
   }
 
   /**

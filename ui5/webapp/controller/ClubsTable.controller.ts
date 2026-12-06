@@ -1,15 +1,14 @@
-import Button, { Button$PressEvent } from "sap/m/Button";
+import { Button$PressEvent } from "sap/m/Button";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
-import ListItemBase from "sap/m/ListItemBase";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Table from "sap/m/Table";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
-import Context from "sap/ui/model/Context";
 import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import ListBinding from "sap/ui/model/ListBinding";
 import { Routes } from "../model/Routes";
+import type { ClubRow, Regatta } from "../model/Types";
 import BaseTableController from "./BaseTable.controller";
 
 /**
@@ -71,16 +70,7 @@ export default class ClubsTableController extends BaseTableController {
    * @param event - Press event providing the refresh button to disable during loading.
    */
   onRefreshButtonPress(event: Button$PressEvent): void {
-    const source: Button = event.getSource();
-    source.setEnabled(false);
-    super.runAsync(
-      this.loadModel()
-        .then((succeeded: boolean) => {
-          super.showDataUpdatedMessage(succeeded);
-        })
-        .finally(() => source.setEnabled(true)),
-      "Failed to refresh clubs:"
-    );
+    void super.refreshWithFeedback(event.getSource(), () => this.loadModel(), "Failed to refresh clubs:");
   }
 
   /**
@@ -89,12 +79,12 @@ export default class ClubsTableController extends BaseTableController {
    * @param event - Selection event whose list item is bound to a club with a backend ID.
    */
   onItemPress(event: ListBase$SelectionChangeEvent): void {
-    const selectedItem: ListItemBase | undefined = event.getParameters().listItem;
-    if (selectedItem) {
-      const bindingCtx: Context | undefined | null = selectedItem.getBindingContext("clubs");
-      const club: any = bindingCtx?.getModel().getProperty(bindingCtx.getPath());
-      super.navToClubDetails(club.id);
+    const club = event.getParameter("listItem")?.getBindingContext(ClubsTableController.CLUBS_MODEL)?.getObject() as
+      ClubRow | undefined;
+    if (!club) {
+      return;
     }
+    super.navToClubDetails(club.id);
   }
 
   /**
@@ -132,7 +122,7 @@ export default class ClubsTableController extends BaseTableController {
    * @returns Whether the club request succeeded; active-regatta loading failures still reject.
    */
   private async loadModel(): Promise<boolean> {
-    const regatta: any = await super.getActiveRegatta();
+    const regatta: Regatta = await super.getActiveRegatta();
     const url: string = `/api/regattas/${regatta.id}/clubs`;
     const clubsModel: JSONModel = super.getViewJSONModel(ClubsTableController.CLUBS_MODEL);
     return await super.updateJSONModel(clubsModel, url);

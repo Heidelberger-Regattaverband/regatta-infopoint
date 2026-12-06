@@ -6,7 +6,7 @@ import ViewSettingsItem from "sap/m/ViewSettingsItem";
 export function insertFilterCategory(
   dialog: ViewSettingsDialog,
   settings: $ViewSettingsFilterItemSettings,
-  choices: { key: string; text: string }[],
+  choices: { key: string; text?: string }[],
   index: number
 ): void {
   const category = new ViewSettingsFilterItem(settings);

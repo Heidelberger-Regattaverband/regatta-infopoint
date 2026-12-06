@@ -1,12 +1,13 @@
 import Table from "sap/m/Table";
 import BaseController from "./Base.controller";
 import { Routes } from "../model/Routes";
+import type { Regatta } from "../model/Types";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
 import ListBinding from "sap/ui/model/ListBinding";
-import Button, { Button$PressEvent } from "sap/m/Button";
+import { Button$PressEvent } from "sap/m/Button";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 
 /**
@@ -54,16 +55,7 @@ export default class ScoringTableController extends BaseController {
    * @param event - Press event providing the refresh button to disable during loading.
    */
   onRefreshButtonPress(event: Button$PressEvent): void {
-    const source: Button = event.getSource();
-    source.setEnabled(false);
-    super.runAsync(
-      this.loadScoringModel()
-        .then((succeeded: boolean) => {
-          super.showDataUpdatedMessage(succeeded);
-        })
-        .finally(() => source.setEnabled(true)),
-      "Failed to refresh scoring:"
-    );
+    void super.refreshWithFeedback(event.getSource(), () => this.loadScoringModel(), "Failed to refresh scoring:");
   }
 
   /**
@@ -92,7 +84,7 @@ export default class ScoringTableController extends BaseController {
    * @returns Whether the scoring request succeeded; active-regatta loading failures still reject.
    */
   private async loadScoringModel(): Promise<boolean> {
-    const regatta: any = await super.getActiveRegatta();
+    const regatta: Regatta = await super.getActiveRegatta();
     return await super.updateJSONModel(this.scoringModel, `/api/regattas/${regatta.id}/calculateScoring`);
   }
 }

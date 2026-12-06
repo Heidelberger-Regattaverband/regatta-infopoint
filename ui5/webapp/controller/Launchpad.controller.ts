@@ -2,7 +2,6 @@ import $ from "jquery";
 import Log from "sap/base/Log";
 import { Button$PressEvent } from "sap/m/Button";
 import { Input$SubmitEvent } from "sap/m/Input";
-import MessageToast from "sap/m/MessageToast";
 import NotificationList from "sap/m/NotificationList";
 import type { NotificationListBase$CloseEvent } from "sap/m/NotificationListBase";
 import NotificationListItem from "sap/m/NotificationListItem";
@@ -13,6 +12,7 @@ import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
+import type { Regatta } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /** Refresh cadence while the launchpad is visible. */
@@ -146,7 +146,7 @@ export default class LaunchpadController extends BaseController {
    */
   private async loadNotifications(): Promise<void> {
     try {
-      const regatta = await super.getActiveRegatta();
+      const regatta: Regatta = await super.getActiveRegatta();
       await this.notificationsModel.loadData(`/api/regattas/${regatta.id}/visible_notifications`);
     } catch (err: unknown) {
       Log.error("Failed to load notifications", err as Error);
@@ -220,12 +220,10 @@ export default class LaunchpadController extends BaseController {
       contentType: "application/json",
       success: (result: { username: string; scope: string }) => {
         this.updateIdentity(true, result.username, result.scope);
-        MessageToast.show(super.i18n("msg.loginSucceeded"));
-        $(".sapMMessageToast").addClass("sapMMessageToastSuccess");
+        super.showSuccessMessageToast(super.i18n("msg.loginSucceeded"));
       },
       error: () => {
-        MessageToast.show(super.i18n("msg.loginFailed"));
-        $(".sapMMessageToast").addClass("sapMMessageToastDanger");
+        super.showErrorMessageToast(super.i18n("msg.loginFailed"));
       }
     });
 

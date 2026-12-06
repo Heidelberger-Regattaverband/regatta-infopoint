@@ -1,15 +1,14 @@
-import Button, { Button$PressEvent } from "sap/m/Button";
+import { Button$PressEvent } from "sap/m/Button";
 import ComboBox, { ComboBox$SelectionChangeEvent } from "sap/m/ComboBox";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
-import ListItemBase from "sap/m/ListItemBase";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Table from "sap/m/Table";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
-import Context from "sap/ui/model/Context";
 import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { Routes } from "../model/Routes";
+import type { AthleteRow, Regatta } from "../model/Types";
 import BaseTableController from "./BaseTable.controller";
 
 /**
@@ -102,17 +101,7 @@ export default class AthletesTable extends BaseTableController {
    * @returns A promise resolving after loading, feedback, and button restoration, including handled failures.
    */
   async onRefreshButtonPress(event: Button$PressEvent): Promise<void> {
-    const source: Button = event.getSource();
-    source.setEnabled(false);
-    try {
-      const succeeded: boolean = await this.loadModel();
-      super.showDataUpdatedMessage(succeeded);
-    } catch (error) {
-      console.error("Failed to refresh athletes:", error);
-      super.showDataUpdatedMessage(false);
-    } finally {
-      source.setEnabled(true);
-    }
+    await super.refreshWithFeedback(event.getSource(), () => this.loadModel(), "Failed to refresh athletes:");
   }
 
   /**
@@ -121,12 +110,12 @@ export default class AthletesTable extends BaseTableController {
    * @param event - Selection event whose list item is bound to an athlete with a backend ID.
    */
   onItemPress(event: ListBase$SelectionChangeEvent): void {
-    const selectedItem: ListItemBase | undefined = event.getParameters().listItem;
-    if (selectedItem) {
-      const bindingCtx: Context | undefined | null = selectedItem.getBindingContext("athletes");
-      const athlete: any = bindingCtx?.getModel().getProperty(bindingCtx.getPath());
-      super.navToAthleteDetails(athlete.id);
+    const athlete = event.getParameter("listItem")?.getBindingContext(AthletesTable.ATHLETES_MODEL)?.getObject() as
+      AthleteRow | undefined;
+    if (!athlete) {
+      return;
     }
+    super.navToAthleteDetails(athlete.id);
   }
 
   /**
@@ -231,7 +220,7 @@ export default class AthletesTable extends BaseTableController {
    */
   private async loadModel(): Promise<boolean> {
     const view = super.getView();
-    const regatta: any = await super.getActiveRegatta();
+    const regatta: Regatta = await super.getActiveRegatta();
     if (view?.isDestroyed() !== false) {
       return false;
     }

@@ -1,11 +1,9 @@
-import Button, { Button$PressEvent } from "sap/m/Button";
+import { Button$PressEvent } from "sap/m/Button";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
-import ListItemBase from "sap/m/ListItemBase";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Table from "sap/m/Table";
 import ViewSettingsDialog from "sap/m/ViewSettingsDialog";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
-import Context from "sap/ui/model/Context";
 import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
 import JSONModel from "sap/ui/model/json/JSONModel";
@@ -13,7 +11,7 @@ import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData } from "../model/Types";
+import { NavigationData, type Filters, type RaceRow, type Regatta } from "../model/Types";
 import BaseTableController from "./BaseTable.controller";
 import { insertFilterCategory } from "./FilterCategory";
 
@@ -55,24 +53,22 @@ export default class RacesTableController extends BaseTableController {
    * @param event - Selection event whose list item is bound to the race to display.
    */
   onItemPress(event: ListBase$SelectionChangeEvent): void {
-    const selectedItem: ListItemBase | undefined = event.getParameter("listItem");
-    if (selectedItem) {
-      const bindingCtx: Context | null | undefined = selectedItem.getBindingContext("races");
-      const race: any = bindingCtx?.getModel().getProperty(bindingCtx.getPath());
-
-      const index: number = this.table.indexOfItem(selectedItem);
-      const count: number = this.table.getItems().length;
-      const navData: NavigationData = {
-        isFirst: index === 0,
-        isLast: index === count - 1,
-        disabled: false,
-        back: undefined
-      };
-      super.updateNavModel(navData);
-
-      this.onItemChanged(race);
-      super.navToRaceDetails(race.id);
+    const selectedItem = event.getParameter("listItem");
+    const race = selectedItem?.getBindingContext(RacesTableController.RACES_MODEL)?.getObject() as RaceRow | undefined;
+    if (!selectedItem || !race) {
+      return;
     }
+    const index = this.table.indexOfItem(selectedItem);
+    const count = this.table.getItems().length;
+    const navData: NavigationData = {
+      isFirst: index === 0,
+      isLast: index === count - 1,
+      disabled: false,
+      back: undefined
+    };
+    super.updateNavModel(navData);
+    this.onItemChanged(race);
+    super.navToRaceDetails(race.id);
   }
 
   /** Returns to the launchpad and reduces the growing threshold for the next visit. */
@@ -153,17 +149,7 @@ export default class RacesTableController extends BaseTableController {
    * @returns A promise resolving after loading, feedback, and button restoration, including handled failures.
    */
   async onRefreshButtonPress(event: Button$PressEvent): Promise<void> {
-    const source: Button = event.getSource();
-    source.setEnabled(false);
-    try {
-      const succeeded: boolean = await this.loadRacesModel();
-      super.showDataUpdatedMessage(succeeded);
-    } catch (error) {
-      console.error("Failed to refresh races:", error);
-      super.showDataUpdatedMessage(false);
-    } finally {
-      source.setEnabled(true);
-    }
+    await super.refreshWithFeedback(event.getSource(), () => this.loadRacesModel(), "Failed to refresh races:");
   }
 
   /**
@@ -171,7 +157,7 @@ export default class RacesTableController extends BaseTableController {
    *
    * @param item - Selected race data to place in the component's shared race model.
    */
-  protected onItemChanged(item: any): void {
+  protected onItemChanged(item: RaceRow): void {
     super.getComponentJSONModel(ModelNames.Race).setData(item);
     super.getEventBus()?.publish(EventBusChannels.Race, EventBusEvents.ItemChanged, {});
   }
@@ -211,7 +197,7 @@ export default class RacesTableController extends BaseTableController {
 
   /** Adds backend-provided filter categories only when they contain multiple choices. */
   private async populateFilterDialog(): Promise<void> {
-    const filters: any = await super.getFilters();
+    const filters: Filters = await super.getFilters();
     const viewSettingsDialog: ViewSettingsDialog = await super.getViewSettingsDialog(
       RacesTableController.FILTER_DIALOG
     );
@@ -219,7 +205,7 @@ export default class RacesTableController extends BaseTableController {
       insertFilterCategory(
         viewSettingsDialog,
         { multiSelect: true, key: "boatClass", text: "{i18n>common.boatClass}" },
-        filters.boatClasses.map((boatClass: any) => ({
+        filters.boatClasses.map((boatClass) => ({
           text: `${boatClass.caption} (${boatClass.abbreviation})`,
           key: `boatClass/id___EQ___${boatClass.id}`
         })),
@@ -230,7 +216,7 @@ export default class RacesTableController extends BaseTableController {
       insertFilterCategory(
         viewSettingsDialog,
         { multiSelect: true, key: "ageClass", text: "{i18n>common.ageClass}" },
-        filters.ageClasses.map((ageClass: any) => ({
+        filters.ageClasses.map((ageClass) => ({
           text: `${ageClass.caption} ${ageClass.suffix}`,
           key: `ageClass/id___EQ___${ageClass.id}`
         })),
@@ -241,7 +227,7 @@ export default class RacesTableController extends BaseTableController {
       insertFilterCategory(
         viewSettingsDialog,
         { multiSelect: true, key: "distance", text: "{i18n>common.distance}" },
-        filters.distances.map((distance: any) => ({ text: distance + "m", key: `distance___EQ___${distance}` })),
+        filters.distances.map((distance) => ({ text: distance + "m", key: `distance___EQ___${distance}` })),
         2
       );
     }
@@ -249,7 +235,7 @@ export default class RacesTableController extends BaseTableController {
       insertFilterCategory(
         viewSettingsDialog,
         { multiSelect: false, key: "lightweight", text: "{i18n>common.lightweight}" },
-        filters.lightweight.map((lightweight: any) => ({
+        filters.lightweight.map((lightweight) => ({
           text: lightweight ? this.i18n("common.yes") : this.i18n("common.no"),
           key: `lightweight___EQ___${lightweight}`
         })),
@@ -264,7 +250,7 @@ export default class RacesTableController extends BaseTableController {
    * @returns Whether the list request succeeded; active-regatta loading failures still reject.
    */
   private async loadRacesModel(): Promise<boolean> {
-    const regatta: any = await super.getActiveRegatta();
+    const regatta: Regatta = await super.getActiveRegatta();
     const url: string = `/api/regattas/${regatta.id}/races`;
     const racesModel: JSONModel = super.getViewJSONModel(RacesTableController.RACES_MODEL);
     return await super.updateJSONModel(racesModel, url);

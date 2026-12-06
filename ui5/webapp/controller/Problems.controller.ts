@@ -3,6 +3,7 @@ import Table from "sap/m/Table";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { Routes } from "../model/Routes";
+import type { Regatta } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /**
@@ -57,7 +58,7 @@ export default class ProblemsController extends BaseController {
    * @returns Whether the conflict request succeeded; active-regatta loading failures still reject.
    */
   private async loadProblems(): Promise<boolean> {
-    const regatta: any = await super.getActiveRegatta();
+    const regatta: Regatta = await super.getActiveRegatta();
     const succeeded: boolean = await super.updateJSONModel(
       this.dataLoader,
       `/api/regattas/${regatta.id}/races/club-conflicts`

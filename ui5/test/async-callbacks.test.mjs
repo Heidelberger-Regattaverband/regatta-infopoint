@@ -133,7 +133,9 @@ class JSONModel {
 }
 
 const ajaxRequests = [];
-const fakeJQuery = () => ({ addClass() {} });
+const toastMessages = [];
+const toastClasses = [];
+const fakeJQuery = (selector) => ({ addClass: (name) => toastClasses.push({ selector, name }) });
 fakeJQuery.ajax = (request) => {
   ajaxRequests.push(request);
 };
@@ -377,7 +379,8 @@ function loadController(name) {
     if (id === "jquery") return fakeJQuery;
     if (id === "sap/m/MessageToast")
       return {
-        show: () => {
+        show: (message) => {
+          toastMessages.push(message);
           popupState.toast = true;
         }
       };
@@ -465,6 +468,11 @@ function loadController(name) {
 }
 
 const BaseController = loadController("Base");
+const originalToastHelpers = {
+  info: BaseController.prototype.showInfoMessageToast,
+  error: BaseController.prototype.showErrorMessageToast,
+  success: BaseController.prototype.showSuccessMessageToast
+};
 BaseController.prototype.showDataUpdatedMessage = function (succeeded) {
   this.feedback.push(succeeded);
 };
@@ -476,6 +484,225 @@ BaseController.prototype.showInfoMessageToast = function (message) {
   this.infoToasts.push(message);
   popupState.toast = true;
 };
+
+for (const [name, loader, dual] of [
+  ["RacesTable", "loadRacesModel", false],
+  ["HeatsTable", "loadHeatsModel", false],
+  ["AthletesTable", "loadModel", false],
+  ["ClubsTable", "loadModel", false],
+  ["RaceDetails", "loadRaceModel", false],
+  ["HeatDetails", "loadHeatModel", false],
+  ["AthleteDetails", "loadData", true],
+  ["ClubDetails", "loadData", true],
+  ["ScheduleTable", "loadScheduleModel", false],
+  ["ScoringTable", "loadScoringModel", false]
+]) {
+  test(`${name} refresh disables/restores once and reports success, failure, or rejection once`, async () => {
+    const cases = dual
+      ? [
+          [true, true],
+          [true, false],
+          [false, true],
+          [false, false]
+        ]
+      : [true, false];
+    for (const outcome of [...cases, new Error("Synthetic refresh failure")]) {
+      const controller = new (loadController(name))();
+      const enabled = [];
+      let resolve, reject;
+      const pending = new Promise((done, fail) => {
+        resolve = done;
+        reject = fail;
+      });
+      let loads = 0;
+      controller[loader] = () => {
+        loads++;
+        return pending;
+      };
+      const beforeErrors = errors.length;
+      const result = controller.onRefreshButtonPress({
+        getSource: () => ({ setEnabled: (value) => enabled.push(value) })
+      });
+      assert.deepEqual(enabled, [false]);
+      assert.equal(loads, 1);
+      assert.deepEqual(controller.feedback, []);
+      if (outcome instanceof Error) reject(outcome);
+      else resolve(outcome);
+      await result;
+      await setImmediate();
+      assert.deepEqual(enabled, [false, true]);
+      assert.deepEqual(controller.feedback, [
+        outcome instanceof Error ? false : dual ? outcome[0] && outcome[1] : outcome
+      ]);
+      assert.equal(errors.length - beforeErrors, outcome instanceof Error ? 1 : 0);
+    }
+  });
+}
+
+test("refresh helper handles synchronous loader throws and suppresses late rejection feedback after destruction", async () => {
+  const controller = new BaseController();
+  const enabled = [];
+  const button = { setEnabled: (value) => enabled.push(value) };
+  await controller.refreshWithFeedback(
+    button,
+    () => {
+      throw new Error("Synchronous failure");
+    },
+    "Refresh:"
+  );
+  assert.deepEqual(enabled, [false, true]);
+  assert.deepEqual(controller.feedback, [false]);
+  let reject;
+  const pending = new Promise((_, fail) => {
+    reject = fail;
+  });
+  const task = controller.refreshWithFeedback(button, () => pending, "Refresh:");
+  controller.view.isDestroyed = () => true;
+  const beforeErrors = errors.length;
+  reject(new Error("Late failure"));
+  await task;
+  assert.deepEqual(enabled, [false, true, false, true]);
+  assert.deepEqual(controller.feedback, [false]);
+  assert.equal(errors.length, beforeErrors + 1);
+});
+
+test("shared toast helpers preserve info/error/success styling without opening interactive popups", () => {
+  const controller = new BaseController();
+  const beforeMessages = toastMessages.length;
+  const beforeClasses = toastClasses.length;
+  const beforeConfirmations = confirmations.length;
+  popupState.dialog = popupState.popover = false;
+  for (const kind of ["info", "error", "success"]) originalToastHelpers[kind].call(controller, kind);
+  assert.deepEqual(toastMessages.slice(beforeMessages), ["info", "error", "success"]);
+  assert.deepEqual(
+    toastClasses.slice(beforeClasses),
+    ["Info", "Danger", "Success"].map((kind) => ({ selector: ".sapMMessageToast", name: `sapMMessageToast${kind}` }))
+  );
+  assert.equal(confirmations.length, beforeConfirmations);
+  assert.equal(popupState.dialog, false);
+  assert.equal(popupState.popover, false);
+  for (const name of ["Notifications", "Launchpad"]) {
+    const source = readFileSync(new URL(`../webapp/controller/${name}.controller.ts`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /MessageToast\.show|sapMMessageToast/);
+  }
+});
+
+test("all seven row-selection handlers ignore missing selections, contexts, and bound objects", () => {
+  for (const [name, handler] of [
+    ["RacesTable", "onItemPress"],
+    ["HeatsTable", "onItemPress"],
+    ["AthletesTable", "onItemPress"],
+    ["ClubsTable", "onItemPress"],
+    ["RaceDetails", "onEntriesItemPress"],
+    ["AthleteDetails", "onSelectionChange"],
+    ["ClubDetails", "onSelectionChange"]
+  ]) {
+    const controller = new (loadController(name))();
+    const calls = [];
+    controller.component.getRouter = () => ({ navTo: () => calls.push("navigate") });
+    controller.component.getModel = () => {
+      calls.push("model access");
+      return new JSONModel();
+    };
+    controller.component.getEventBus = () => ({ publish: () => calls.push("publish") });
+    controller.table = {
+      indexOfItem: () => {
+        calls.push("table selection");
+        return 0;
+      },
+      getItems: () => []
+    };
+    for (const item of [
+      undefined,
+      { getBindingContext: () => null },
+      { getBindingContext: () => undefined },
+      { getBindingContext: () => ({ getObject: () => undefined }) },
+      { getBindingContext: () => ({ getObject: () => null }) }
+    ]) {
+      assert.doesNotThrow(() => controller[handler]({ getParameter: () => item }));
+      assert.deepEqual(calls, [], `${name} must not alter state without a bound row`);
+    }
+    if (name.endsWith("Details")) {
+      for (const entry of [{}, { heats: [] }]) {
+        controller[handler]({ getParameter: () => ({ getBindingContext: () => ({ getObject: () => entry }) }) });
+        assert.deepEqual(calls, [], "omitted race/heat links cannot navigate");
+      }
+    }
+  }
+});
+
+test("list binding contexts reuse each controller's view-local model constant", () => {
+  for (const [file, owner, constant] of [
+    ["RacesTable", "RacesTableController", "RACES_MODEL"],
+    ["HeatsTable", "HeatsTableController", "HEATS_MODEL"],
+    ["AthletesTable", "AthletesTable", "ATHLETES_MODEL"],
+    ["ClubsTable", "ClubsTableController", "CLUBS_MODEL"]
+  ]) {
+    const source = readFileSync(new URL(`../webapp/controller/${file}.controller.ts`, import.meta.url), "utf8");
+    assert.match(source, new RegExp(`getBindingContext\\(\\s*${owner}\\.${constant}\\s*\\)`));
+    assert.doesNotMatch(source, /getBindingContext\("(?:races|heats|athletes|clubs)"/);
+  }
+});
+
+test("list selections read bound objects directly and preserve IDs, first/last flags, and navigation targets", () => {
+  for (const [name, model, target, route, param] of [
+    ["RacesTable", "races", "race", Routes.RaceDetails, "raceId"],
+    ["HeatsTable", "heats", "heat", Routes.HeatDetails, "heatId"],
+    ["AthletesTable", "athletes", "athlete", Routes.AthleteDetails, "athleteId"],
+    ["ClubsTable", "clubs", "club", Routes.ClubDetails, "clubId"]
+  ]) {
+    for (const [id, index] of [
+      [0, 0],
+      [47, 1]
+    ]) {
+      const controller = new (loadController(name))();
+      const row = { id, number: "115a" };
+      const models = new Map([
+        [target, new JSONModel()],
+        [`${target}Nav`, new JSONModel()]
+      ]);
+      const navigations = [];
+      controller.component.getModel = (key) => models.get(key);
+      controller.component.getRouter = () => ({
+        navTo: (route, params) => navigations.push({ route, params: { ...params } })
+      });
+      controller.component.getEventBus = () => new FakeEventBus();
+      controller.navModelName = `${target}Nav`;
+      let reads = 0;
+      const item = {
+        getBindingContext: (name) => {
+          assert.equal(name, model);
+          return {
+            getObject: () => {
+              reads++;
+              return row;
+            },
+            getModel: () => {
+              throw new Error("Legacy object lookup");
+            }
+          };
+        }
+      };
+      controller.table = {
+        indexOfItem: (selected) => {
+          assert.equal(selected, item);
+          return index;
+        },
+        getItems: () => [item, {}]
+      };
+      controller.onItemPress({ getParameter: () => item });
+      assert.equal(reads, 1);
+      assert.deepEqual(navigations, [{ route, params: { [param]: id } }]);
+      if (target === "race" || target === "heat") {
+        assert.equal(models.get(target).getData(), row);
+        assert.deepEqual(
+          { ...models.get(`${target}Nav`).getData() },
+          { isFirst: index === 0, isLast: index === 1, disabled: false, back: undefined }
+        );
+      }
+    }
+  }
+});
 
 function mapFixture(render = true) {
   leafletState.maps.length = 0;
@@ -1368,6 +1595,49 @@ test("notification title validation remains effective in both Add and Edit modes
   controller.onSaveNotification();
   assert.equal(writes.length, 0);
   assert.equal(controller.currentNotificationId, 7, "validation does not discard edit identity");
+});
+
+test("typed notification writes preserve numeric/string priorities, nullable text, and visibility-only payloads", async () => {
+  const controller = new (loadController("Notifications"))();
+  controller.component.getActiveRegatta = () => Promise.resolve(new JSONModel({ id: 7 }));
+  let reloads = 0;
+  let closes = 0;
+  controller.loadNotifications = async () => {
+    reloads++;
+  };
+  controller.closeDialog = () => {
+    closes++;
+  };
+  const beforeClasses = toastClasses.length;
+  await controller.createNotification({ title: "Create", text: null, priority: 2, visible: false });
+  const create = ajaxRequests.at(-1);
+  assert.equal(create.type, "POST");
+  assert.equal(create.url, "/api/regattas/7/notifications");
+  assert.deepEqual(JSON.parse(create.data), { title: "Create", text: null, priority: 2, visible: false });
+  assert.equal(closes, 0);
+  create.success();
+  assert.equal(closes, 1);
+  controller.updateNotification(9, { title: "Update", priority: "3", visible: true });
+  const update = ajaxRequests.at(-1);
+  assert.equal(update.type, "PUT");
+  assert.equal(update.url, "/api/notifications/9");
+  assert.deepEqual(JSON.parse(update.data), { title: "Update", priority: 3, visible: true });
+  update.success();
+  assert.equal(closes, 2);
+  controller.updateNotificationVisibility(9, false);
+  const visibility = ajaxRequests.at(-1);
+  assert.deepEqual(JSON.parse(visibility.data), { visible: false });
+  visibility.success();
+  assert.equal(closes, 2, "visibility updates do not close a dialog");
+  assert.equal(reloads, 3);
+  assert.deepEqual(
+    toastClasses.slice(beforeClasses).map(({ name }) => name),
+    ["sapMMessageToastSuccess", "sapMMessageToastSuccess", "sapMMessageToastSuccess"]
+  );
+  update.error(new Error("Rejected update"));
+  assert.equal(controller.errorToasts.at(-1), "notifications.error.updateFailed");
+  assert.equal(closes, 2);
+  assert.equal(reloads, 3);
 });
 
 test("athlete details initializes without the unused table lookup and retains club navigation", () => {
@@ -2588,6 +2858,18 @@ test("component model and channel signatures reject unsupported names and broad 
     import type Table from "sap/m/Table";
     import { ModelNames, type ComponentModelName } from "./ModelNames";
     import { EventBusChannels, EventBusEvents, type EventBusChannel, type EventBusEventId } from "./EventBus";
+    import type { RaceRow, Regatta, Filters, Notification, NotificationDraft, AthleteRow, ClubRow, EntryRow } from "./Types";
+
+    const race: RaceRow = { id: 47, number: "115a", distance: 1500 };
+    // @ts-expect-error Backend race numbers are strings, not numbers.
+    const numericRace: RaceRow = { id: 47, number: 115 };
+    const regatta: Regatta = { id: 7, title: "Test", startDate: "2026-05-23" };
+    const filters: Filters = { boatClasses: [{ id: 1, caption: "Single", abbreviation: "1x" }], ageClasses: [{ id: 2, caption: "Senior", suffix: "A" }], distances: [1500], dates: ["2026-05-23"], lightweight: [false, true], rounds: [{ id: 4, code: "V" }], blocks: [{ begin: "2026-05-23T08:00:00Z", end: "2026-05-23T12:00:00Z", heats: 5 }] };
+    const notification: Notification = { id: 1, title: "Test", priority: 2, visible: true };
+    const draft: NotificationDraft = { title: "Test", priority: "2", text: null, visible: true };
+    const athlete: AthleteRow = { id: 1, firstName: "Ada", lastName: "Example", year: 2000, club: { shortName: "Club" } };
+    const club: ClubRow = { id: 1, shortName: "Club" };
+    const entry: EntryRow = { race, heats: [{ id: 2 }] };
 
     const eventIds: EventBusEventId[] = Object.values(EventBusEvents);
     // @ts-expect-error Unknown event IDs are rejected.
@@ -2596,6 +2878,12 @@ test("component model and channel signatures reject unsupported names and broad 
     const channelAsEvent: EventBusEventId = EventBusChannels.Race;
 
     class ComponentProbe extends BaseController {
+      async payloads(): Promise<void> {
+        const regattaId: number = (await this.getActiveRegatta()).id;
+        const options: Filters = await this.getFilters();
+        // @ts-expect-error Regatta lookup returns a numeric ID.
+        const wrongId: string = (await this.getActiveRegatta()).id;
+      }
       check(name: ComponentModelName, arbitrary: string): void {
         this.getComponentJSONModel(name);
         for (const supported of Object.values(ModelNames)) this.getComponentJSONModel(supported);
@@ -2759,7 +3047,7 @@ test("entry navigation keeps race/heat selections and back targets in the shared
     controller.component.getRouter = () => ({ navTo: (route, params) => navigations.push({ route, params }) });
     controller[handler]({
       getParameter: () => ({
-        getBindingContext: () => ({ getPath: () => "/0", getModel: () => ({ getProperty: () => data }) })
+        getBindingContext: () => ({ getObject: () => data })
       })
     });
     assert.equal(models.get(target).getData().id, 47);
@@ -3569,6 +3857,8 @@ test("subclass helpers and table hooks are protected, while component APIs stay 
     "showDataUpdatedMessage",
     "showInfoMessageToast",
     "showErrorMessageToast",
+    "showSuccessMessageToast",
+    "refreshWithFeedback",
     "runAsync",
     "getContentDensityClass",
     "getEventBus",

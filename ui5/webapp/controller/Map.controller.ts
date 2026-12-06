@@ -25,6 +25,7 @@ import { HTML$AfterRenderingEvent } from "sap/ui/core/HTML";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { Routes } from "../model/Routes";
+import type { Regatta } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /**
@@ -144,7 +145,7 @@ export default class MapController extends BaseController {
    */
   private async loadModel(): Promise<boolean> {
     const view = super.getView();
-    const regatta: any = await super.getActiveRegatta();
+    const regatta: Regatta = await super.getActiveRegatta();
     if (view?.isDestroyed() !== false) {
       return false;
     }
