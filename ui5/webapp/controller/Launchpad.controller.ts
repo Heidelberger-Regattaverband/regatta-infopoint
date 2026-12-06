@@ -3,12 +3,11 @@ import Log from "sap/base/Log";
 import { Button$PressEvent } from "sap/m/Button";
 import { Input$SubmitEvent } from "sap/m/Input";
 import MessageToast from "sap/m/MessageToast";
-import NotificationList from "sap/m/NotificationList";
-import type { NotificationListBase$CloseEvent } from "sap/m/NotificationListBase";
-import NotificationListItem from "sap/m/NotificationListItem";
 import ResponsivePopover from "sap/m/ResponsivePopover";
+import type Event from "sap/ui/base/Event";
 import Control from "sap/ui/core/Control";
 import Fragment from "sap/ui/core/Fragment";
+import type WebComponent from "sap/ui/core/webc/WebComponent";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
@@ -16,6 +15,9 @@ import BaseController from "./Base.controller";
 
 /** Refresh cadence while the launchpad is visible. */
 const NOTIFICATIONS_POLL_INTERVAL_MS = 60_000;
+
+/** The UI5 wrapper converts the native close event's item into its managed control. */
+type NotificationCloseEvent = Event<{ item: WebComponent }, WebComponent>;
 
 /**
  * Launchpad navigation, session login/logout, and periodically refreshed visible notifications.
@@ -121,12 +123,11 @@ export default class LaunchpadController extends BaseController {
   /**
    * Removes and destroys the dismissed notification, then posts its read acknowledgement to the backend.
    *
-   * @param event - Close event whose source notification item stores the backend notification ID in its counter.
+   * @param event - Close event from a Web Component wrapper bound to the notification payload.
    */
-  onNotificationClose(event: NotificationListBase$CloseEvent): void {
-    const item = event.getSource() as NotificationListItem;
-    const notificationId: number = item.getCounter();
-    (item.getParent() as NotificationList).removeItem(item);
+  onNotificationClose(event: NotificationCloseEvent): void {
+    const item = event.getSource();
+    const notificationId = item.getBindingContext("notifications")!.getProperty("id") as number;
     item.destroy();
 
     $.ajax({
@@ -136,6 +137,12 @@ export default class LaunchpadController extends BaseController {
         void this.loadNotifications();
       }
     });
+  }
+
+  /** Keeps all backend priority levels visible without treating priority as a notification status. */
+  formatNotificationPriority(priority?: number): string {
+    const key = `notifications.priority.${Formatter.priority(priority).toLowerCase()}`;
+    return `${super.i18n("notifications.column.priority")}: ${super.i18n(key)}`;
   }
 
   /**

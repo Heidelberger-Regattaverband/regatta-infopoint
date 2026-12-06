@@ -8,5 +8,10 @@ builder:
       afterTask: replaceVersion
       configuration:
         prependPathMappings: true
+        pluginOptions:
+          webcomponents:
+            # The runtime is CDN-hosted, so no framework version is declared here.
+            force: true
+            includeAssets: true
     - name: ui5-tooling-transpile-task
       afterTask: replaceVersion

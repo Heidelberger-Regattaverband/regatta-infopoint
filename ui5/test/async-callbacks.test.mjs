@@ -403,7 +403,8 @@ function loadController(name) {
     // Detail-controller navigation constants; no table controller is executed.
     if (id === "./HeatsTable.controller") return { HEAT_MODEL: "heat", HEAT_NAV_MODEL: "heatNav" };
     if (id === "./RacesTable.controller") return { RACE_MODEL: "race", RACE_NAV_MODEL: "raceNav" };
-    if (id === "../model/Formatter") return name === "HeatsTable" || name === "Timekeeping" ? loadFormatter() : {};
+    if (id === "../model/Formatter")
+      return ["HeatsTable", "Timekeeping", "Launchpad"].includes(name) ? loadFormatter() : {};
     if (id === "../model/Routes") return routesModule;
     if (id === "sap/ui/core/routing/History") return {};
     throw new Error(`Unmocked controller dependency: ${id}`);
@@ -756,7 +757,7 @@ function loadFormatter(locale = "de") {
       if (id === "./Types") return types;
       if (id === "sap/base/Log") return { warning() {} };
       if (id === "sap/ui/core/library") return { IndicationColor: {} };
-      if (id === "sap/m/library") return { Priority: {} };
+      if (id === "sap/m/library") return { Priority: { None: "None", Low: "Low", Medium: "Medium", High: "High" } };
       throw new Error(`Unmocked formatter dependency: ${id}`);
     }
   });
@@ -1234,21 +1235,22 @@ test("dismissed launchpad notifications are destroyed before acknowledgement, an
   const { controller, loads } = launchpadFixture(t);
   const registry = new Map();
   const items = [];
-  const parent = {
-    removeItem(item) {
-      items.splice(items.indexOf(item), 1);
-    }
-  };
   for (const id of [1, 7, 0]) {
     const item = {
       destroyed: false,
-      getCounter() {
+      getBindingContext(model) {
         assert.equal(this.destroyed, false, "the ID must be read before destroying the item");
-        return id;
+        assert.equal(model, "notifications");
+        return {
+          getProperty(path) {
+            assert.equal(path, "id");
+            return id;
+          }
+        };
       },
-      getParent: () => parent,
       destroy() {
-        assert.equal(items.includes(this), false, "remove the item from its owning aggregation first");
+        // ManagedObject.destroy also removes the wrapper from its owning aggregation.
+        items.splice(items.indexOf(this), 1);
         this.destroyed = true;
         registry.delete(id);
       }
@@ -1273,6 +1275,40 @@ test("dismissed launchpad notifications are destroyed before acknowledgement, an
   requests.forEach((request) => request.success());
   await setImmediate();
   assert.equal(loads.length, 3, "the existing acknowledgement-success reload behavior is retained");
+});
+
+test("launchpad Web Components bind notification content and retain dismissal, visibility, and priority semantics", () => {
+  const source = readFileSync(new URL("../webapp/view/Launchpad.view.xml", import.meta.url), "utf8");
+  assert.match(source, /xmlns:notifications="@ui5\/webcomponents-fiori\/dist"/);
+  assert.match(source, /<notifications:NotificationList\s+items="\{path:'notifications>\/',templateShareable:false\}"/);
+  assert.match(source, /visible="\{= \$\{notifications>\/length\} > 0\}"/);
+  assert.match(source, /titleText="\{notifications>title\}"/);
+  assert.match(source, /<notifications:description>\s*<Text text="\{notifications>text\}"/);
+  assert.match(source, /read="false"/);
+  assert.match(source, /showClose="true"/);
+  assert.match(source, /importance="\{= \$\{notifications>priority\} === 3 \? 'Important' : 'Standard'\}"/);
+  assert.match(source, /visible="\{notifications>visible\}"/);
+  assert.match(source, /close="\.onNotificationClose"/);
+  assert.match(source, /notifications>modifiedAt',formatter:'\.formatter\.dayTimeIsoLabel'/);
+  assert.match(source, /notifications>priority',formatter:'\.formatNotificationPriority'/);
+  assert.doesNotMatch(source, /<NotificationList|ui5lint-disable no-deprecated-api|counter=/);
+});
+
+test("launchpad notification footnotes localize each original priority level, including none", () => {
+  const controller = new (loadController("Launchpad"))();
+  for (const [priority, label] of [
+    [undefined, "none"],
+    [0, "none"],
+    [1, "low"],
+    [2, "medium"],
+    [3, "high"],
+    [4, "none"]
+  ]) {
+    assert.equal(
+      controller.formatNotificationPriority(priority),
+      `notifications.column.priority: notifications.priority.${label}`
+    );
+  }
 });
 
 function notificationDialogFixture() {
