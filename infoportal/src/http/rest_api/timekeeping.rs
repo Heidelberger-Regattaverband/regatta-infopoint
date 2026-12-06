@@ -92,6 +92,8 @@ enum ServerEvent {
     TimeStrip { time_stamps: Vec<Timestamp> },
     /// Event to send a single timestamp update to the client
     Timestamp { timestamp: Timestamp },
+    /// Confirms that a timestamp was successfully deleted from the database
+    TimestampDeleted { time: DateTime<Utc> },
     /// Event to send the current heats ready to start to the client
     HeatsReadyToStart { heats: Vec<DbHeat> },
     /// Event to send an error message to the client
@@ -294,10 +296,11 @@ impl Handler<DeleteTimestamp> for TimekeepingActor {
             })
             .map(
                 |result: Result<Timestamp, String>, _actor, ctx: &mut WebsocketContext<TimekeepingActor>| {
-                    if let Err(error) = result {
-                        let event = ServerEvent::Error { error };
-                        ctx.address().do_send(event);
-                    }
+                    let event = match result {
+                        Ok(timestamp) => ServerEvent::TimestampDeleted { time: timestamp.time },
+                        Err(error) => ServerEvent::Error { error },
+                    };
+                    ctx.address().do_send(event);
                 },
             ),
         );
@@ -463,5 +466,52 @@ fn receive_aquarius_events(
         addr.do_send(ServerEvent::AquariusHeats {
             heats: heats.read().unwrap().clone(),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ServerEvent, TimekeepingCommand};
+    use chrono::{DateTime, Utc};
+    use serde_json::json;
+
+    #[test]
+    fn deletion_acknowledgement_matches_the_client_contract() {
+        let time: DateTime<Utc> = "2026-05-23T10:00:00Z".parse().unwrap();
+        assert_eq!(
+            serde_json::to_value(ServerEvent::TimestampDeleted { time }).unwrap(),
+            json!({ "TimestampDeleted": { "time": "2026-05-23T10:00:00Z" } })
+        );
+    }
+
+    #[test]
+    fn errors_use_the_nested_error_envelope() {
+        let event = ServerEvent::Error {
+            error: "Failed to delete timestamp".to_string(),
+        };
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            json!({ "Error": { "error": "Failed to delete timestamp" } })
+        );
+    }
+
+    #[test]
+    fn client_capture_and_heat_assignment_commands_deserialize() {
+        for command in [
+            json!({ "AddStart": { "time": "2026-05-23T10:00:00.000Z" } }),
+            json!({ "AddFinish": { "time": "2026-05-23T10:00:01.123Z" } }),
+            json!({ "DeleteTimestamp": { "time": "2026-05-23T10:00:00Z" } }),
+            json!({ "UpdateTimestamp": { "time": "2026-05-23T10:00:00Z", "heat_nr": 12 } }),
+            json!({ "GetTimestrip": null }),
+            json!({ "GetHeatsReadyToStart": null }),
+        ] {
+            assert!(serde_json::from_value::<TimekeepingCommand>(command).is_ok());
+        }
+    }
+
+    #[test]
+    fn bib_only_assignment_is_not_a_supported_command() {
+        let command = json!({ "UpdateTimestamp": { "time": "2026-05-23T10:00:00Z", "bib_nr": 12 } });
+        assert!(serde_json::from_value::<TimekeepingCommand>(command).is_err());
     }
 }

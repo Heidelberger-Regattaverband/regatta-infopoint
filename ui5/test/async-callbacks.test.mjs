@@ -108,17 +108,79 @@ class JSONModel {
   setSizeLimit(limit) {
     this.iSizeLimit = limit;
   }
-  setDefaultBindingMode() {
+  setDefaultBindingMode(mode) {
+    this.bindingMode = mode;
     return this;
   }
 }
 
 const browserListeners = new Map();
-const addBrowserListener = (type, callback) => {
+const browserCaptureListeners = new Map();
+const addBrowserListener = (type, callback, capture = false) => {
   if (!browserListeners.has(type)) browserListeners.set(type, new Set());
   browserListeners.get(type).add(callback);
+  if (capture) {
+    if (!browserCaptureListeners.has(type)) browserCaptureListeners.set(type, new Set());
+    browserCaptureListeners.get(type).add(callback);
+  }
 };
-const removeBrowserListener = (type, callback) => browserListeners.get(type)?.delete(callback);
+const removeBrowserListener = (type, callback, capture = false) => {
+  if ((browserCaptureListeners.get(type)?.has(callback) ?? false) !== capture) return;
+  browserListeners.get(type)?.delete(callback);
+  browserCaptureListeners.get(type)?.delete(callback);
+};
+
+const popupState = { dialog: false, popover: false, toast: false };
+class FakeControl {}
+class FakePopup {}
+const confirmations = [];
+const fakeMessageBox = {
+  Action: { OK: "OK", CANCEL: "CANCEL" },
+  confirm(message, options) {
+    popupState.dialog = true;
+    confirmations.push({ message, ...options });
+  }
+};
+
+// Minimal DOM ancestry/selector behavior for keyboard-target tests; not a browser rendering fixture.
+class FakeElement {
+  constructor(tagName = "div", attributes = {}, parent = null) {
+    this.tagName = tagName;
+    this.attributes = attributes;
+    this.parent = parent;
+  }
+  contains(target) {
+    for (let element = target; element; element = element.parent) {
+      if (element === this) return true;
+    }
+    return false;
+  }
+  closest(selector) {
+    for (let element = this; element; element = element.parent) {
+      for (const clause of selector.split(",").map((value) => value.trim())) {
+        if (clause === element.tagName) return element;
+        const role = clause.match(/^\[role='([^']+)'\]$/)?.[1];
+        if (role && element.attributes.role === role) return element;
+        if (
+          clause === "[contenteditable]:not([contenteditable='false'])" &&
+          "contenteditable" in element.attributes &&
+          element.attributes.contenteditable !== "false"
+        ) {
+          return element;
+        }
+        if (
+          clause === "[tabindex]:not([tabindex='-1'])" &&
+          "tabindex" in element.attributes &&
+          element.attributes.tabindex !== "-1"
+        ) {
+          return element;
+        }
+      }
+    }
+    return null;
+  }
+}
+const fakeBody = new FakeElement("body");
 
 class FakeEventBus {
   subscriptions = [];
@@ -205,6 +267,8 @@ class FakeWebSocket {
 class Controller {
   constructor() {
     this.feedback = [];
+    this.errorToasts = [];
+    this.infoToasts = [];
     this.busy = [];
     this.routes = new Map();
     this.routeHandlers = new Map();
@@ -263,12 +327,29 @@ function loadController(name) {
   const require = (id) => {
     if (id === "sap/ui/core/mvc/Controller") return Controller;
     if (id === "sap/ui/model/json/JSONModel") return JSONModel;
+    if (id === "sap/ui/model/BindingMode") return { OneWay: "OneWay" };
     if (id === "jquery") return () => ({ addClass() {} });
-    if (id === "sap/m/MessageToast") return { show() {} };
+    if (id === "sap/m/MessageToast")
+      return {
+        show: () => {
+          popupState.toast = true;
+        }
+      };
+    if (id === "sap/ui/core/Control") return FakeControl;
     if (id === "sap/m/GroupHeaderListItem" || id === "sap/m/Dialog") return class {};
     if (id === "sap/m/ViewSettingsFilterItem" || id === "sap/m/ViewSettingsItem") return FakeViewSettingsItem;
     if (id === "sap/ui/model/Filter") return FakeFilter;
-    if (id === "sap/m/MessageBox") return {};
+    if (id === "sap/m/MessageBox") return fakeMessageBox;
+    if (id === "sap/m/InstanceManager") {
+      return {
+        hasOpenDialog: () => popupState.dialog,
+        hasOpenPopover: () => popupState.popover || popupState.toast,
+        getOpenPopovers: () => [
+          ...(popupState.popover ? [new FakeControl()] : []),
+          ...(popupState.toast ? [new FakePopup()] : [])
+        ]
+      };
+    }
     if (id === "sap/ui/model/FilterOperator") return { Contains: "Contains", EQ: "EQ" };
     if (id === "sap/ui/model/Sorter") {
       return class {
@@ -320,6 +401,8 @@ function loadController(name) {
       exports: module.exports,
       require,
       WebSocket: FakeWebSocket,
+      Element: FakeElement,
+      document: { body: fakeBody },
       location: { protocol: "https:", host: "test.invalid" },
       addEventListener: addBrowserListener,
       removeEventListener: removeBrowserListener,
@@ -336,6 +419,14 @@ function loadController(name) {
 const BaseController = loadController("Base");
 BaseController.prototype.showDataUpdatedMessage = function (succeeded) {
   this.feedback.push(succeeded);
+};
+BaseController.prototype.showErrorMessageToast = function (message) {
+  this.errorToasts.push(message);
+  popupState.toast = true;
+};
+BaseController.prototype.showInfoMessageToast = function (message) {
+  this.infoToasts.push(message);
+  popupState.toast = true;
 };
 
 function mapFixture(render = true) {
@@ -898,13 +989,16 @@ test("notifications load on every route match, not directly during initializatio
 });
 
 function timekeepingFixture() {
+  popupState.dialog = popupState.popover = popupState.toast = false;
   const controller = new (loadController("Timekeeping"))();
   const icons = [];
   controller.control.setIcon = (icon) => icons.push(icon);
   controller.onInit();
-  for (const name of ["timestrip", "aquariusHeats", "heats", "bibs"]) controller.models.get(name).setData([]);
+  const root = new FakeElement("div", {}, fakeBody);
+  controller.view.getDomRef = () => root;
+  for (const name of ["timestrip", "aquariusHeats", "heats"]) controller.models.get(name).setData([]);
   controller.routes.get(Routes.Timekeeping)({});
-  return { controller, icons };
+  return { controller, icons, root };
 }
 
 test("timekeeping reconnect invalidates and detaches the previous socket before closing it", () => {
@@ -998,6 +1092,566 @@ test("the active timekeeping socket still requests and updates data normally", (
   socket.onclose({});
   assert.equal(controller.socket, undefined);
   assert.equal(icons.at(-1), "sap-icon://disconnected");
+});
+
+const storedTimestamp = {
+  time: "2026-05-23T10:00:00Z",
+  split: "Start",
+  heat_nr: 7,
+  bib: 12,
+  persisted: true
+};
+
+function connectedTimekeepingFixture() {
+  const fixture = timekeepingFixture();
+  const { controller } = fixture;
+  controller.socket.readyState = FakeWebSocket.OPEN;
+  controller.socket.onopen({});
+  controller.socket.sent.length = 0;
+  controller.models.get("timestrip").setData([{ ...storedTimestamp }]);
+  return fixture;
+}
+
+function timestampChangeEvent(controller, value) {
+  const timestamp = controller.models.get("timestrip").getData()[0];
+  const source = {
+    value,
+    selectedKey: value,
+    getBindingContext: () => ({ getObject: () => timestamp }),
+    setValue(value) {
+      this.value = value;
+    },
+    setSelectedKey(key) {
+      this.selectedKey = key;
+    }
+  };
+  return { getSource: () => source, getParameter: () => value };
+}
+
+function confirmTimestampDeletion(controller, action = "OK") {
+  const event = timestampChangeEvent(controller, "");
+  controller.onDeleteTimestamp(event);
+  const confirmation = confirmations.at(-1);
+  popupState.dialog = false;
+  confirmation.onClose(action);
+}
+
+test("offline start/finish captures remain visible and unconfirmed, with operator feedback and no send", () => {
+  for (const state of [undefined, 0, FakeWebSocket.CLOSED]) {
+    for (const [handler, split] of [
+      ["onStartButtonPress", "Start"],
+      ["onFinishButtonPress", "Finish"]
+    ]) {
+      const { controller } = timekeepingFixture();
+      const socket = controller.socket;
+      if (state === undefined) controller.disconnect();
+      else socket.readyState = state;
+      controller[handler]();
+      const capture = controller.models.get("timestrip").getData()[0];
+      assert.equal(capture.split, split);
+      assert.equal(capture.persisted, false);
+      assert.ok(Number.isFinite(Date.parse(capture.time)), "the original capture time remains available");
+      assert.equal(controller.unconfirmedCaptures.size, 1);
+      assert.equal(socket.sent.length, 0);
+      assert.deepEqual(controller.errorToasts, ["timekeeping.notConnected"]);
+      assert.deepEqual(controller.infoToasts, []);
+    }
+  }
+});
+
+test("a successful send is not persistence confirmation, and a server rejection preserves the capture", () => {
+  const { controller } = connectedTimekeepingFixture();
+  controller.onFinishButtonPress();
+  const capture = controller.models.get("timestrip").getData()[0];
+  assert.deepEqual(controller.socket.sent, [{ AddFinish: { time: capture.time } }]);
+  assert.equal(capture.persisted, false);
+  assert.deepEqual(controller.infoToasts, []);
+  controller.socket.onmessage({ data: JSON.stringify({ Error: { error: "Persistence rejected" } }) });
+  assert.deepEqual(controller.errorToasts, ["Persistence rejected"]);
+  assert.equal(controller.models.get("timestrip").getData()[0], capture);
+  assert.equal(controller.unconfirmedCaptures.size, 1);
+  assert.deepEqual(controller.infoToasts, []);
+});
+
+test("send exceptions are visible and retain the unconfirmed capture", () => {
+  const { controller } = connectedTimekeepingFixture();
+  controller.socket.send = () => {
+    throw new Error("Synthetic send failure");
+  };
+  assert.doesNotThrow(() => controller.onStartButtonPress());
+  assert.equal(controller.models.get("timestrip").getData()[0].persisted, false);
+  assert.equal(controller.unconfirmedCaptures.size, 1);
+  assert.deepEqual(controller.errorToasts, ["timekeeping.sendFailed"]);
+});
+
+test("reconnect snapshots retain unconfirmed captures without automatically replaying them", () => {
+  const { controller } = connectedTimekeepingFixture();
+  controller.onStartButtonPress();
+  const capture = controller.models.get("timestrip").getData()[0];
+  controller.onStatusButtonPress();
+  const socket = controller.socket;
+  socket.readyState = FakeWebSocket.OPEN;
+  socket.onopen({});
+  socket.onmessage({ data: JSON.stringify({ TimeStrip: { time_stamps: [storedTimestamp] } }) });
+  assert.equal(controller.models.get("timestrip").getData()[0], capture);
+  assert.equal(controller.models.get("timestrip").getData().length, 2);
+  assert.deepEqual(socket.sent, [{ GetTimestrip: null }]);
+  assert.equal(controller.unconfirmedCaptures.size, 1);
+});
+
+test("persisted timestamp acknowledgements replace captures rather than duplicate equivalent UTC times", () => {
+  const { controller } = connectedTimekeepingFixture();
+  // Include a zero-millisecond timestamp to exercise Rust's omission of .000 in serialized UTC values.
+  const capture = { ...storedTimestamp, time: "2026-05-23T11:00:00.000Z", persisted: false };
+  controller.unconfirmedCaptures.set(controller.timestampKey(capture.time), capture);
+  controller.updateTimestamp(capture);
+  const confirmed = { ...capture, time: "2026-05-23T11:00:00Z", persisted: true };
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: confirmed } }) });
+  const rows = controller.models.get("timestrip").getData();
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].persisted, true);
+  assert.equal(controller.unconfirmedCaptures.size, 0);
+  assert.deepEqual(controller.infoToasts, ["timekeeping.timestampConfirmed"]);
+});
+
+test("only persisted snapshots reconcile unconfirmed captures", () => {
+  for (const persisted of [false, true]) {
+    const { controller } = connectedTimekeepingFixture();
+    controller.onFinishButtonPress();
+    const capture = controller.models.get("timestrip").getData()[0];
+    controller.socket.onmessage({
+      data: JSON.stringify({ TimeStrip: { time_stamps: [{ ...capture, persisted }, storedTimestamp] } })
+    });
+    assert.equal(controller.models.get("timestrip").getData().length, 2);
+    assert.equal(controller.models.get("timestrip").getData()[0].persisted, persisted);
+    assert.equal(controller.unconfirmedCaptures.size, persisted ? 0 : 1);
+  }
+});
+
+test("offline and rejected deletions keep the persisted row; only the success acknowledgement removes it", () => {
+  for (const connected of [false, true]) {
+    const { controller } = connectedTimekeepingFixture();
+    if (!connected) controller.disconnect();
+    const timestamp = controller.models.get("timestrip").getData()[0];
+    const socket = controller.socket;
+    confirmTimestampDeletion(controller);
+    assert.equal(controller.models.get("timestrip").getData()[0], timestamp);
+    if (connected) {
+      assert.deepEqual(socket.sent, [{ DeleteTimestamp: { time: timestamp.time } }]);
+      socket.onmessage({ data: JSON.stringify({ Error: { error: "Delete rejected" } }) });
+      assert.equal(controller.models.get("timestrip").getData()[0], timestamp);
+      assert.deepEqual(controller.errorToasts, ["Delete rejected"]);
+      assert.deepEqual(controller.infoToasts, []);
+      socket.onmessage({ data: JSON.stringify({ TimestampDeleted: { time: "2026-05-23T10:00:00.000Z" } }) });
+      assert.equal(controller.models.get("timestrip").getData().length, 0);
+      assert.deepEqual(controller.infoToasts, ["timekeeping.timestampDeleted"]);
+    } else {
+      assert.deepEqual(controller.errorToasts, ["timekeeping.notConnected"]);
+    }
+  }
+});
+
+test("cancelling deletion leaves the timestrip and socket unchanged", () => {
+  const { controller } = connectedTimekeepingFixture();
+  confirmTimestampDeletion(controller, "CANCEL");
+  assert.equal(controller.models.get("timestrip").getData().length, 1);
+  assert.deepEqual(controller.socket.sent, []);
+});
+
+test("snapshots from a failed server strip cannot hide persisted rows; refresh reloads through a new socket", () => {
+  const { controller } = connectedTimekeepingFixture();
+  const socket = controller.socket;
+  const timestamp = controller.models.get("timestrip").getData()[0];
+  confirmTimestampDeletion(controller);
+  socket.onmessage({ data: JSON.stringify({ Error: { error: "Delete rejected" } }) });
+  // TimeStrip.delete removes its cached row before attempting SQL, so this is not authoritative.
+  socket.onmessage({ data: JSON.stringify({ TimeStrip: { time_stamps: [] } }) });
+  assert.equal(controller.models.get("timestrip").getData()[0], timestamp);
+  controller.onRefreshButtonPress({});
+  assert.notEqual(controller.socket, socket);
+  assert.equal(socket.closeCalls, 1);
+  const refreshed = controller.socket;
+  refreshed.readyState = FakeWebSocket.OPEN;
+  refreshed.onopen({});
+  refreshed.onmessage({ data: JSON.stringify({ TimeStrip: { time_stamps: [storedTimestamp] } }) });
+  assert.equal(controller.models.get("timestrip").getData()[0].persisted, true);
+  assert.deepEqual(refreshed.sent, [{ GetTimestrip: null }]);
+});
+
+test("a rejected heat assignment cannot overwrite the confirmed value through a mutated server snapshot", () => {
+  const { controller } = connectedTimekeepingFixture();
+  const event = timestampChangeEvent(controller, "12");
+  controller.onHeatChange(event);
+  controller.socket.onmessage({ data: JSON.stringify({ Error: { error: "Heat update rejected" } }) });
+  controller.socket.onmessage({
+    data: JSON.stringify({ TimeStrip: { time_stamps: [{ ...storedTimestamp, heat_nr: 12, persisted: false }] } })
+  });
+  assert.equal(controller.models.get("timestrip").getData()[0].heat_nr, 7);
+  assert.equal(controller.models.get("timestrip").getData()[0].persisted, true);
+});
+
+test("timestamp matching retains distinct sub-millisecond server times", () => {
+  const { controller } = connectedTimekeepingFixture();
+  const first = { ...storedTimestamp, time: "2026-05-23T10:00:00.123100Z" };
+  const second = { ...storedTimestamp, time: "2026-05-23T10:00:00.123200Z" };
+  controller.models.get("timestrip").setData([first, second]);
+  controller.socket.onmessage({
+    data: JSON.stringify({ Timestamp: { timestamp: { ...first, time: "2026-05-23T10:00:00.1231Z", heat_nr: 12 } } })
+  });
+  assert.equal(controller.models.get("timestrip").getData().length, 2);
+  assert.equal(controller.models.get("timestrip").getData()[1], second);
+  controller.socket.onmessage({ data: JSON.stringify({ TimestampDeleted: { time: "2026-05-23T10:00:00.1231Z" } }) });
+  assert.deepEqual(Array.from(controller.models.get("timestrip").getData()), [second]);
+});
+
+test("heat editing restores the confirmed value until acknowledged, including offline and rejected writes", () => {
+  for (const connected of [false, true]) {
+    const { controller } = connectedTimekeepingFixture();
+    if (!connected) controller.disconnect();
+    const event = timestampChangeEvent(controller, "12");
+    controller.onHeatChange(event);
+    assert.equal(event.getSource().value, "7");
+    assert.equal(event.getSource().selectedKey, "7");
+    const row = controller.models.get("timestrip").getData()[0];
+    assert.equal(row.heat_nr, 7);
+    assert.equal(row.persisted, true);
+    if (connected) {
+      assert.deepEqual(controller.socket.sent, [{ UpdateTimestamp: { time: row.time, heat_nr: 12 } }]);
+      controller.socket.onmessage({ data: JSON.stringify({ Error: { error: "Heat update rejected" } }) });
+      assert.equal(row.heat_nr, 7);
+      assert.deepEqual(controller.errorToasts, ["Heat update rejected"]);
+      controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: { ...row, heat_nr: 12 } } }) });
+      assert.equal(controller.models.get("timestrip").getData()[0].heat_nr, 12);
+    } else {
+      assert.deepEqual(controller.errorToasts, ["timekeeping.notConnected"]);
+    }
+  }
+});
+
+test("heat assignment rejects partial, fractional, empty, and out-of-range input without sending", () => {
+  for (const value of ["", " ", "12x", "12.5", "1e2", "-1", "0", "32768", "Infinity"]) {
+    const { controller } = connectedTimekeepingFixture();
+    const event = timestampChangeEvent(controller, value);
+    controller.onHeatChange(event);
+    assert.equal(event.getSource().value, "7", value);
+    assert.deepEqual(controller.socket.sent, [], value);
+    assert.deepEqual(controller.errorToasts, ["timekeeping.invalidHeat"], value);
+  }
+});
+
+test("heat assignment accepts whole-number bounds, leading zeros, and surrounding whitespace", () => {
+  for (const [value, heatNr] of [
+    ["1", 1],
+    ["32767", 32767],
+    ["0012", 12],
+    [" 12 ", 12]
+  ]) {
+    const { controller } = connectedTimekeepingFixture();
+    controller.onHeatChange(timestampChangeEvent(controller, value));
+    assert.deepEqual(controller.socket.sent, [{ UpdateTimestamp: { time: storedTimestamp.time, heat_nr: heatNr } }]);
+    assert.deepEqual(controller.errorToasts, []);
+  }
+});
+
+test("timestamp handlers read the bound object and ignore missing binding contexts", () => {
+  const { controller } = connectedTimekeepingFixture();
+  const row = controller.models.get("timestrip").getData()[0];
+  let selected;
+  controller.onItemChanged = (timestamp) => {
+    selected = timestamp;
+  };
+  controller.onSelectionChange({ getParameter: () => ({ getBindingContext: () => ({ getObject: () => row }) }) });
+  assert.equal(selected, row);
+  const confirmationsBefore = confirmations.length;
+  const unbound = { getSource: () => ({ getBindingContext: () => undefined }), getParameter: () => "12" };
+  controller.onHeatChange(unbound);
+  controller.onDeleteTimestamp(unbound);
+  controller.onSelectionChange({ getParameter: () => undefined });
+  assert.equal(confirmations.length, confirmationsBefore);
+  assert.deepEqual(controller.socket.sent, []);
+});
+
+test("heat editing is one-way, unconfirmed rows stay marked, and bib values are read-only", () => {
+  const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
+  assert.match(source, /value="\{timestrip>heat_nr\}"/);
+  assert.doesNotMatch(source, /mode\s*:/);
+  const { controller } = timekeepingFixture();
+  assert.equal(controller.models.get("timestrip").bindingMode, "OneWay", "the model keeps heat editing one-way");
+  assert.match(source, /<Text text="\{timestrip>bib\}" tooltip="\{i18n>timekeeping\.bibUnsupported\}" \/>/);
+  assert.doesNotMatch(source, /onBibChange|onLoadBibs/);
+  assert.match(source, /<ObjectStatus[\s\S]*?timekeeping\.notConfirmed/);
+  assert.match(source, /press="\.onDeleteTimestamp"/);
+  assert.match(source, /enabled="\{timestrip>persisted\}"[\s\S]*?press="\.onDeleteTimestamp"/);
+});
+
+test("timekeeping row and nested heat-choice templates have explicit binding-owned lifetimes", () => {
+  const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
+  const bindings = Array.from(source.matchAll(/\bitems="\{([^"}]+)\}"/g), (match) =>
+    vm.runInNewContext(`({${match[1]}})`)
+  );
+  assert.deepEqual(
+    bindings.map((binding) => binding.path),
+    ["timestrip>/", "heats>/"]
+  );
+  assert.ok(bindings.every((binding) => binding.templateShareable === false));
+});
+
+function captureKeyEvent(target, overrides = {}) {
+  return {
+    key: " ",
+    target,
+    repeat: false,
+    defaultPrevented: false,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+    shiftKey: false,
+    isComposing: false,
+    prevented: 0,
+    stopped: 0,
+    preventDefault() {
+      this.prevented++;
+      this.defaultPrevented = true;
+    },
+    stopPropagation() {
+      this.stopped++;
+    },
+    ...overrides
+  };
+}
+
+function dispatchKeyboardEvent(type, event, onTarget = () => {}) {
+  const listeners = browserListeners.get(type) ?? [];
+  const captures = browserCaptureListeners.get(type) ?? new Set();
+  for (const listener of listeners) {
+    if (captures.has(listener)) listener(event);
+  }
+  if (!event.stopped) onTarget(event);
+  if (!event.stopped) {
+    for (const listener of listeners) {
+      if (!captures.has(listener)) listener(event);
+    }
+  }
+}
+
+test("Space cannot activate the focused Back button on keydown, auto-repeat, or keyup", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  const backButton = new FakeElement("button", {}, root);
+  let navigations = 0;
+  let pressedSpace = false;
+  controller.component.getRouter = () => ({ navTo: () => navigations++ });
+  controller.control.setGrowingThreshold = () => {};
+  // Model UI5 Button's Space keydown/keyup activation, including its preventDefault on keydown.
+  const onButtonKeyDown = (event) => {
+    if (event.key === " ") {
+      pressedSpace = true;
+      event.preventDefault();
+    }
+    if (event.key === "Enter") controller.onNavBack();
+  };
+  const onButtonKeyUp = (event) => {
+    if (event.key === " " && pressedSpace) {
+      pressedSpace = false;
+      controller.onNavBack();
+    }
+  };
+  controller.onBeforeShow();
+  try {
+    const down = captureKeyEvent(backButton, { code: "Space" });
+    dispatchKeyboardEvent("keydown", down, onButtonKeyDown);
+    for (let index = 0; index < 4; index++) {
+      dispatchKeyboardEvent("keydown", captureKeyEvent(backButton, { code: "Space", repeat: true }), onButtonKeyDown);
+    }
+    const up = captureKeyEvent(backButton, { code: "Space" });
+    dispatchKeyboardEvent("keyup", up, onButtonKeyUp);
+    assert.equal(navigations, 0, "capture must not invoke Back navigation");
+    assert.equal(pressedSpace, false, "UI5's target handler must not see capture keys");
+    assert.equal(controller.socket.sent.length, 1, "a held Space records exactly one finish");
+    assert.ok(controller.socket.sent[0].AddFinish);
+    assert.equal(down.prevented, 1);
+    assert.equal(up.prevented, 1);
+    dispatchKeyboardEvent("keydown", captureKeyEvent(backButton, { key: "Enter", code: "Enter" }), onButtonKeyDown);
+    assert.equal(navigations, 1, "explicit Enter activation of Back remains available");
+  } finally {
+    controller.onBeforeHide();
+  }
+});
+
+test("Space and plus capture once per deliberate press, ignoring key auto-repeat", () => {
+  for (const [key, command] of [
+    [" ", "AddFinish"],
+    ["+", "AddStart"]
+  ]) {
+    const { controller, root } = connectedTimekeepingFixture();
+    const first = captureKeyEvent(root, { key, shiftKey: key === "+" });
+    controller.keyListener(first);
+    for (let index = 0; index < 4; index++) controller.keyListener(captureKeyEvent(root, { key, repeat: true }));
+    assert.equal(controller.socket.sent.length, 1);
+    assert.ok(controller.socket.sent[0][command]);
+    assert.equal(first.prevented, 1);
+    assert.equal(first.stopped, 1);
+  }
+});
+
+test("capture keys override focused non-editable timekeeping controls without activating them", () => {
+  for (const key of ["+", " "]) {
+    const { controller, root } = connectedTimekeepingFixture();
+    root.attributes.tabindex = "0";
+    const targets = [
+      fakeBody,
+      root,
+      new FakeElement("span", {}, new FakeElement("button", {}, root)),
+      new FakeElement("a", {}, root),
+      new FakeElement("div", { tabindex: "0" }, root),
+      ...["button", "row", "listitem", "tab", "option", "checkbox", "radio", "switch", "menuitem"].map(
+        (role) => new FakeElement("span", {}, new FakeElement("div", { role }, root))
+      )
+    ];
+    for (const target of targets) {
+      for (const shiftKey of key === "+" ? [false, true] : [false]) {
+        const before = controller.socket.sent.length;
+        const event = captureKeyEvent(target, { key, shiftKey });
+        controller.keyListener(event);
+        assert.equal(controller.socket.sent.length, before + 1, "non-editable focus must not swallow capture keys");
+        assert.ok(controller.socket.sent.at(-1)[key === "+" ? "AddStart" : "AddFinish"]);
+        assert.equal(event.prevented, 1);
+        const up = captureKeyEvent(target, { key, shiftKey });
+        controller.keyUpListener(up);
+        assert.equal(up.prevented, 1, "release must not activate the focused control either");
+      }
+    }
+  }
+});
+
+test("both capture shortcuts leave text editing and its nested elements alone", () => {
+  for (const key of [" ", "+"]) {
+    const { controller, root } = connectedTimekeepingFixture();
+    const editors = [
+      ...["input", "textarea", "select"].map((tag) => new FakeElement(tag, {}, root)),
+      new FakeElement("div", { contenteditable: "true" }, root),
+      new FakeElement("div", { contenteditable: "" }, root),
+      ...["textbox", "combobox", "spinbutton", "dialog"].map((role) => new FakeElement("div", { role }, root))
+    ];
+    for (const editor of editors) {
+      const event = captureKeyEvent(new FakeElement("span", {}, editor), { key });
+      controller.keyListener(event);
+      assert.equal(event.prevented, 0);
+      assert.equal(event.stopped, 0);
+      const up = captureKeyEvent(event.target, { key });
+      controller.keyUpListener(up);
+      assert.equal(up.prevented, 0, "an editor's ordinary key release remains unhandled");
+    }
+    assert.deepEqual(controller.socket.sent, []);
+    assert.equal(controller.unconfirmedCaptures.size, 0);
+  }
+});
+
+test("open dialogs and popovers block capture even if a key event targets the page background", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  for (const popup of ["dialog", "popover"]) {
+    popupState[popup] = true;
+    for (const key of [" ", "+"]) {
+      const event = captureKeyEvent(root, { key });
+      controller.keyListener(event);
+      assert.equal(event.prevented, 0);
+    }
+    popupState[popup] = false;
+  }
+  assert.deepEqual(controller.socket.sent, []);
+});
+
+test("start and finish shortcuts remain active while a timestamp success toast is visible", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  controller.keyListener(captureKeyEvent(root, { key: "+" }));
+  const capture = controller.models.get("timestrip").getData()[0];
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: { ...capture, persisted: true } } }) });
+  assert.equal(popupState.toast, true, "UI5 registers the acknowledgement toast as a popup, not a Control");
+  for (const key of ["+", " ", "+", " "]) {
+    const before = controller.socket.sent.length;
+    controller.keyListener(captureKeyEvent(root, { key }));
+    assert.equal(controller.socket.sent.length, before + 1, "a visible toast must not swallow capture presses");
+    assert.ok(controller.socket.sent.at(-1)[key === "+" ? "AddStart" : "AddFinish"]);
+  }
+});
+
+test("error toasts do not block captures, but actual dialogs and popovers still do", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  controller.socket.onmessage({ data: JSON.stringify({ Error: { error: "Persistence rejected" } }) });
+  assert.equal(popupState.toast, true);
+  for (const key of ["+", " "]) {
+    const before = controller.socket.sent.length;
+    controller.keyListener(captureKeyEvent(root, { key }));
+    assert.equal(controller.socket.sent.length, before + 1);
+  }
+  const before = controller.socket.sent.length;
+  for (const popup of ["dialog", "popover"]) {
+    popupState[popup] = true;
+    for (const key of ["+", " "]) controller.keyListener(captureKeyEvent(root, { key }));
+    assert.equal(
+      controller.socket.sent.length,
+      before,
+      "toast exceptions must not bypass interactive popup protection"
+    );
+    popupState[popup] = false;
+  }
+});
+
+test("focused capture buttons retain Enter activation without an additional global shortcut capture", () => {
+  for (const handler of ["onStartButtonPress", "onFinishButtonPress"]) {
+    const { controller, root } = connectedTimekeepingFixture();
+    const button = new FakeElement("button", {}, root);
+    controller.keyListener(captureKeyEvent(button, { key: "Enter", code: "Enter" }));
+    assert.deepEqual(controller.socket.sent, [], "Enter remains a normal button activation key");
+    controller[handler](); // The button's normal press event remains the only capture source for Enter or a click.
+    assert.equal(controller.socket.sent.length, 1);
+  }
+});
+
+test("capture key release is consumed by physical key even if Shift or focus changes", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  controller.keyListener(captureKeyEvent(root, { key: "+", code: "Equal", shiftKey: true }));
+  const up = captureKeyEvent(new FakeElement("button", {}, root), { key: "=", code: "Equal" });
+  controller.keyUpListener(up);
+  assert.equal(up.prevented, 1);
+  assert.equal(up.stopped, 1);
+  assert.equal(controller.captureKeysDown.size, 0);
+  assert.equal(controller.socket.sent.length, 1, "releases do not capture another timestamp");
+});
+
+test("handled events, composition, modifiers, unrelated keys, and targets outside timekeeping do not capture", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  for (const overrides of [
+    { defaultPrevented: true },
+    { isComposing: true },
+    { ctrlKey: true },
+    { altKey: true },
+    { metaKey: true },
+    { shiftKey: true },
+    { key: "Enter" },
+    { key: "a" },
+    { target: new FakeElement("div", {}, fakeBody) }
+  ]) {
+    const event = captureKeyEvent(root, overrides);
+    controller.keyListener(event);
+    assert.equal(event.prevented, 0);
+  }
+  assert.deepEqual(controller.socket.sent, []);
+});
+
+test("shortcut listeners follow timekeeping visibility and remain detached after hiding", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  controller.onBeforeShow();
+  assert.ok(browserListeners.get("keydown").has(controller.keyListener));
+  assert.ok(browserCaptureListeners.get("keydown").has(controller.keyListener));
+  assert.ok(browserCaptureListeners.get("keyup").has(controller.keyUpListener));
+  controller.captureKeysDown.add("Space");
+  controller.onBeforeHide();
+  assert.equal(browserListeners.get("keydown").has(controller.keyListener), false);
+  assert.equal(browserListeners.get("keyup").has(controller.keyUpListener), false);
+  assert.equal(controller.captureKeysDown.size, 0);
+  const event = captureKeyEvent(root);
+  for (const listener of browserListeners.get("keydown")) listener(event);
+  assert.equal(controller.unconfirmedCaptures.size, 0);
 });
 
 function monitoringFixture() {
@@ -1740,7 +2394,7 @@ test("ready-heat updates expose all choices without expanding the other timekeep
     assert.equal(model.getData().slice(0, model.iSizeLimit).length, count);
     assert.equal(model.iSizeLimit, Math.max(1, count));
     if (count) assert.equal(model.getData().slice(0, model.iSizeLimit).at(-1).number, count);
-    for (const name of ["timestrip", "aquariusHeats", "bibs"]) {
+    for (const name of ["timestrip", "aquariusHeats"]) {
       assert.equal(controller.models.get(name).iSizeLimit, 100, `${name} must keep its own limit`);
     }
   }

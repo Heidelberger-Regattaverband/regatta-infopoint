@@ -1,17 +1,47 @@
 import Button, { Button$PressEvent } from "sap/m/Button";
 import { ComboBox$ChangeEvent } from "sap/m/ComboBox";
 import { ComboBoxBase$LoadItemsEvent } from "sap/m/ComboBoxBase";
+import InstanceManager from "sap/m/InstanceManager";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
-import ListItemBase from "sap/m/ListItemBase";
 import MessageBox from "sap/m/MessageBox";
 import Table from "sap/m/Table";
+import Control from "sap/ui/core/Control";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
-import Context from "sap/ui/model/Context";
+import BindingMode from "sap/ui/model/BindingMode";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import ListBinding from "sap/ui/model/ListBinding";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
 import BaseTableController from "./BaseTable.controller";
+
+const SPLIT_START = "Start";
+const SPLIT_FINISH = "Finish";
+type TimekeepingSplit = typeof SPLIT_START | typeof SPLIT_FINISH;
+
+/** Timestamp payload serialized by the Rust timekeeping endpoint. */
+interface TimekeepingTimestamp {
+  time: string;
+  split: TimekeepingSplit;
+  heat_nr: number | null;
+  bib: number | null;
+  persisted: boolean;
+}
+
+type TimekeepingCommand =
+  | { AddStart: { time: string } }
+  | { AddFinish: { time: string } }
+  | { DeleteTimestamp: { time: string } }
+  | { UpdateTimestamp: { time: string; heat_nr: number } }
+  | { GetTimestrip: null }
+  | { GetHeatsReadyToStart: null };
+
+type TimekeepingServerEvent =
+  | { Error: { error: string } }
+  | { AquariusHeats: { heats: unknown[] } }
+  | { Timestamp: { timestamp: TimekeepingTimestamp } }
+  | { TimestampDeleted: { time: string } }
+  | { TimeStrip: { time_stamps: TimekeepingTimestamp[] } }
+  | { HeatsReadyToStart: { heats: unknown[] } };
 
 /**
  * Live timestrip and Aquarius heat view with WebSocket commands for start/finish timestamps and assignments.
@@ -22,13 +52,18 @@ export default class TimekeepingController extends BaseTableController {
   private static readonly TIMESTRIP_MODEL: string = "timestrip";
   private static readonly AQUARIUS_HEATS_MODEL: string = "aquariusHeats";
   private static readonly HEATS_MODEL: string = "heats";
-  private static readonly BIBS_MODEL: string = "bibs";
 
   readonly formatter: Formatter = Formatter;
   private socket?: WebSocket;
   private statusButton?: Button;
-  // bind keyListener method to this context to have access to navigation methods
+  // Retain captures until persistence is confirmed; never replay them automatically after reconnecting.
+  private readonly unconfirmedCaptures = new Map<string, TimekeepingTimestamp>();
+  // Failed writes can mutate the server's cached strip. Refresh must open a new actor to reload the database.
+  private timestripNeedsReload = false;
+  // Keep bound handlers stable for listener registration and removal.
   private readonly keyListener: (event: KeyboardEvent) => void = this.onKeyDown.bind(this);
+  private readonly keyUpListener: (event: KeyboardEvent) => void = this.onKeyUp.bind(this);
+  private readonly captureKeysDown = new Set<string>();
 
   /** Registers timekeeping models, table behavior, visibility-scoped keyboard shortcuts, and route connection. */
   onInit(): void {
@@ -36,10 +71,12 @@ export default class TimekeepingController extends BaseTableController {
     this.statusButton = this.byId("timekeepingStatusButton") as Button;
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.getView()?.addEventDelegate({ onBeforeShow: this.onBeforeShow, onBeforeHide: this.onBeforeHide }, this);
-    super.setViewModel(new JSONModel(), TimekeepingController.TIMESTRIP_MODEL);
+    super.setViewModel(
+      new JSONModel([]).setDefaultBindingMode(BindingMode.OneWay),
+      TimekeepingController.TIMESTRIP_MODEL
+    );
     super.setViewModel(new JSONModel(), TimekeepingController.AQUARIUS_HEATS_MODEL);
     super.setViewModel(new JSONModel(), TimekeepingController.HEATS_MODEL);
-    super.setViewModel(new JSONModel(), TimekeepingController.BIBS_MODEL);
     super
       .getRouter()
       ?.getRoute(Routes.Timekeeping)
@@ -55,12 +92,15 @@ export default class TimekeepingController extends BaseTableController {
   }
 
   private onBeforeShow(): void {
-    globalThis.addEventListener("keydown", this.keyListener);
+    globalThis.addEventListener("keydown", this.keyListener, true);
+    globalThis.addEventListener("keyup", this.keyUpListener, true);
   }
 
   /** Removes timekeeping shortcuts and closes the socket when the page is hidden. */
   private onBeforeHide(): void {
-    globalThis.removeEventListener("keydown", this.keyListener);
+    globalThis.removeEventListener("keydown", this.keyListener, true);
+    globalThis.removeEventListener("keyup", this.keyUpListener, true);
+    this.captureKeysDown.clear();
     this.disconnect();
   }
 
@@ -70,12 +110,11 @@ export default class TimekeepingController extends BaseTableController {
    * @param event - Selection event whose list item is bound to a timestrip timestamp.
    */
   onSelectionChange(event: ListBase$SelectionChangeEvent): void {
-    const selectedItem: ListItemBase | undefined = event.getParameter("listItem");
-    if (selectedItem) {
-      const bindingCtx: Context | null | undefined = selectedItem.getBindingContext(
-        TimekeepingController.TIMESTRIP_MODEL
-      );
-      const timestamp: any = bindingCtx?.getModel().getProperty(bindingCtx.getPath());
+    const timestamp = event
+      .getParameter("listItem")
+      ?.getBindingContext(TimekeepingController.TIMESTRIP_MODEL)
+      ?.getObject();
+    if (timestamp) {
       this.onItemChanged(timestamp);
     }
   }
@@ -91,11 +130,11 @@ export default class TimekeepingController extends BaseTableController {
   }
 
   onStartButtonPress(): void {
-    this.sendAddStartCommand();
+    this.captureTimestamp(SPLIT_START);
   }
 
   onFinishButtonPress(): void {
-    this.sendAddFinishCommand();
+    this.captureTimestamp(SPLIT_FINISH);
   }
 
   /**
@@ -104,33 +143,33 @@ export default class TimekeepingController extends BaseTableController {
    * @param _event - Refresh-button press event; unused because the command needs no source-specific arguments.
    */
   onRefreshButtonPress(_event: Button$PressEvent): void {
-    this.sendGetTimestripCommand();
+    if (this.timestripNeedsReload) {
+      this.connect();
+    } else {
+      this.sendCommand({ GetTimestrip: null });
+    }
   }
 
   /**
-   * After confirmation, sends a delete command and immediately removes the timestamp from the local timestrip.
+   * After confirmation, requests deletion. The row stays until the server confirms successful persistence.
    *
    * @param event - Delete-button press event whose binding context identifies the timestamp's time key.
    */
   onDeleteTimestamp(event: Button$PressEvent): void {
-    const bindingCtx: Context | null | undefined = event
-      .getSource()
-      .getBindingContext(TimekeepingController.TIMESTRIP_MODEL);
-    if (bindingCtx) {
-      const timestamp: any = bindingCtx.getModel().getProperty(bindingCtx.getPath());
-      if (timestamp?.time) {
-        MessageBox.confirm(super.i18n("timekeeping.deleteTimestamp.message"), {
-          title: super.i18n("timekeeping.deleteTimestamp.title"),
-          emphasizedAction: MessageBox.Action.CANCEL,
-          onClose: (action: any) => {
-            if (action === MessageBox.Action.OK) {
-              this.sendCommand({ DeleteTimestamp: { time: timestamp.time } });
-              this.deleteTimestamp(timestamp);
-            }
-          }
-        });
-      }
+    const timestamp = event.getSource().getBindingContext(TimekeepingController.TIMESTRIP_MODEL)?.getObject() as
+      TimekeepingTimestamp | undefined;
+    if (!timestamp?.time || !timestamp.persisted) {
+      return;
     }
+    MessageBox.confirm(super.i18n("timekeeping.deleteTimestamp.message"), {
+      title: super.i18n("timekeeping.deleteTimestamp.title"),
+      emphasizedAction: MessageBox.Action.CANCEL,
+      onClose: (action) => {
+        if (action === MessageBox.Action.OK) {
+          this.sendCommand({ DeleteTimestamp: { time: timestamp.time } });
+        }
+      }
+    });
   }
 
   /**
@@ -139,7 +178,7 @@ export default class TimekeepingController extends BaseTableController {
    * @param event - Lazy-load event whose source combo box provides the items binding to resume.
    */
   onLoadHeats(event: ComboBoxBase$LoadItemsEvent): void {
-    this.sendGetHeatsReadyToStartCommand();
+    this.sendCommand({ GetHeatsReadyToStart: null });
     const binding: ListBinding | undefined = event.getSource().getBinding("items") as ListBinding;
     if (binding) {
       binding.resume();
@@ -149,50 +188,27 @@ export default class TimekeepingController extends BaseTableController {
   }
 
   /**
-   * Placeholder for lazy bib loading; no command is currently sent.
-   *
-   * @param _event - Bib combo-box lazy-load event; currently unused because bib loading is not implemented.
-   */
-  onLoadBibs(_event: ComboBoxBase$LoadItemsEvent): void {
-    // TODO: Implement loading bibs for timestrip item
-  }
-
-  /**
-   * Updates the local heat assignment and sends its parsed numeric value to the backend.
+   * Sends a validated heat assignment, keeping the displayed value unchanged until server acknowledgement.
    *
    * @param event - Combo-box change event providing the entered heat number and timestamp binding context.
    */
   onHeatChange(event: ComboBox$ChangeEvent): void {
-    const heatNr: string = event.getParameter("value") || "";
-    const bindingCtx: Context | null | undefined = event
-      .getSource()
-      .getBindingContext(TimekeepingController.TIMESTRIP_MODEL);
-    if (bindingCtx) {
-      const timestamp: any = bindingCtx.getModel().getProperty(bindingCtx.getPath());
-      if (timestamp) {
-        timestamp.heat_nr = heatNr;
-        this.sendCommand({ UpdateTimestamp: { time: timestamp.time, heat_nr: Number.parseInt(heatNr, 10) } });
-      }
+    const heatNr: string = (event.getParameter("value") || "").trim();
+    const source = event.getSource();
+    const timestamp = source.getBindingContext(TimekeepingController.TIMESTRIP_MODEL)?.getObject() as
+      TimekeepingTimestamp | undefined;
+    if (!timestamp) {
+      return;
     }
-  }
-
-  /**
-   * Updates the local bib assignment and sends its parsed numeric value to the backend.
-   *
-   * @param event - Combo-box change event providing the entered bib number and timestamp binding context.
-   */
-  onBibChange(event: ComboBox$ChangeEvent): void {
-    const bibNr: string = event.getParameter("value") || "";
-    const bindingCtx: Context | null | undefined = event
-      .getSource()
-      .getBindingContext(TimekeepingController.TIMESTRIP_MODEL);
-    if (bindingCtx) {
-      const timestamp: any = bindingCtx.getModel().getProperty(bindingCtx.getPath());
-      if (timestamp) {
-        timestamp.bib_nr = bibNr;
-        this.sendCommand({ UpdateTimestamp: { time: timestamp.time, bib_nr: Number.parseInt(bibNr, 10) } });
-      }
+    const confirmedValue = String(timestamp.heat_nr ?? "");
+    source.setSelectedKey(confirmedValue);
+    source.setValue(confirmedValue);
+    const number = Number(heatNr);
+    if (!/^\d+$/.test(heatNr) || number < 1 || number > 32767) {
+      super.showErrorMessageToast(super.i18n("timekeeping.invalidHeat"));
+      return;
     }
+    this.sendCommand({ UpdateTimestamp: { time: timestamp.time, heat_nr: number } });
   }
 
   /**
@@ -203,20 +219,12 @@ export default class TimekeepingController extends BaseTableController {
   protected onItemChanged(_item: any): void {}
 
   /**
-   * Placeholder for a combined timekeeping snapshot; current socket messages update individual models instead.
-   *
-   * @param _timekeeping - Timekeeping snapshot; unused because this placeholder has no implementation.
-   */
-  private updateModel(_timekeeping: any) {
-    // nothing to do yet
-  }
-
-  /**
    * Replaces the timekeeping socket and requests the full timestrip once connected.
    * Only callbacks from the currently owned socket may update status or heat/timestamp models.
    */
   private connect() {
     this.disconnect();
+    this.timestripNeedsReload = false;
     this.statusButton?.setIcon("sap-icon://disconnected");
 
     const location: Location = globalThis.location;
@@ -230,7 +238,7 @@ export default class TimekeepingController extends BaseTableController {
       if (this.socket !== socket) {
         return;
       }
-      this.sendGetTimestripCommand();
+      this.sendCommand({ GetTimestrip: null });
       this.statusButton?.setIcon("sap-icon://connected");
       console.debug("Timekeeping WebSocket Connected");
     };
@@ -246,24 +254,30 @@ export default class TimekeepingController extends BaseTableController {
       if (this.socket !== socket) {
         return;
       }
-      const data: any = JSON.parse(msgEvent.data);
-      if (data.error) {
-        console.error("Timekeeping WebSocket error:", data.error);
-        super.showErrorMessageToast(data.error);
-      } else if (data.AquariusHeats) {
+      const data: TimekeepingServerEvent = JSON.parse(msgEvent.data);
+      if ("Error" in data) {
+        this.timestripNeedsReload = true;
+        console.error("Timekeeping WebSocket error:", data.Error.error);
+        super.showErrorMessageToast(data.Error.error);
+      } else if ("AquariusHeats" in data) {
         super.getViewJSONModel(TimekeepingController.AQUARIUS_HEATS_MODEL).setData(data.AquariusHeats.heats);
-      } else if (data.Timestamp) {
+      } else if ("Timestamp" in data) {
         this.updateTimestamp(data.Timestamp.timestamp);
-        super.showInfoMessageToast("Timestamp added successfully");
-      } else if (data.TimeStrip) {
-        super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL).setData(data.TimeStrip.time_stamps);
-        super.showInfoMessageToast("Timestrip retrieved successfully");
-      } else if (data.HeatsReadyToStart) {
-        const heats: any[] = data.HeatsReadyToStart.heats;
+        if (data.Timestamp.timestamp.persisted) {
+          super.showInfoMessageToast(super.i18n("timekeeping.timestampConfirmed"));
+        }
+      } else if ("TimestampDeleted" in data) {
+        this.deleteTimestamp(data.TimestampDeleted.time);
+        super.showInfoMessageToast(super.i18n("timekeeping.timestampDeleted"));
+      } else if ("TimeStrip" in data) {
+        if (!this.timestripNeedsReload) {
+          this.replaceTimestrip(data.TimeStrip.time_stamps);
+        }
+      } else if ("HeatsReadyToStart" in data) {
+        const heats = data.HeatsReadyToStart.heats;
         const heatsModel = super.getViewJSONModel(TimekeepingController.HEATS_MODEL);
         heatsModel.setSizeLimit(Math.max(1, heats.length));
         heatsModel.setData(heats);
-        super.showInfoMessageToast("Heats ready to start retrieved successfully");
       } else {
         console.warn(`Received unknown Timekeeping WebSocket event type: ${JSON.stringify(data)}`);
       }
@@ -275,10 +289,14 @@ export default class TimekeepingController extends BaseTableController {
    *
    * @param timestamp - Incoming backend timestamp whose `time` field identifies the existing row, if any.
    */
-  private updateTimestamp(timestamp: any) {
+  private updateTimestamp(timestamp: TimekeepingTimestamp): void {
+    const key = this.timestampKey(timestamp.time);
+    if (timestamp.persisted) {
+      this.unconfirmedCaptures.delete(key);
+    }
     const timestripModel: JSONModel = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL);
-    const existingTimestamps: any[] = timestripModel.getData() || [];
-    const timestampIndex: number = existingTimestamps.findIndex((t: any) => t.time === timestamp.time);
+    const existingTimestamps: TimekeepingTimestamp[] = timestripModel.getData() || [];
+    const timestampIndex: number = existingTimestamps.findIndex((t) => this.timestampKey(t.time) === key);
     if (timestampIndex >= 0) {
       existingTimestamps[timestampIndex] = timestamp;
     } else {
@@ -288,18 +306,40 @@ export default class TimekeepingController extends BaseTableController {
   }
 
   /**
-   * Removes the local timestamp matching the supplied time key without waiting for backend acknowledgement.
+   * Reconciles a server snapshot without dropping captures whose persistence has not been confirmed.
    *
-   * @param timestamp - Timestamp object whose `time` field identifies the local row to remove.
+   * @param timestamps - Server-side timestrip snapshot.
    */
-  private deleteTimestamp(timestamp: any) {
-    const timestripModel: JSONModel = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL);
-    const existingTimestamps: any[] = timestripModel.getData() || [];
-    const timestampIndex: number = existingTimestamps.findIndex((t: any) => t.time === timestamp.time);
-    if (timestampIndex >= 0) {
-      existingTimestamps.splice(timestampIndex, 1);
+  private replaceTimestrip(timestamps: TimekeepingTimestamp[]): void {
+    for (const timestamp of timestamps) {
+      if (timestamp.persisted) {
+        this.unconfirmedCaptures.delete(this.timestampKey(timestamp.time));
+      }
     }
-    timestripModel.setData(existingTimestamps);
+    const unconfirmed = Array.from(this.unconfirmedCaptures.values()).reverse();
+    super
+      .getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL)
+      .setData([
+        ...unconfirmed,
+        ...timestamps.filter((timestamp) => !this.unconfirmedCaptures.has(this.timestampKey(timestamp.time)))
+      ]);
+  }
+
+  /** Removes a timestamp only after the server acknowledges its successful deletion. */
+  private deleteTimestamp(time: string): void {
+    const timestripModel: JSONModel = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL);
+    const existingTimestamps: TimekeepingTimestamp[] = timestripModel.getData() || [];
+    const key = this.timestampKey(time);
+    this.unconfirmedCaptures.delete(key);
+    timestripModel.setData(existingTimestamps.filter((timestamp) => this.timestampKey(timestamp.time) !== key));
+  }
+
+  /** Normalizes trailing fractional zeros in UTC wire times without discarding sub-millisecond precision. */
+  private timestampKey(time: string): string {
+    return time.replace(/\.(\d+)Z$/, (_fraction, digits: string) => {
+      const trimmed = digits.replace(/0+$/, "");
+      return trimmed ? `.${trimmed}Z` : "Z";
+    });
   }
 
   /** Invalidates socket ownership and detaches callbacks before closing; safe to call more than once. */
@@ -317,56 +357,83 @@ export default class TimekeepingController extends BaseTableController {
   }
 
   /**
-   * Sends a JSON-encoded protocol command only when the socket is open; disconnected commands are discarded.
+   * Sends a JSON-encoded command only when connected; failed sends are reported rather than silently discarded.
    *
    * @param command - Protocol object containing a command name and its payload, such as `AddStart` or `GetTimestrip`.
    */
-  private sendCommand(command: any) {
-    if (this.socket?.readyState === WebSocket.OPEN) {
+  private sendCommand(command: TimekeepingCommand): void {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      super.showErrorMessageToast(super.i18n("timekeeping.notConnected"));
+      return;
+    }
+    try {
       this.socket.send(JSON.stringify(command));
+    } catch (error) {
+      console.error("Failed to send timekeeping command:", error);
+      super.showErrorMessageToast(super.i18n("timekeeping.sendFailed"));
     }
   }
 
-  /** Requests a full timestrip snapshot rather than an incremental timestamp update. */
-  private sendGetTimestripCommand() {
-    this.sendCommand({ GetTimestrip: null });
-  }
-
-  /** Adds a start timestamp using the browser's current clock, serialized as a UTC ISO string. */
-  private sendAddStartCommand() {
-    this.sendCommand({ AddStart: { time: new Date().toISOString() } });
-  }
-
-  /** Adds a finish timestamp using the browser's current clock, serialized as a UTC ISO string. */
-  private sendAddFinishCommand() {
-    this.sendCommand({ AddFinish: { time: new Date().toISOString() } });
-  }
-
-  private sendGetHeatsReadyToStartCommand() {
-    this.sendCommand({ GetHeatsReadyToStart: null });
+  /** Keeps the original capture time visible as unconfirmed until a persisted timestamp arrives. */
+  private captureTimestamp(split: TimekeepingSplit): void {
+    const time = new Date().toISOString();
+    const timestamp: TimekeepingTimestamp = { time, split, heat_nr: null, bib: null, persisted: false };
+    this.unconfirmedCaptures.set(this.timestampKey(time), timestamp);
+    this.updateTimestamp(timestamp);
+    this.sendCommand(split === SPLIT_START ? { AddStart: { time } } : { AddFinish: { time } });
   }
 
   /**
-   * Maps Space to a finish and `+` to a start, suppressing default browser handling for those keys.
+   * Reserves Space/`+` for capture before focused controls can activate; editors and dialogs keep normal handling.
    *
    * @param event - Browser keyboard event used to choose the timestamp command and stop further key handling.
    */
   private onKeyDown(event: KeyboardEvent): void {
-    switch (event.key) {
-      case " ":
-        this.sendAddFinishCommand();
-        event.stopPropagation();
+    const key = event.code || event.key;
+    if (event.repeat) {
+      if (this.captureKeysDown.has(key)) {
         event.preventDefault();
-        event.stopImmediatePropagation();
-        break;
-      case "+":
-        this.sendAddStartCommand();
         event.stopPropagation();
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        break;
-      default:
-        break;
+      }
+      return;
+    }
+    if (
+      (event.key !== " " && event.key !== "+") ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.metaKey ||
+      (event.shiftKey && event.key === " ") ||
+      InstanceManager.hasOpenDialog() ||
+      // MessageToast registers plain Popup instances here too; only interactive controls should block capture.
+      InstanceManager.getOpenPopovers().some((popover) => popover instanceof Control)
+    ) {
+      return;
+    }
+    const target = event.target;
+    const viewRoot = super.getView()?.getDomRef();
+    if (
+      !(target instanceof Element) ||
+      (!viewRoot?.contains(target) && target !== document.body) ||
+      target.closest(
+        "input, textarea, select, [contenteditable]:not([contenteditable='false']), " +
+          "[role='textbox'], [role='combobox'], [role='spinbutton'], [role='dialog']"
+      )
+    ) {
+      return;
+    }
+    this.captureKeysDown.add(key);
+    event.preventDefault();
+    event.stopPropagation();
+    this.captureTimestamp(event.key === " " ? SPLIT_FINISH : SPLIT_START);
+  }
+
+  /** Prevents a captured key's release from activating a focused control, even if focus or Shift has changed. */
+  private onKeyUp(event: KeyboardEvent): void {
+    if (this.captureKeysDown.delete(event.code || event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
     }
   }
 }
