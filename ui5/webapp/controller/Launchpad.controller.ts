@@ -11,6 +11,7 @@ import Control from "sap/ui/core/Control";
 import Fragment from "sap/ui/core/Fragment";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
+import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
 import BaseController from "./Base.controller";
 
@@ -266,7 +267,7 @@ export default class LaunchpadController extends BaseController {
    * @param scope - Backend-provided authorization scope, or an empty string for an anonymous identity.
    */
   private updateIdentity(authenticated: boolean, name: string, scope: string): void {
-    const identityModel: JSONModel = super.getComponentJSONModel("identity");
+    const identityModel: JSONModel = super.getComponentJSONModel(ModelNames.Identity);
     identityModel.setProperty("/authenticated", authenticated);
     identityModel.setProperty("/username", name);
     identityModel.setProperty("/scope", scope);

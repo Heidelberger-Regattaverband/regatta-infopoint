@@ -4,9 +4,8 @@ import IconPool from "sap/ui/core/IconPool";
 import UIComponent from "sap/ui/core/UIComponent";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import ResourceModel from "sap/ui/model/resource/ResourceModel";
-import HeatsTableController from "./controller/HeatsTable.controller";
-import RacesTableController from "./controller/RacesTable.controller";
 import Formatter from "./model/Formatter";
+import { ModelNames } from "./model/ModelNames";
 import { NavigationData } from "./model/Types";
 
 /**
@@ -45,7 +44,7 @@ export default class Component extends UIComponent {
   async getActiveRegatta(): Promise<JSONModel> {
     this.regattaModelPromise ??= this.loadActiveRegatta()
       .then((model: JSONModel) => {
-        super.setModel(model, "regatta");
+        super.setModel(model, ModelNames.Regatta);
         return model;
       })
       .catch((err: unknown) => {
@@ -68,7 +67,7 @@ export default class Component extends UIComponent {
   async getFilters(): Promise<JSONModel> {
     this.filtersModelPromise ??= this.loadFilters()
       .then((model: JSONModel) => {
-        super.setModel(model, "filters");
+        super.setModel(model, ModelNames.Filters);
         return model;
       })
       .catch((err: unknown) => {
@@ -90,26 +89,26 @@ export default class Component extends UIComponent {
     //    starts. The router's `initialize()` triggers route matching, which
     //    instantiates the matched view and its controller; that view may
     //    bind against any of these models on its first render.
-    super.setModel(new JSONModel(Device).setDefaultBindingMode("OneWay"), "device");
+    super.setModel(new JSONModel(Device).setDefaultBindingMode("OneWay"), ModelNames.Device);
 
     const identityModel: JSONModel = new JSONModel({
       authenticated: false,
       username: "anonymous",
       roles: []
     }).setDefaultBindingMode("OneWay");
-    super.setModel(identityModel, "identity");
+    super.setModel(identityModel, ModelNames.Identity);
 
     // initial heat / race models, required for navigation over heats and races
-    super.setModel(new JSONModel(), HeatsTableController.HEAT_MODEL);
-    super.setModel(new JSONModel(), RacesTableController.RACE_MODEL);
+    super.setModel(new JSONModel(), ModelNames.Heat);
+    super.setModel(new JSONModel(), ModelNames.Race);
 
     // Dedicated navigation-state models for the race/heat detail views.
     // The state ({@link NavigationData}) is intentionally kept *separate*
     // from the bound data models so that backend payloads are never
     // mutated with UI metadata.
     const initialNavigationData: NavigationData = { isFirst: false, isLast: false, disabled: false, back: undefined };
-    super.setModel(new JSONModel({ ...initialNavigationData }), RacesTableController.RACE_NAV_MODEL);
-    super.setModel(new JSONModel({ ...initialNavigationData }), HeatsTableController.HEAT_NAV_MODEL);
+    super.setModel(new JSONModel({ ...initialNavigationData }), ModelNames.RaceNavigation);
+    super.setModel(new JSONModel({ ...initialNavigationData }), ModelNames.HeatNavigation);
 
     // Register the SAP TNT icon font once, at component start-up.
     Component.registerIconFonts();

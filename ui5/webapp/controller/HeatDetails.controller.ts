@@ -1,11 +1,12 @@
 import Button, { Button$PressEvent } from "sap/m/Button";
 import { Route$PatternMatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
+import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
+import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
 import { NavigationData } from "../model/Types";
 import BaseController from "./Base.controller";
-import HeatsTableController from "./HeatsTable.controller";
 
 /**
  * Heat-entry detail view with keyboard and event-bus navigation through the selected heats list.
@@ -60,32 +61,30 @@ export default class HeatDetailsController extends BaseController {
    * view via a deep link instead of via the heats list — see {@link onPatternMatched}.
    */
   private updateNavOnPatternMatched(): void {
-    const heat: any = super.getComponentJSONModel(HeatsTableController.HEAT_MODEL).getData();
+    const heat: any = super.getComponentJSONModel(ModelNames.Heat).getData();
     const cameFromList: boolean = heat?.id != null && String(heat.id) === String(this.heatId);
     if (!cameFromList) {
       const navData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: undefined };
-      super.getComponentJSONModel(HeatsTableController.HEAT_NAV_MODEL).setData(navData);
+      super.getComponentJSONModel(ModelNames.HeatNavigation).setData(navData);
     }
   }
 
   /** Enables list-change updates and keyboard navigation only while this detail view is visible. */
   private onBeforeShow(): void {
-    super.getEventBus()?.subscribe("heat", "itemChanged", this.onItemChanged, this);
+    super.getEventBus()?.subscribe(EventBusChannels.Heat, EventBusEvents.ItemChanged, this.onItemChanged, this);
     window.addEventListener("keydown", this.keyListener);
   }
 
   /** Removes visibility-scoped listeners and clears the route ID before leaving the detail view. */
   private onBeforeHide(): void {
     window.removeEventListener("keydown", this.keyListener);
-    super.getEventBus()?.unsubscribe("heat", "itemChanged", this.onItemChanged, this);
+    super.getEventBus()?.unsubscribe(EventBusChannels.Heat, EventBusEvents.ItemChanged, this.onItemChanged, this);
     delete this.heatId;
   }
 
   /** Uses the stored navigation back target, falling back to the heats list when none is set. */
   onNavBack(): void {
-    const navData: NavigationData | undefined = super
-      .getComponentJSONModel(HeatsTableController.HEAT_NAV_MODEL)
-      .getData();
+    const navData: NavigationData | undefined = super.getComponentJSONModel(ModelNames.HeatNavigation).getData();
     if (navData?.back) {
       super.navBack(navData.back);
     } else {
@@ -94,19 +93,19 @@ export default class HeatDetailsController extends BaseController {
   }
 
   onFirstPress(): void {
-    super.getEventBus()?.publish("heat", "first", {});
+    super.getEventBus()?.publish(EventBusChannels.Heat, EventBusEvents.First, {});
   }
 
   onPreviousPress(): void {
-    super.getEventBus()?.publish("heat", "previous", {});
+    super.getEventBus()?.publish(EventBusChannels.Heat, EventBusEvents.Previous, {});
   }
 
   onNextPress(): void {
-    super.getEventBus()?.publish("heat", "next", {});
+    super.getEventBus()?.publish(EventBusChannels.Heat, EventBusEvents.Next, {});
   }
 
   onLastPress(): void {
-    super.getEventBus()?.publish("heat", "last", {});
+    super.getEventBus()?.publish(EventBusChannels.Heat, EventBusEvents.Last, {});
   }
 
   /**
@@ -135,7 +134,7 @@ export default class HeatDetailsController extends BaseController {
    * @returns Whether the heat-detail request succeeded.
    */
   private async loadHeatModel(): Promise<boolean> {
-    const heat: any = super.getComponentJSONModel(HeatsTableController.HEAT_MODEL).getData();
+    const heat: any = super.getComponentJSONModel(ModelNames.Heat).getData();
     if (heat?.id) {
       this.heatId = heat.id;
     }

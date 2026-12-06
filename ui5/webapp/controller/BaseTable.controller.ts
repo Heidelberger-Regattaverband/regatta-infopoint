@@ -17,6 +17,8 @@ import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
 import ListBinding from "sap/ui/model/ListBinding";
 import Sorter from "sap/ui/model/Sorter";
+import { EventBusEvents, type EventBusChannel } from "../model/EventBus";
+import type { ComponentModelName } from "../model/ModelNames";
 import { NavigationData } from "../model/Types";
 import BaseController from "./Base.controller";
 
@@ -46,7 +48,7 @@ export default abstract class BaseTableController extends BaseController {
    * Stored so {@link onExit} can unsubscribe symmetrically and avoid memory leaks
    * across view destroy/recreate cycles.
    */
-  private channelId?: string;
+  private channelId?: EventBusChannel;
   /**
    * Name of the component-level navigation `JSONModel` (`raceNav` / `heatNav`)
    * that {@link setCurrentItem} updates with `{ isFirst, isLast }`. Keeping the
@@ -54,16 +56,16 @@ export default abstract class BaseTableController extends BaseController {
    * objects with a `_nav` property — avoids leaking UI metadata into the
    * backend payload.
    */
-  private navModelName?: string;
+  private navModelName?: ComponentModelName;
 
   /**
    * Configures the table binding and optional event-bus navigation.
    *
    * @param table - Table whose items are bound to the list model.
-   * @param channelId - Optional channel for first, previous, next, and last selection commands.
+   * @param channelId - Optional supported channel for first, previous, next, and last selection commands.
    * @param navModelName - Optional component model receiving detail-navigation state.
    */
-  protected init(table: Table, channelId?: string, navModelName?: string): void {
+  protected init(table: Table, channelId?: EventBusChannel, navModelName?: ComponentModelName): void {
     this.table = table;
 
     // return the path of the model that is bound to the items, e.g. races or heats
@@ -72,10 +74,10 @@ export default abstract class BaseTableController extends BaseController {
     if (channelId) {
       this.channelId = channelId;
       const bus: EventBus | undefined = super.getEventBus();
-      bus?.subscribe(channelId, "first", this.onFirstItemEvent, this);
-      bus?.subscribe(channelId, "previous", this.onPreviousItemEvent, this);
-      bus?.subscribe(channelId, "next", this.onNextItemEvent, this);
-      bus?.subscribe(channelId, "last", this.onLastItemEvent, this);
+      bus?.subscribe(channelId, EventBusEvents.First, this.onFirstItemEvent, this);
+      bus?.subscribe(channelId, EventBusEvents.Previous, this.onPreviousItemEvent, this);
+      bus?.subscribe(channelId, EventBusEvents.Next, this.onNextItemEvent, this);
+      bus?.subscribe(channelId, EventBusEvents.Last, this.onLastItemEvent, this);
     }
 
     this.navModelName = navModelName;
@@ -90,10 +92,10 @@ export default abstract class BaseTableController extends BaseController {
     Log.debug(`BaseTableController.onExit: unsubscribing from event bus channel ${this.channelId}`);
     if (this.channelId) {
       const bus: EventBus | undefined = super.getEventBus();
-      bus?.unsubscribe(this.channelId, "first", this.onFirstItemEvent, this);
-      bus?.unsubscribe(this.channelId, "previous", this.onPreviousItemEvent, this);
-      bus?.unsubscribe(this.channelId, "next", this.onNextItemEvent, this);
-      bus?.unsubscribe(this.channelId, "last", this.onLastItemEvent, this);
+      bus?.unsubscribe(this.channelId, EventBusEvents.First, this.onFirstItemEvent, this);
+      bus?.unsubscribe(this.channelId, EventBusEvents.Previous, this.onPreviousItemEvent, this);
+      bus?.unsubscribe(this.channelId, EventBusEvents.Next, this.onNextItemEvent, this);
+      bus?.unsubscribe(this.channelId, EventBusEvents.Last, this.onLastItemEvent, this);
       this.channelId = undefined;
     }
     // UI5's abstract lifecycle hook has no guaranteed runtime implementation.

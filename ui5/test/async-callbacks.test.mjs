@@ -19,6 +19,24 @@ vm.runInNewContext(
 );
 const { Routes } = routesModule;
 
+const modelNamesModule = {};
+vm.runInNewContext(
+  ts.transpileModule(readFileSync(new URL("../webapp/model/ModelNames.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  }).outputText,
+  { exports: modelNamesModule }
+);
+const { ModelNames } = modelNamesModule;
+
+const eventBusModule = {};
+vm.runInNewContext(
+  ts.transpileModule(readFileSync(new URL("../webapp/model/EventBus.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  }).outputText,
+  { exports: eventBusModule }
+);
+const { EventBusChannels, EventBusEvents } = eventBusModule;
+
 const leafletState = { maps: [] };
 const fakeLeaflet = {
   latLng: (lat, lng) => ({ lat, lng }),
@@ -255,6 +273,20 @@ class FakeViewSettingsItem {
   }
 }
 
+const filterCategoryModule = {};
+vm.runInNewContext(
+  ts.transpileModule(readFileSync(new URL("../webapp/controller/FilterCategory.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }
+  }).outputText,
+  {
+    exports: filterCategoryModule,
+    require: (id) => {
+      if (id === "sap/m/ViewSettingsFilterItem" || id === "sap/m/ViewSettingsItem") return FakeViewSettingsItem;
+      throw new Error(`Unmocked filter category dependency: ${id}`);
+    }
+  }
+);
+
 class FakeWebSocket {
   static OPEN = 1;
   static CLOSED = 3;
@@ -400,9 +432,9 @@ function loadController(name) {
         }
       };
     }
-    // Detail-controller navigation constants; no table controller is executed.
-    if (id === "./HeatsTable.controller") return { HEAT_MODEL: "heat", HEAT_NAV_MODEL: "heatNav" };
-    if (id === "./RacesTable.controller") return { RACE_MODEL: "race", RACE_NAV_MODEL: "raceNav" };
+    if (id === "../model/ModelNames") return modelNamesModule;
+    if (id === "../model/EventBus") return eventBusModule;
+    if (id === "./FilterCategory") return filterCategoryModule;
     if (id === "../model/Formatter") return name === "HeatsTable" || name === "Timekeeping" ? loadFormatter() : {};
     if (id === "../model/Routes") return routesModule;
     if (id === "sap/ui/core/routing/History") return {};
@@ -2487,8 +2519,7 @@ function loadComponent(options = {}) {
         }
         if (id === "sap/ui/Device") return { support: { touch: false } };
         if (id === "sap/ui/core/IconPool") return { registerFont() {} };
-        if (id === "./controller/HeatsTable.controller") return { HEAT_MODEL: "heat", HEAT_NAV_MODEL: "heatNav" };
-        if (id === "./controller/RacesTable.controller") return { RACE_MODEL: "race", RACE_NAV_MODEL: "raceNav" };
+        if (id === "./model/ModelNames") return modelNamesModule;
         if (id === "./model/Formatter") return { init: (bundle) => options.onFormatterInit?.(bundle) };
         throw new Error(`Unmocked component dependency: ${id}`);
       },
@@ -2501,6 +2532,251 @@ function loadComponent(options = {}) {
   );
   return module.exports.default;
 }
+
+test("shared model names retain their values without component/detail imports of table controllers", () => {
+  assert.deepEqual(
+    { ...ModelNames },
+    {
+      Identity: "identity",
+      Device: "device",
+      Regatta: "regatta",
+      Filters: "filters",
+      Race: "race",
+      RaceNavigation: "raceNav",
+      Heat: "heat",
+      HeatNavigation: "heatNav"
+    }
+  );
+  for (const file of [
+    "Component.ts",
+    ...["RaceDetails", "HeatDetails", "AthleteDetails", "ClubDetails"].map((name) => `controller/${name}.controller.ts`)
+  ]) {
+    const source = readFileSync(new URL(`../webapp/${file}`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /import[^;]*(?:RacesTable|HeatsTable)\.controller/);
+  }
+  for (const [view, model, nav] of [
+    ["RaceDetails", "race", "raceNav"],
+    ["HeatDetails", "heat", "heatNav"]
+  ]) {
+    const source = readFileSync(new URL(`../webapp/view/${view}.view.xml`, import.meta.url), "utf8");
+    assert.ok(source.includes(`${model}>`));
+    assert.ok(source.includes(`${nav}>`));
+  }
+});
+
+test("component JSON model access accepts supported names and preserves its existing missing-model fallback", () => {
+  const controller = new BaseController();
+  const models = new Map(Object.values(ModelNames).map((name) => [name, new JSONModel({ name })]));
+  controller.component.getModel = (name) => models.get(name);
+  for (const name of Object.values(ModelNames)) assert.equal(controller.getComponentJSONModel(name), models.get(name));
+  models.delete(ModelNames.Filters);
+  const fallback = controller.getComponentJSONModel(ModelNames.Filters);
+  assert.ok(fallback instanceof JSONModel);
+  assert.deepEqual(fallback.getData(), {});
+  assert.equal(models.has(ModelNames.Filters), false, "the fallback remains unattached");
+});
+
+test("component model and channel signatures reject unsupported names and broad strings while view-local access stays unrestricted", () => {
+  const configPath = new URL("../tsconfig.json", import.meta.url).pathname;
+  const config = ts.readConfigFile(configPath, ts.sys.readFile);
+  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, new URL("../", import.meta.url).pathname);
+  const options = { ...parsed.options, noEmit: true, composite: false, incremental: false };
+  const fixturePath = new URL("../webapp/model/ComponentModelNames.type-test.ts", import.meta.url).pathname;
+  const fixture = `
+    import BaseController from "../controller/Base.controller";
+    import BaseTableController from "../controller/BaseTable.controller";
+    import type Table from "sap/m/Table";
+    import { ModelNames, type ComponentModelName } from "./ModelNames";
+    import { EventBusChannels, EventBusEvents, type EventBusChannel, type EventBusEventId } from "./EventBus";
+
+    const eventIds: EventBusEventId[] = Object.values(EventBusEvents);
+    // @ts-expect-error Unknown event IDs are rejected.
+    const typo: EventBusEventId = "itemChange";
+    // @ts-expect-error Channels are not event IDs.
+    const channelAsEvent: EventBusEventId = EventBusChannels.Race;
+
+    class ComponentProbe extends BaseController {
+      check(name: ComponentModelName, arbitrary: string): void {
+        this.getComponentJSONModel(name);
+        for (const supported of Object.values(ModelNames)) this.getComponentJSONModel(supported);
+        this.getComponentJSONModel("identity");
+        // @ts-expect-error View-local names are not component model names.
+        this.getComponentJSONModel("entries");
+        // @ts-expect-error i18n is a ResourceModel, not a JSONModel.
+        this.getComponentJSONModel("i18n");
+        // @ts-expect-error Typos are rejected.
+        this.getComponentJSONModel("raceNva");
+        // @ts-expect-error An unconstrained string is not a supported model name.
+        this.getComponentJSONModel(arbitrary);
+        this.getViewJSONModel(arbitrary);
+      }
+    }
+    class TableProbe extends BaseTableController {
+      protected onItemChanged(): void {}
+      check(table: Table, arbitrary: string, channel: EventBusChannel): void {
+        // @ts-expect-error Event IDs cannot be broad strings.
+        const broadEvent: EventBusEventId = arbitrary;
+        this.init(table, EventBusChannels.Race, ModelNames.RaceNavigation);
+        this.init(table, EventBusChannels.Heat, ModelNames.HeatNavigation);
+        this.init(table, channel);
+        this.init(table);
+        // @ts-expect-error Unsupported navigation model names are rejected.
+        this.init(table, "race", "racesNav");
+        // @ts-expect-error Navigation model names cannot be broad strings.
+        this.init(table, "race", arbitrary);
+        // @ts-expect-error Unsupported channels are rejected.
+        this.init(table, "races");
+        // @ts-expect-error A model name is not an event-bus channel.
+        this.init(table, ModelNames.Identity);
+        // @ts-expect-error Channels cannot be broad strings.
+        this.init(table, arbitrary);
+      }
+    }
+  `;
+  // Compile an in-memory fixture against the real signatures without writing files or emitting build assets.
+  const host = ts.createCompilerHost(options);
+  const getSourceFile = host.getSourceFile.bind(host);
+  host.getSourceFile = (fileName, languageVersion, onError, shouldCreateNewSourceFile) =>
+    fileName === fixturePath
+      ? ts.createSourceFile(fileName, fixture, languageVersion, true)
+      : getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
+  const program = ts.createProgram([...parsed.fileNames, fixturePath], options, host);
+  const diagnostics = [...parsed.errors, ...ts.getPreEmitDiagnostics(program)];
+  assert.equal(
+    diagnostics.length,
+    0,
+    ts.formatDiagnosticsWithColorAndContext(diagnostics, {
+      getCanonicalFileName: (fileName) => fileName,
+      getCurrentDirectory: () => new URL("../", import.meta.url).pathname,
+      getNewLine: () => "\n"
+    })
+  );
+});
+
+test("event-bus channels and event IDs retain their wire values and controllers use constants", () => {
+  assert.deepEqual({ ...EventBusChannels }, { Race: "race", Heat: "heat" });
+  assert.deepEqual(
+    { ...EventBusEvents },
+    { First: "first", Previous: "previous", Next: "next", Last: "last", ItemChanged: "itemChanged" }
+  );
+  for (const name of ["BaseTable", "RacesTable", "HeatsTable", "RaceDetails", "HeatDetails"]) {
+    const source = readFileSync(new URL(`../webapp/controller/${name}.controller.ts`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /(?:subscribe|unsubscribe|publish)\("(?:race|heat)"/);
+    assert.doesNotMatch(
+      source,
+      /(?:subscribe|unsubscribe|publish)\([^,]+,\s*"(?:first|previous|next|last|itemChanged)"/
+    );
+    assert.match(source, /from "\.\.\/model\/EventBus"/);
+  }
+});
+
+test("base-table navigation subscriptions preserve event IDs and cleanup only their own channel", () => {
+  const bus = new FakeEventBus();
+  const controllers = [EventBusChannels.Race, EventBusChannels.Heat].map((channel) => {
+    const controller = new (loadController("BaseTable"))();
+    controller.component.getEventBus = () => bus;
+    controller.init({ getBindingInfo: () => ({ model: `${channel}s` }) }, channel);
+    return controller;
+  });
+  const expectedEvents = ["first", "previous", "next", "last"];
+  assert.deepEqual(
+    bus.subscriptions.map(({ channel, event }) => ({ channel, event })),
+    ["race", "heat"].flatMap((channel) => expectedEvents.map((event) => ({ channel, event })))
+  );
+  controllers[0].onExit();
+  assert.deepEqual(
+    bus.subscriptions.map(({ channel, event }) => ({ channel, event })),
+    expectedEvents.map((event) => ({ channel: "heat", event }))
+  );
+  controllers[1].onExit();
+  assert.equal(bus.subscriptions.length, 0);
+});
+
+for (const [name, channel, load] of [
+  ["RaceDetails", EventBusChannels.Race, "loadRaceModel"],
+  ["HeatDetails", EventBusChannels.Heat, "loadHeatModel"]
+]) {
+  test(`${name} preserves channel commands and visibility-scoped item-change subscriptions`, async () => {
+    const controller = new (loadController(name))();
+    const bus = new FakeEventBus();
+    let loads = 0;
+    controller.component.getEventBus = () => bus;
+    controller[load] = async () => {
+      loads++;
+      return true;
+    };
+    controller.onBeforeShow();
+    assert.equal(bus.subscriptions.length, 1);
+    assert.equal(bus.subscriptions[0].channel, channel);
+    assert.equal(bus.subscriptions[0].event, "itemChanged");
+    for (const handler of ["onFirstPress", "onPreviousPress", "onNextPress", "onLastPress"]) controller[handler]();
+    assert.deepEqual(
+      bus.published,
+      ["first", "previous", "next", "last"].map((event) => ({ channel, event }))
+    );
+    bus.publish(channel === "race" ? "heat" : "race", "itemChanged", {});
+    assert.equal(loads, 0, "the other channel cannot reload these details");
+    bus.publish(channel, "itemChanged", {});
+    await setImmediate();
+    assert.equal(loads, 1);
+    controller.onBeforeHide();
+    assert.equal(bus.subscriptions.length, 0);
+    bus.publish(channel, "itemChanged", {});
+    await setImmediate();
+    assert.equal(loads, 1, "hidden details remain unsubscribed");
+  });
+}
+
+test("component registers separate selection and navigation models under the unchanged shared names", async () => {
+  const component = new (loadComponent())();
+  component.bootstrap = async () => {};
+  component.init();
+  try {
+    for (const name of ["race", "heat"]) assert.deepEqual({ ...component.getModel(name).getData() }, {});
+    const raceNav = component.getModel("raceNav").getData();
+    const heatNav = component.getModel("heatNav").getData();
+    assert.deepEqual({ ...raceNav }, { isFirst: false, isLast: false, disabled: false, back: undefined });
+    assert.deepEqual({ ...heatNav }, { ...raceNav });
+    assert.notEqual(raceNav, heatNav);
+    raceNav.isFirst = true;
+    assert.equal(heatNav.isFirst, false);
+    await setImmediate();
+  } finally {
+    component.exit();
+  }
+});
+
+test("entry navigation keeps race/heat selections and back targets in the shared component models", () => {
+  for (const [name, handler, data, target, back] of [
+    ["AthleteDetails", "onSelectionChange", { race: { id: 47 } }, "race", Routes.Athletes],
+    ["ClubDetails", "onSelectionChange", { race: { id: 47 } }, "race", Routes.ClubDetails],
+    ["RaceDetails", "onEntriesItemPress", { heats: [{ id: 47 }] }, "heat", Routes.RaceDetails]
+  ]) {
+    const controller = new (loadController(name))();
+    const models = new Map([target, `${target}Nav`].map((key) => [key, new JSONModel()]));
+    const navigations = [];
+    controller.component.getModel = (key) => models.get(key);
+    controller.component.getRouter = () => ({ navTo: (route, params) => navigations.push({ route, params }) });
+    controller[handler]({
+      getParameter: () => ({
+        getBindingContext: () => ({ getPath: () => "/0", getModel: () => ({ getProperty: () => data }) })
+      })
+    });
+    assert.equal(models.get(target).getData().id, 47);
+    assert.deepEqual(
+      { ...models.get(`${target}Nav`).getData() },
+      { isFirst: false, isLast: false, disabled: true, back }
+    );
+    assert.deepEqual(
+      navigations.map(({ route, params }) => ({ route, params: { ...params } })),
+      [
+        target === "race"
+          ? { route: Routes.RaceDetails, params: { raceId: 47 } }
+          : { route: Routes.HeatDetails, params: { heatId: 47 } }
+      ]
+    );
+  }
+});
 
 test("component destruction detaches its unload handler and preserves other live component instances", async () => {
   const Component = loadComponent();
@@ -2702,11 +2978,13 @@ function filterFixture(name, { filtersLoader = () => filterOptions, fragmentLoad
   const dialog = {
     items: [...staticItems],
     inserted: [],
+    insertionIndices: [],
     opens: 0,
     addStyleClass() {},
     insertFilterItem(item, index) {
       this.items.splice(index, 0, item);
       this.inserted.push(item);
+      this.insertionIndices.push(index);
     },
     open() {
       this.opens++;
@@ -2743,24 +3021,63 @@ function assertCompleteFilters({ controller, dialog, staticItems }) {
     expected.round = filterOptions.rounds.map(({ code }) => `roundCode___EQ___${code}`);
   }
   assert.equal(dialog.items.length, staticItems.length + Object.keys(expected).length);
+  assert.deepEqual(dialog.insertionIndices, isHeat ? [0, 1, 2, 3, 5, 6, 7] : [0, 1, 2, 5]);
+  assert.deepEqual(
+    dialog.items.map((item) => item.getKey()),
+    isHeat
+      ? ["day", "block", "boatClass", "ageClass", "gender", "distance", "round", "lightweight", "state"]
+      : ["boatClass", "ageClass", "distance", "gender", "cancelled", "lightweight", "seeded"]
+  );
   assert.equal(new Set(dialog.items.map((item) => item.getKey())).size, dialog.items.length, "no duplicate categories");
   for (const item of staticItems) assert.ok(dialog.items.includes(item), "static filters are preserved");
   for (const [key, choices] of Object.entries(expected)) {
     const category = dialog.items.find((item) => item.getKey() === key);
     assert.ok(category, key);
+    assert.equal(category.settings.multiSelect, key !== "lightweight", `selection mode for ${key}`);
+    assert.equal(category.settings.text, key === "block" ? "Block" : `{i18n>common.${key}}`);
     assert.deepEqual(
       Array.from(category.items, (item) => item.getKey()),
       choices,
       key
     );
-    assert.ok(
-      category.items.every((item) => item.settings.text),
+    const labels = {
+      boatClass: ["Single (1x)", "Double (2x)"],
+      ageClass: ["Senior A", "Junior B"],
+      distance: ["1000m", "1500m"],
+      lightweight: ["common.no", "common.yes"],
+      day: ["Sa, 23.05.2026", "So, 24.05.2026"],
+      block: ["Sa, 08:00 - Sa, 12:00: 5 {i18n>common.heats}", "So, 08:00 - So, 12:00: 6 {i18n>common.heats}"],
+      round: ["Vorlauf", "Finale"]
+    };
+    assert.deepEqual(
+      Array.from(category.items, (item) => item.settings.text),
+      labels[key],
       `choice labels for ${key}`
     );
   }
 }
 
 for (const name of ["RacesTable", "HeatsTable"]) {
+  test(`${name} keeps selection and list-navigation state in the shared component models`, () => {
+    const { controller } = filterFixture(name);
+    const target = name === "RacesTable" ? "race" : "heat";
+    const models = new Map([target, `${target}Nav`].map((key) => [key, new JSONModel()]));
+    const bus = new FakeEventBus();
+    controller.component.getModel = (key) => models.get(key);
+    controller.component.getEventBus = () => bus;
+    assert.equal(controller.navModelName, `${target}Nav`);
+    assert.equal(controller.channelId, target);
+    const selection = { id: 47 };
+    controller.onItemChanged(selection);
+    controller.updateNavModel({ isFirst: true, isLast: false, disabled: false, back: undefined });
+    assert.equal(models.get(target).getData(), selection);
+    assert.deepEqual(
+      { ...models.get(`${target}Nav`).getData() },
+      { isFirst: true, isLast: false, disabled: false, back: undefined }
+    );
+    assert.deepEqual(bus.published, [{ channel: target, event: "itemChanged" }]);
+  });
+
   test(`${name} restores complete filters on a later route visit after a shared bootstrap failure`, async () => {
     let loads = 0;
     const fixture = filterFixture(name, {
@@ -2862,17 +3179,23 @@ for (const name of ["RacesTable", "HeatsTable"]) {
   });
 
   test(`${name} does not repeatedly initialize absent or single-choice filter categories`, async () => {
-    const fixture = filterFixture(name, { filtersLoader: () => ({ boatClasses: [filterOptions.boatClasses[0]] }) });
-    fixture.match();
-    await setImmediate();
-    const initialized = fixture.controller.filterDialogPromise;
-    fixture.match();
-    await fixture.controller.onFilterButtonPress({});
-    assert.equal(fixture.controller.filterDialogPromise, initialized);
-    assert.equal(fixture.dialog.inserted.length, 0);
-    assert.deepEqual(fixture.dialog.items, fixture.staticItems);
-    assert.equal(fixture.requests.length, 2);
-    assert.equal(fixture.fragments(), 1);
+    for (const options of [
+      {},
+      Object.fromEntries(Object.keys(filterOptions).map((key) => [key, []])),
+      Object.fromEntries(Object.entries(filterOptions).map(([key, choices]) => [key, choices.slice(0, 1)]))
+    ]) {
+      const fixture = filterFixture(name, { filtersLoader: () => options });
+      fixture.match();
+      await setImmediate();
+      const initialized = fixture.controller.filterDialogPromise;
+      fixture.match();
+      await fixture.controller.onFilterButtonPress({});
+      assert.equal(fixture.controller.filterDialogPromise, initialized);
+      assert.equal(fixture.dialog.inserted.length, 0);
+      assert.deepEqual(fixture.dialog.items, fixture.staticItems);
+      assert.equal(fixture.requests.length, 2);
+      assert.equal(fixture.fragments(), 1);
+    }
   });
 }
 

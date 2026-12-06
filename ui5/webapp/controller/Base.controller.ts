@@ -10,6 +10,7 @@ import History from "sap/ui/core/routing/History";
 import Router from "sap/ui/core/routing/Router";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { Model$RequestFailedEventParameters } from "sap/ui/model/Model";
+import type { ComponentModelName } from "../model/ModelNames";
 import { Routes, type RouteName } from "../model/Routes";
 
 /**
@@ -99,10 +100,10 @@ export default class BaseController extends Controller {
   /**
    * Reads a named component model as a JSON model.
    *
-   * @param name - Model name registered on the owner component.
+   * @param name - Supported JSON model name registered on the owner component.
    * @returns The existing model, or a new, unattached empty model when no model is registered.
    */
-  protected getComponentJSONModel(name: string): JSONModel {
+  protected getComponentJSONModel(name: ComponentModelName): JSONModel {
     return (super.getOwnerComponent()?.getModel(name) as JSONModel) ?? new JSONModel();
   }
 

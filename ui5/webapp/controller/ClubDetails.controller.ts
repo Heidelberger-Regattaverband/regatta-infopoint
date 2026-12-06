@@ -10,10 +10,10 @@ import FilterOperator from "sap/ui/model/FilterOperator";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import ListBinding from "sap/ui/model/ListBinding";
 import Formatter from "../model/Formatter";
+import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
 import { NavigationData } from "../model/Types";
 import BaseController from "./Base.controller";
-import RacesTableController from "./RacesTable.controller";
 
 /**
  * Displays a club and its entries, with links to club athletes, location, and race details.
@@ -70,10 +70,10 @@ export default class ClubDetailsController extends BaseController {
         ClubDetailsController.ENTRIES_MODEL
       );
       const entry: any = bindingCtx?.getModel().getProperty(bindingCtx.getPath());
-      super.getComponentJSONModel(RacesTableController.RACE_MODEL).setData(entry.race);
+      super.getComponentJSONModel(ModelNames.Race).setData(entry.race);
 
       const navData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: Routes.ClubDetails };
-      super.getComponentJSONModel(RacesTableController.RACE_NAV_MODEL).setData(navData);
+      super.getComponentJSONModel(ModelNames.RaceNavigation).setData(navData);
 
       super.navToRaceDetails(entry.race.id);
     }
