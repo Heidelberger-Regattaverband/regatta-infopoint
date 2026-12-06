@@ -17,6 +17,7 @@
     "watch": "watch 'npm run build' webapp"
   },
   "dependencies": {
+    "@ui5/webcomponents-fiori": "2.29.0",
     "leaflet": "^1.9.4"
   },
   "devDependencies": {

@@ -4,6 +4,7 @@
   xmlns="sap.m"
   xmlns:layout="sap.ui.layout"
   xmlns:core="sap.ui.core"
+  xmlns:notifications="@ui5/webcomponents-fiori/dist"
   core:require="{ formatMessage: 'sap/base/strings/formatMessage' }"
 >
   <mvc:content>
@@ -30,22 +31,29 @@
       </headerContent>
 
       <content>
-        <NotificationList items="{notifications>/}" showNoData="false">
-          <items>
-            <!-- ui5lint-disable no-deprecated-api -->
-            <NotificationListItem
-              title="{notifications>title}"
-              description="{notifications>text}"
-              unread="true"
-              datetime="{path:'notifications>modifiedAt',formatter:'.formatter.dayTimeIsoLabel'}"
-              counter="{notifications>id}"
-              priority="{path:'notifications>priority',formatter:'.formatter.priority'}"
+        <notifications:NotificationList
+          items="{path:'notifications>/',templateShareable:false}"
+          visible="{= ${notifications>/length} > 0}"
+        >
+          <notifications:items>
+            <notifications:NotificationListItem
+              titleText="{notifications>title}"
+              read="false"
+              showClose="true"
+              importance="{= ${notifications>priority} === 3 ? 'Important' : 'Standard'}"
               visible="{notifications>visible}"
               close=".onNotificationClose"
-            />
-            <!-- ui5lint-enable no-deprecated-api -->
-          </items>
-        </NotificationList>
+            >
+              <notifications:description>
+                <Text text="{notifications>text}" />
+              </notifications:description>
+              <notifications:footnotes>
+                <Text text="{path:'notifications>modifiedAt',formatter:'.formatter.dayTimeIsoLabel'}" />
+                <Text text="{path:'notifications>priority',formatter:'.formatNotificationPriority'}" />
+              </notifications:footnotes>
+            </notifications:NotificationListItem>
+          </notifications:items>
+        </notifications:NotificationList>
         <layout:HorizontalLayout allowWrapping="true">
           <layout:content>
             <GenericTile
