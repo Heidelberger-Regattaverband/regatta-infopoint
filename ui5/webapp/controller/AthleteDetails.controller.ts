@@ -1,7 +1,6 @@
 import Button, { Button$PressEvent } from "sap/m/Button";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
 import ListItemBase from "sap/m/ListItemBase";
-import Table from "sap/m/Table";
 import { Route$PatternMatchedEvent } from "sap/ui/core/routing/Route";
 import Context from "sap/ui/model/Context";
 import JSONModel from "sap/ui/model/json/JSONModel";
@@ -21,14 +20,11 @@ export default class AthleteDetailsController extends BaseController {
   private static readonly ENTRIES_MODEL: string = "entries";
 
   readonly formatter: Formatter = Formatter;
-  private table?: Table;
   private athleteId?: number;
 
   /** Registers detail models and loads them when the athlete route matches. */
   onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
-
-    this.table = super.getView()?.byId("athleteEntriesTable") as Table;
 
     super.setViewModel(new JSONModel(), AthleteDetailsController.ENTRIES_MODEL);
     super.setViewModel(new JSONModel(), AthleteDetailsController.ATHLETE_MODEL);

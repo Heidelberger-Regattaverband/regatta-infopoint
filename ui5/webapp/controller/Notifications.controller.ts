@@ -24,7 +24,6 @@ export default class NotificationsController extends BaseController {
   private readonly notificationsModel: JSONModel = new JSONModel();
   private readonly dialogModel: JSONModel = new JSONModel();
   private currentNotificationId?: number;
-  private isEditMode: boolean = false;
 
   /** Registers the notification and dialog models and reloads notifications whenever the route matches. */
   onInit(): void {
@@ -49,7 +48,6 @@ export default class NotificationsController extends BaseController {
 
   /** Opens a blank creation form without modifying an existing notification. */
   onAddNotification(): void {
-    this.isEditMode = false;
     this.currentNotificationId = undefined;
     this.dialogModel.setData({
       title: "",
@@ -70,7 +68,6 @@ export default class NotificationsController extends BaseController {
     const notification: any = context?.getObject();
 
     if (notification) {
-      this.isEditMode = true;
       this.currentNotificationId = notification.id;
       this.dialogModel.setData({
         title: notification.title,
@@ -134,7 +131,7 @@ export default class NotificationsController extends BaseController {
     }
   }
 
-  /** Requires a nonblank title, then dispatches creation or update according to the dialog's edit mode. */
+  /** Requires a nonblank title; a set notification ID selects update, otherwise creation. */
   onSaveNotification(): void {
     const dialogData: any = this.dialogModel.getData();
 
@@ -145,7 +142,7 @@ export default class NotificationsController extends BaseController {
       return;
     }
 
-    if (this.isEditMode && this.currentNotificationId) {
+    if (this.currentNotificationId !== undefined) {
       this.updateNotification(this.currentNotificationId, dialogData);
     } else {
       void this.createNotification(dialogData);

@@ -8,7 +8,6 @@
     growingScrollToLoad="true"
     growingThreshold="30"
     mode="SingleSelectMaster"
-    itemPress=".onSelectionChange"
     sticky="HeaderToolbar,ColumnHeaders"
     class="sapUiNoContentPadding"
   >

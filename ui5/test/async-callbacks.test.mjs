@@ -389,7 +389,7 @@ function loadController(name) {
     // Detail-controller navigation constants; no table controller is executed.
     if (id === "./HeatsTable.controller") return { HEAT_MODEL: "heat", HEAT_NAV_MODEL: "heatNav" };
     if (id === "./RacesTable.controller") return { RACE_MODEL: "race", RACE_NAV_MODEL: "raceNav" };
-    if (id === "../model/Formatter") return name === "HeatsTable" ? loadFormatter() : {};
+    if (id === "../model/Formatter") return name === "HeatsTable" || name === "Timekeeping" ? loadFormatter() : {};
     if (id === "../model/Routes") return routesModule;
     if (id === "sap/ui/core/routing/History") return {};
     throw new Error(`Unmocked controller dependency: ${id}`);
@@ -703,7 +703,11 @@ function readBundle(locale) {
     .split(/\r?\n/)
     .flatMap((line) => {
       const match = line.match(/^([^#!\s][^=]*)=(.*)$/);
-      return match ? [[match[1].trim(), match[2]]] : [];
+      const value = match?.[2].replace(
+        /\\([\\nrt])/g,
+        (_match, escape) => ({ "\\": "\\", n: "\n", r: "\r", t: "\t" })[escape]
+      );
+      return match ? [[match[1].trim(), value]] : [];
     });
   const texts = new Map(entries);
   assert.equal(texts.size, entries.length, `duplicate translation keys in ${locale}`);
@@ -779,6 +783,111 @@ test("crew, boat, and age-group labels localize display words while preserving n
     assert.equal(formatter.boatLabel(0, undefined), "");
     assert.equal(formatter.crewLabel([]), "");
   }
+});
+
+test("group-value labels preserve all A-J codes, localization, and unknown-value behavior", () => {
+  for (const locale of ["de", "en"]) {
+    const formatter = loadFormatter(locale);
+    const prefix = readBundle(locale).getText("common.ageClassAbbr");
+    Array.from("ABCDEFGHIJ").forEach((letter, index) => {
+      const groupValue = index * 4;
+      assert.equal(formatter.groupValueLabel(groupValue), `${prefix} ${letter}`);
+      assert.equal(formatter.boatLabel(2, { shortLabel: "M1x", groupValue }), `M1x - ${prefix} ${letter}`);
+      assert.equal(
+        formatter.heatLabel({ groupValue, race: { ageClass: { numSubClasses: 1 } } }),
+        `${prefix} ${letter}`
+      );
+    });
+    for (const value of [-1, 1, 5, 37, NaN, Infinity, -Infinity, undefined, null, "4", "A", "toString", {}, []]) {
+      assert.equal(formatter.groupValueLabel(value), "", `${locale}: unknown value ${String(value)}`);
+    }
+  }
+});
+
+test("local date and timestamp formatting preserve fixed patterns across locales, timezones, and DST", () => {
+  const inputs = [
+    "2026-05-22T23:30:00Z",
+    "2026-05-23T01:02:03.004+02:00",
+    "2024-02-29T00:00:00.007Z",
+    "2026-03-29T00:30:00.123Z",
+    "2026-03-29T01:30:00.987Z",
+    "2026-10-25T00:30:00.001Z",
+    "2026-10-25T01:30:00.999Z",
+    "2026-05-23",
+    "2026-05-23T01:02:03.123456789Z"
+  ];
+  const expected = {
+    UTC: [
+      "22.05.2026 23:30:00.000",
+      "22.05.2026 23:02:03.004",
+      "29.02.2024 00:00:00.007",
+      "29.03.2026 00:30:00.123",
+      "29.03.2026 01:30:00.987",
+      "25.10.2026 00:30:00.001",
+      "25.10.2026 01:30:00.999",
+      "23.05.2026 00:00:00.000",
+      "23.05.2026 01:02:03.123"
+    ],
+    "Europe/Berlin": [
+      "23.05.2026 01:30:00.000",
+      "23.05.2026 01:02:03.004",
+      "29.02.2024 01:00:00.007",
+      "29.03.2026 01:30:00.123",
+      "29.03.2026 03:30:00.987",
+      "25.10.2026 02:30:00.001",
+      "25.10.2026 02:30:00.999",
+      "23.05.2026 02:00:00.000",
+      "23.05.2026 03:02:03.123"
+    ],
+    "America/Los_Angeles": [
+      "22.05.2026 16:30:00.000",
+      "22.05.2026 16:02:03.004",
+      "28.02.2024 16:00:00.007",
+      "28.03.2026 17:30:00.123",
+      "28.03.2026 18:30:00.987",
+      "24.10.2026 17:30:00.001",
+      "24.10.2026 18:30:00.999",
+      "22.05.2026 17:00:00.000",
+      "22.05.2026 18:02:03.123"
+    ],
+    "Pacific/Auckland": [
+      "23.05.2026 11:30:00.000",
+      "23.05.2026 11:02:03.004",
+      "29.02.2024 13:00:00.007",
+      "29.03.2026 13:30:00.123",
+      "29.03.2026 14:30:00.987",
+      "25.10.2026 13:30:00.001",
+      "25.10.2026 14:30:00.999",
+      "23.05.2026 12:00:00.000",
+      "23.05.2026 13:02:03.123"
+    ]
+  };
+  const originalTimezone = process.env.TZ;
+  try {
+    for (const locale of ["de", "en"]) {
+      const formatter = loadFormatter(locale);
+      for (const [timezone, timestamps] of Object.entries(expected)) {
+        process.env.TZ = timezone;
+        inputs.forEach((input, index) => {
+          assert.equal(formatter.timestamp(input), timestamps[index], `${locale}/${timezone}: ${input}`);
+          assert.equal(formatter.dateTime(input), timestamps[index].slice(0, -7), `${locale}/${timezone}: ${input}`);
+        });
+      }
+    }
+  } finally {
+    if (originalTimezone === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTimezone;
+  }
+});
+
+test("local date formatters retain empty and invalid-date results", () => {
+  const formatter = loadFormatter();
+  for (const value of [undefined, null, ""]) {
+    assert.equal(formatter.dateTime(value), "");
+    assert.equal(formatter.timestamp(value), "");
+  }
+  assert.equal(formatter.dateTime("not-a-date"), "NaN.NaN.NaN NaN:NaN");
+  assert.equal(formatter.timestamp("not-a-date"), "NaN.NaN.NaN NaN:NaN:NaN.NaN");
 });
 
 test("map overlays and fixed-location popups use the selected locale", () => {
@@ -988,11 +1097,126 @@ test("notifications load on every route match, not directly during initializatio
   assert.equal(loads, 3, "manual refresh must still load notifications");
 });
 
+function notificationDialogFixture() {
+  const controller = new (loadController("Notifications"))();
+  const writes = [];
+  let opens = 0;
+  let closes = 0;
+  controller.control.open = () => opens++;
+  controller.control.close = () => closes++;
+  controller.createNotification = async (data) => {
+    writes.push({ kind: "create", data: { ...data } });
+  };
+  controller.updateNotification = (id, data) => {
+    writes.push({ kind: "update", id, data: { ...data } });
+  };
+  controller.onInit();
+  return { controller, writes, opens: () => opens, closes: () => closes };
+}
+
+test("notification dialog mode follows only its optional ID, including zero, and Add resets it after Edit/Cancel", () => {
+  const { controller, writes, opens, closes } = notificationDialogFixture();
+  controller.onAddNotification();
+  assert.equal(controller.currentNotificationId, undefined);
+  assert.deepEqual({ ...controller.dialogModel.getData() }, { title: "", text: "", priority: 0, visible: true });
+  controller.dialogModel.setData({ ...controller.dialogModel.getData(), title: "New" });
+  controller.onSaveNotification();
+  assert.equal(writes[0].kind, "create");
+  for (const id of [7, 0, -1]) {
+    const original = { id, title: "Existing", text: "Body", priority: "2", visible: false };
+    controller.onEditNotification({
+      getSource: () => ({ getBindingContext: () => ({ getObject: () => original }) })
+    });
+    assert.equal(controller.currentNotificationId, id);
+    assert.notEqual(controller.dialogModel.getData(), original, "editing retains its separate form model");
+    assert.deepEqual(
+      { ...controller.dialogModel.getData() },
+      { title: "Existing", text: "Body", priority: 2, visible: false }
+    );
+    controller.onSaveNotification();
+    assert.equal(writes.at(-1).kind, "update");
+    assert.equal(writes.at(-1).id, id, "a set numeric ID selects update, even if it is zero");
+  }
+  controller.onCancelDialog();
+  assert.equal(closes(), 1);
+  controller.onAddNotification();
+  controller.dialogModel.setData({ ...controller.dialogModel.getData(), title: "After cancel" });
+  controller.onSaveNotification();
+  assert.equal(writes.at(-1).kind, "create", "Add must not update the previously edited record");
+  assert.equal(controller.currentNotificationId, undefined);
+  assert.equal(Object.hasOwn(controller, "isEditMode"), false);
+  assert.equal(opens(), 5);
+});
+
+test("notification title validation remains effective in both Add and Edit modes", () => {
+  const { controller, writes } = notificationDialogFixture();
+  controller.onAddNotification();
+  controller.onSaveNotification();
+  controller.onEditNotification({
+    getSource: () => ({ getBindingContext: () => ({ getObject: () => ({ id: 7, title: "   ", priority: 0 }) }) })
+  });
+  controller.onSaveNotification();
+  assert.equal(writes.length, 0);
+  assert.equal(controller.currentNotificationId, 7, "validation does not discard edit identity");
+});
+
+test("athlete details initializes without the unused table lookup and retains club navigation", () => {
+  const controller = new (loadController("AthleteDetails"))();
+  controller.view.byId = () => {
+    throw new Error("AthleteDetails must not look up an unused table");
+  };
+  const navigations = [];
+  const router = controller.component.getRouter();
+  router.navTo = (name, parameters) => navigations.push({ name, parameters });
+  controller.component.getRouter = () => router;
+  controller.onInit();
+  assert.ok(controller.models.has("athlete"));
+  assert.ok(controller.models.has("entries"));
+  assert.ok(controller.routes.has(Routes.AthleteDetails));
+  assert.equal("table" in controller, false);
+  controller.models.get("athlete").getProperty = () => 7;
+  controller.onClubPress();
+  assert.equal(navigations[0].name, Routes.ClubDetails);
+  assert.equal(navigations[0].parameters.clubId, 7);
+});
+
+test("timekeeping uses BaseController directly without navigation subscriptions and retains growing reset", () => {
+  const Timekeeping = loadController("Timekeeping");
+  assert.equal(Object.getPrototypeOf(Timekeeping.prototype), BaseController.prototype);
+  const controller = new Timekeeping();
+  const bus = new FakeEventBus();
+  controller.component.getEventBus = () => bus;
+  const router = controller.component.getRouter();
+  const navigations = [];
+  router.navTo = (name) => navigations.push(name);
+  controller.component.getRouter = () => router;
+  const thresholds = [];
+  controller.control.setGrowingThreshold = (threshold) => thresholds.push(threshold);
+  controller.onInit();
+  assert.equal(bus.subscriptions.length, 0);
+  assert.equal(controller.table, controller.control, "the timestrip table reference is cached during initialization");
+  assert.equal(controller.onSelectionChange, undefined);
+  assert.equal(controller.onItemChanged, undefined);
+  bus.publish("timestamp", "next", {});
+  assert.equal(navigations.length, 0);
+  controller.byId = () => {
+    throw new Error("Back navigation must use the cached table reference");
+  };
+  controller.onNavBack();
+  assert.deepEqual(navigations, [Routes.StartPage]);
+  assert.deepEqual(thresholds, [30]);
+  for (const fragment of ["TimekeepingTimestrip", "TimekeepingAquarius"]) {
+    const source = readFileSync(new URL(`../webapp/view/${fragment}.fragment.xml`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /onSelectionChange/);
+  }
+});
+
 function timekeepingFixture() {
   popupState.dialog = popupState.popover = popupState.toast = false;
   const controller = new (loadController("Timekeeping"))();
   const icons = [];
   controller.control.setIcon = (icon) => icons.push(icon);
+  controller.control.getSelectedItem = () => null;
   controller.onInit();
   const root = new FakeElement("div", {}, fakeBody);
   controller.view.getDomRef = () => root;
@@ -1058,14 +1282,36 @@ test("hiding timekeeping closes its socket and makes previously queued callbacks
   assert.equal(socket.closeCalls, 1, "disconnect must be idempotent");
 });
 
-test("destroying timekeeping closes its socket and retains inherited cleanup", () => {
+test("destroying timekeeping closes its socket without requiring an abstract base onExit hook", () => {
   const { controller } = timekeepingFixture();
   const socket = controller.socket;
   assert.equal(controller.onExit(), undefined);
   assert.equal(controller.socket, undefined);
   assert.equal(socket.closeCalls, 1);
   for (const handler of ["onopen", "onclose", "onmessage", "onerror"]) assert.equal(socket[handler], null);
-  assert.equal(controller.baseExitCalled, true);
+});
+
+test("timekeeping destruction retains implemented BaseController cleanup after releasing its own resources", () => {
+  const { controller } = timekeepingFixture();
+  const socket = controller.socket;
+  controller.onBeforeShow();
+  const original = BaseController.prototype.onExit;
+  let baseCalls = 0;
+  BaseController.prototype.onExit = function () {
+    assert.equal(this.socket, undefined);
+    assert.equal(this.captureKeysDown.size, 0);
+    baseCalls++;
+  };
+  try {
+    controller.onExit();
+    assert.equal(baseCalls, 1);
+    assert.equal(socket.closeCalls, 1);
+    assert.equal(browserListeners.get("keydown").has(controller.keyListener), false);
+    assert.equal(browserListeners.get("keyup").has(controller.keyUpListener), false);
+  } finally {
+    if (original === undefined) delete BaseController.prototype.onExit;
+    else BaseController.prototype.onExit = original;
+  }
 });
 
 test("the active timekeeping socket still requests and updates data normally", () => {
@@ -1258,6 +1504,191 @@ test("cancelling deletion leaves the timestrip and socket unchanged", () => {
   assert.deepEqual(controller.socket.sent, []);
 });
 
+test("Delete and Mac Backspace confirm the selected row once, with no write before OK or removal before acknowledgement", () => {
+  for (const key of ["Delete", "Backspace"]) {
+    for (const action of ["OK", "CANCEL"]) {
+      const { controller, root } = connectedTimekeepingFixture();
+      const row = controller.models.get("timestrip").getData()[0];
+      controller.table.getSelectedItem = () => ({
+        getBindingContext: (name) => {
+          assert.equal(name, "timestrip");
+          return { getObject: () => row };
+        }
+      });
+      const before = confirmations.length;
+      const down = captureKeyEvent(root, { key, code: key });
+      controller.keyListener(down);
+      assert.equal(confirmations.length, before + 1);
+      assert.equal(confirmations.at(-1).title, "timekeeping.deleteTimestamp.title");
+      assert.equal(confirmations.at(-1).initialFocus, "CANCEL", "Enter initially activates Cancel, not OK");
+      assert.deepEqual(controller.socket.sent, [], "opening confirmation does not send a delete command");
+      assert.equal(controller.models.get("timestrip").getData()[0], row);
+      for (let index = 0; index < 4; index++) {
+        const repeat = captureKeyEvent(root, { key, code: key, repeat: true });
+        controller.keyListener(repeat);
+        assert.equal(repeat.prevented, 1);
+      }
+      assert.equal(confirmations.length, before + 1, "holding the key must not open multiple dialogs");
+      const up = captureKeyEvent(root, { key, code: key });
+      controller.keyUpListener(up);
+      assert.equal(up.prevented, 1);
+      popupState.dialog = false;
+      confirmations.at(-1).onClose(action);
+      assert.equal(controller.models.get("timestrip").getData()[0], row);
+      if (action === "OK") {
+        assert.deepEqual(controller.socket.sent, [{ DeleteTimestamp: { time: row.time } }]);
+        controller.socket.onmessage({ data: JSON.stringify({ TimestampDeleted: { time: row.time } }) });
+        assert.equal(controller.models.get("timestrip").getData().length, 0);
+      } else {
+        assert.deepEqual(controller.socket.sent, []);
+      }
+      assert.equal(controller.unconfirmedCaptures.size, 0, "Delete must not capture a start or finish");
+    }
+  }
+});
+
+test("keyboard deletion does nothing without a bound selection and protects unconfirmed captures", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  const before = confirmations.length;
+  for (const selection of [null, { getBindingContext: () => undefined }]) {
+    controller.table.getSelectedItem = () => selection;
+    controller.keyListener(captureKeyEvent(root, { key: "Delete", code: "Delete" }));
+    assert.equal(confirmations.length, before);
+  }
+  const unconfirmed = { ...storedTimestamp, persisted: false };
+  controller.models.get("timestrip").setData([unconfirmed]);
+  controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => unconfirmed }) });
+  controller.keyListener(captureKeyEvent(root, { key: "Delete", code: "Delete" }));
+  assert.equal(confirmations.length, before);
+  assert.deepEqual(controller.socket.sent, []);
+  assert.equal(controller.models.get("timestrip").getData()[0], unconfirmed);
+  assert.deepEqual(controller.errorToasts, ["timekeeping.deleteTimestamp.unconfirmed"]);
+});
+
+test("keyboard deletion leaves editors, modifiers, and open interactive popups alone", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => storedTimestamp }) });
+  const before = confirmations.length;
+  for (const key of ["Delete", "Backspace"]) {
+    for (const target of [
+      new FakeElement("input", {}, root),
+      new FakeElement("textarea", {}, root),
+      new FakeElement("div", { contenteditable: "true" }, root),
+      new FakeElement("span", {}, new FakeElement("div", { role: "combobox" }, root))
+    ]) {
+      const event = captureKeyEvent(target, { key, code: key });
+      controller.keyListener(event);
+      assert.equal(event.prevented, 0, "typing Delete/Backspace in an editor must retain normal editing");
+    }
+    for (const modifier of ["ctrlKey", "altKey", "metaKey", "shiftKey", "defaultPrevented", "isComposing"]) {
+      controller.keyListener(captureKeyEvent(root, { key, code: key, [modifier]: true }));
+    }
+    for (const popup of ["dialog", "popover"]) {
+      popupState[popup] = true;
+      controller.keyListener(captureKeyEvent(root, { key, code: key }));
+      popupState[popup] = false;
+    }
+  }
+  assert.equal(confirmations.length, before);
+  assert.deepEqual(controller.socket.sent, []);
+});
+
+test("keyboard deletion keeps the original confirmation target even if selection changes", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  const first = { ...storedTimestamp };
+  const second = { ...storedTimestamp, time: "2026-05-23T10:01:00Z" };
+  controller.models.get("timestrip").setData([first, second]);
+  let selected = first;
+  controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => selected }) });
+  popupState.toast = true;
+  controller.keyListener(captureKeyEvent(root, { key: "Delete", code: "Delete" }));
+  selected = second;
+  popupState.dialog = false;
+  confirmations.at(-1).onClose("OK");
+  assert.deepEqual(controller.socket.sent, [{ DeleteTimestamp: { time: first.time } }]);
+  controller.socket.onmessage({ data: JSON.stringify({ TimestampDeleted: { time: first.time } }) });
+  assert.equal(controller.models.get("timestrip").getData().length, 1);
+  assert.equal(controller.models.get("timestrip").getData()[0], second);
+});
+
+test("row buttons and keyboard confirmation show localized timestamp/split without UTC", () => {
+  const originalTimezone = process.env.TZ;
+  const time = "2026-05-23T10:00:00.123456789Z";
+  try {
+    process.env.TZ = "Europe/Berlin";
+    for (const locale of ["de", "en"]) {
+      for (const split of ["Start", "Finish"]) {
+        for (const trigger of ["button", "keyboard"]) {
+          const { controller, root } = connectedTimekeepingFixture();
+          const row = { ...storedTimestamp, time, split };
+          controller.models.get("timestrip").setData([row]);
+          controller.component.getResourceBundle = () => readBundle(locale);
+          controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => row }) });
+          const before = confirmations.length;
+          if (trigger === "button") controller.onDeleteTimestamp(timestampChangeEvent(controller, ""));
+          else controller.keyListener(captureKeyEvent(root, { key: "Delete", code: "Delete" }));
+          assert.equal(confirmations.length, before + 1);
+          const prompt =
+            locale === "de"
+              ? "Möchten Sie diesen Zeitstempel wirklich löschen?"
+              : "Are you sure you want to delete this timestamp?";
+          const timestampLabel = locale === "de" ? "Zeitstempel" : "Timestamp";
+          const splitLabel = locale === "de" && split === "Finish" ? "Ziel" : split;
+          const splitCaption = locale === "de" ? "Ereignis" : "Split";
+          assert.equal(
+            confirmations.at(-1).message,
+            `${prompt}\n\n${timestampLabel}: 23.05.2026 12:00:00.123\n${splitCaption}: ${splitLabel}`
+          );
+          assert.doesNotMatch(confirmations.at(-1).message, /UTC:/);
+          assert.deepEqual(controller.socket.sent, [], "displaying the row identity does not send a delete command");
+          popupState.dialog = false;
+          confirmations.at(-1).onClose("CANCEL");
+        }
+      }
+    }
+  } finally {
+    if (originalTimezone === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTimezone;
+  }
+});
+
+test("deletion uses the originally confirmed row time even if the row object changes", () => {
+  for (const trigger of ["button", "keyboard"]) {
+    const { controller, root } = connectedTimekeepingFixture();
+    const row = controller.models.get("timestrip").getData()[0];
+    const originalTime = row.time;
+    controller.component.getResourceBundle = () => readBundle("en");
+    controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => row }) });
+    if (trigger === "button") controller.onDeleteTimestamp(timestampChangeEvent(controller, ""));
+    else controller.keyListener(captureKeyEvent(root, { key: "Delete", code: "Delete" }));
+    const confirmation = confirmations.at(-1);
+    assert.ok(confirmation.message.includes(`Timestamp: ${controller.formatter.timestamp(originalTime)}`));
+    assert.ok(confirmation.message.includes("Split: Start"));
+    row.time = "2026-05-23T11:00:00Z";
+    row.split = "Finish";
+    popupState.dialog = false;
+    confirmation.onClose("OK");
+    assert.deepEqual(controller.socket.sent, [{ DeleteTimestamp: { time: originalTime } }]);
+  }
+});
+
+test("offline keyboard deletion still confirms but cannot remove the persisted row or imply a successful write", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  const row = controller.models.get("timestrip").getData()[0];
+  const socket = controller.socket;
+  controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => row }) });
+  controller.disconnect();
+  const before = confirmations.length;
+  controller.keyListener(captureKeyEvent(root, { key: "Delete", code: "Delete" }));
+  assert.equal(confirmations.length, before + 1);
+  popupState.dialog = false;
+  confirmations.at(-1).onClose("OK");
+  assert.deepEqual(socket.sent, []);
+  assert.equal(controller.models.get("timestrip").getData()[0], row);
+  assert.deepEqual(controller.errorToasts, ["timekeeping.notConnected"]);
+  assert.deepEqual(controller.infoToasts, []);
+});
+
 test("snapshots from a failed server strip cannot hide persisted rows; refresh reloads through a new socket", () => {
   const { controller } = connectedTimekeepingFixture();
   const socket = controller.socket;
@@ -1353,20 +1784,12 @@ test("heat assignment accepts whole-number bounds, leading zeros, and surroundin
   }
 });
 
-test("timestamp handlers read the bound object and ignore missing binding contexts", () => {
+test("timestamp mutation handlers ignore missing binding contexts", () => {
   const { controller } = connectedTimekeepingFixture();
-  const row = controller.models.get("timestrip").getData()[0];
-  let selected;
-  controller.onItemChanged = (timestamp) => {
-    selected = timestamp;
-  };
-  controller.onSelectionChange({ getParameter: () => ({ getBindingContext: () => ({ getObject: () => row }) }) });
-  assert.equal(selected, row);
   const confirmationsBefore = confirmations.length;
   const unbound = { getSource: () => ({ getBindingContext: () => undefined }), getParameter: () => "12" };
   controller.onHeatChange(unbound);
   controller.onDeleteTimestamp(unbound);
-  controller.onSelectionChange({ getParameter: () => undefined });
   assert.equal(confirmations.length, confirmationsBefore);
   assert.deepEqual(controller.socket.sent, []);
 });
@@ -2678,7 +3101,7 @@ test("subclass helpers and table hooks are protected, while component APIs stay 
   ]) {
     assert.equal(visibility(member(table, name)), "protected", name);
   }
-  for (const name of ["AthletesTable", "ClubsTable", "HeatsTable", "RacesTable", "Timekeeping"]) {
+  for (const name of ["AthletesTable", "ClubsTable", "HeatsTable", "RacesTable"]) {
     assert.equal(visibility(member(byModule.get(name), "onItemChanged")), "protected", name);
   }
   for (const name of ["getActiveRegatta", "getFilters", "getContentDensityClass", "getResourceBundle", "init"]) {

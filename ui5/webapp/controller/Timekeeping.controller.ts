@@ -2,7 +2,6 @@ import Button, { Button$PressEvent } from "sap/m/Button";
 import { ComboBox$ChangeEvent } from "sap/m/ComboBox";
 import { ComboBoxBase$LoadItemsEvent } from "sap/m/ComboBoxBase";
 import InstanceManager from "sap/m/InstanceManager";
-import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
 import MessageBox from "sap/m/MessageBox";
 import Table from "sap/m/Table";
 import Control from "sap/ui/core/Control";
@@ -12,7 +11,7 @@ import JSONModel from "sap/ui/model/json/JSONModel";
 import ListBinding from "sap/ui/model/ListBinding";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
-import BaseTableController from "./BaseTable.controller";
+import BaseController from "./Base.controller";
 
 const SPLIT_START = "Start";
 const SPLIT_FINISH = "Finish";
@@ -48,12 +47,13 @@ type TimekeepingServerEvent =
  *
  * @namespace de.regatta_hd.infoportal.controller
  */
-export default class TimekeepingController extends BaseTableController {
+export default class TimekeepingController extends BaseController {
   private static readonly TIMESTRIP_MODEL: string = "timestrip";
   private static readonly AQUARIUS_HEATS_MODEL: string = "aquariusHeats";
   private static readonly HEATS_MODEL: string = "heats";
 
   readonly formatter: Formatter = Formatter;
+  private table: Table;
   private socket?: WebSocket;
   private statusButton?: Button;
   // Retain captures until persistence is confirmed; never replay them automatically after reconnecting.
@@ -65,9 +65,9 @@ export default class TimekeepingController extends BaseTableController {
   private readonly keyUpListener: (event: KeyboardEvent) => void = this.onKeyUp.bind(this);
   private readonly captureKeysDown = new Set<string>();
 
-  /** Registers timekeeping models, table behavior, visibility-scoped keyboard shortcuts, and route connection. */
+  /** Registers timekeeping models, visibility-scoped keyboard shortcuts, and route connection. */
   onInit(): void {
-    super.init(super.getView()?.byId("timestripTable") as Table, "timestamp" /* eventBus channel */);
+    this.table = this.byId("timestripTable") as Table;
     this.statusButton = this.byId("timekeepingStatusButton") as Button;
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.getView()?.addEventDelegate({ onBeforeShow: this.onBeforeShow, onBeforeHide: this.onBeforeHide }, this);
@@ -85,10 +85,10 @@ export default class TimekeepingController extends BaseTableController {
       }, this);
   }
 
-  /** Releases the visible view's resources on destruction and retains inherited table cleanup. */
+  /** Releases the visible view's resources on destruction and runs any implemented base cleanup. */
   onExit(): void {
     this.onBeforeHide();
-    super.onExit();
+    super.onExit?.();
   }
 
   private onBeforeShow(): void {
@@ -102,21 +102,6 @@ export default class TimekeepingController extends BaseTableController {
     globalThis.removeEventListener("keyup", this.keyUpListener, true);
     this.captureKeysDown.clear();
     this.disconnect();
-  }
-
-  /**
-   * Passes the selected timestrip timestamp to the table's selection hook.
-   *
-   * @param event - Selection event whose list item is bound to a timestrip timestamp.
-   */
-  onSelectionChange(event: ListBase$SelectionChangeEvent): void {
-    const timestamp = event
-      .getParameter("listItem")
-      ?.getBindingContext(TimekeepingController.TIMESTRIP_MODEL)
-      ?.getObject();
-    if (timestamp) {
-      this.onItemChanged(timestamp);
-    }
   }
 
   onNavBack(): void {
@@ -158,15 +143,28 @@ export default class TimekeepingController extends BaseTableController {
   onDeleteTimestamp(event: Button$PressEvent): void {
     const timestamp = event.getSource().getBindingContext(TimekeepingController.TIMESTRIP_MODEL)?.getObject() as
       TimekeepingTimestamp | undefined;
-    if (!timestamp?.time || !timestamp.persisted) {
+    this.confirmDeleteTimestamp(timestamp);
+  }
+
+  /** Uses the same confirmation and acknowledgement flow for row buttons and keyboard deletion. */
+  private confirmDeleteTimestamp(timestamp?: TimekeepingTimestamp): void {
+    if (!timestamp?.time) {
       return;
     }
-    MessageBox.confirm(super.i18n("timekeeping.deleteTimestamp.message"), {
+    if (!timestamp.persisted) {
+      super.showErrorMessageToast(super.i18n("timekeeping.deleteTimestamp.unconfirmed"));
+      return;
+    }
+    const { time, split } = timestamp;
+    const splitLabel = super.i18n(split === SPLIT_START ? "common.start" : "common.finish");
+    MessageBox.confirm(super.i18n("timekeeping.deleteTimestamp.message", [Formatter.timestamp(time), splitLabel]), {
       title: super.i18n("timekeeping.deleteTimestamp.title"),
       emphasizedAction: MessageBox.Action.CANCEL,
-      onClose: (action) => {
+      initialFocus: MessageBox.Action.CANCEL,
+      actions: [MessageBox.Action.OK, MessageBox.Action.CANCEL],
+      onClose: (action: string | null) => {
         if (action === MessageBox.Action.OK) {
-          this.sendCommand({ DeleteTimestamp: { time: timestamp.time } });
+          this.sendCommand({ DeleteTimestamp: { time } });
         }
       }
     });
@@ -210,13 +208,6 @@ export default class TimekeepingController extends BaseTableController {
     }
     this.sendCommand({ UpdateTimestamp: { time: timestamp.time, heat_nr: number } });
   }
-
-  /**
-   * No-op base-table hook; timestamp selection currently has no separate detail view.
-   *
-   * @param _item - Selected timestamp data; unused until selection-specific behavior is implemented.
-   */
-  protected onItemChanged(_item: any): void {}
 
   /**
    * Replaces the timekeeping socket and requests the full timestrip once connected.
@@ -325,7 +316,11 @@ export default class TimekeepingController extends BaseTableController {
       ]);
   }
 
-  /** Removes a timestamp only after the server acknowledges its successful deletion. */
+  /**
+   * Removes a timestamp only after the server acknowledges its successful deletion.
+   *
+   * @param time - The timestamp to be deleted.
+   */
   private deleteTimestamp(time: string): void {
     const timestripModel: JSONModel = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL);
     const existingTimestamps: TimekeepingTimestamp[] = timestripModel.getData() || [];
@@ -374,7 +369,11 @@ export default class TimekeepingController extends BaseTableController {
     }
   }
 
-  /** Keeps the original capture time visible as unconfirmed until a persisted timestamp arrives. */
+  /**
+   * Captures the current timestamp for the specified split and updates the unconfirmed captures map.
+   *
+   * @param split - Indicates whether the timestamp is for the start or finish split.
+   */
   private captureTimestamp(split: TimekeepingSplit): void {
     const time = new Date().toISOString();
     const timestamp: TimekeepingTimestamp = { time, split, heat_nr: null, bib: null, persisted: false };
@@ -384,12 +383,13 @@ export default class TimekeepingController extends BaseTableController {
   }
 
   /**
-   * Reserves Space/`+` for capture before focused controls can activate; editors and dialogs keep normal handling.
+   * Reserves Space/`+` for capture and Delete/Backspace for selected-row confirmation; editors and dialogs keep normal handling.
    *
    * @param event - Browser keyboard event used to choose the timestamp command and stop further key handling.
    */
   private onKeyDown(event: KeyboardEvent): void {
     const key = event.code || event.key;
+    const isDeleteKey = event.key === "Delete" || event.key === "Backspace";
     if (event.repeat) {
       if (this.captureKeysDown.has(key)) {
         event.preventDefault();
@@ -398,13 +398,13 @@ export default class TimekeepingController extends BaseTableController {
       return;
     }
     if (
-      (event.key !== " " && event.key !== "+") ||
+      (event.key !== " " && event.key !== "+" && !isDeleteKey) ||
       event.defaultPrevented ||
       event.isComposing ||
       event.ctrlKey ||
       event.altKey ||
       event.metaKey ||
-      (event.shiftKey && event.key === " ") ||
+      (event.shiftKey && event.key !== "+") ||
       InstanceManager.hasOpenDialog() ||
       // MessageToast registers plain Popup instances here too; only interactive controls should block capture.
       InstanceManager.getOpenPopovers().some((popover) => popover instanceof Control)
@@ -426,10 +426,18 @@ export default class TimekeepingController extends BaseTableController {
     this.captureKeysDown.add(key);
     event.preventDefault();
     event.stopPropagation();
-    this.captureTimestamp(event.key === " " ? SPLIT_FINISH : SPLIT_START);
+    if (isDeleteKey) {
+      const timestamp = this.table
+        .getSelectedItem()
+        ?.getBindingContext(TimekeepingController.TIMESTRIP_MODEL)
+        ?.getObject() as TimekeepingTimestamp | undefined;
+      this.confirmDeleteTimestamp(timestamp);
+    } else {
+      this.captureTimestamp(event.key === " " ? SPLIT_FINISH : SPLIT_START);
+    }
   }
 
-  /** Prevents a captured key's release from activating a focused control, even if focus or Shift has changed. */
+  /** Prevents a handled key's release from activating a focused control, even if focus or Shift has changed. */
   private onKeyUp(event: KeyboardEvent): void {
     if (this.captureKeysDown.delete(event.code || event.key)) {
       event.preventDefault();
