@@ -30,6 +30,9 @@ export default class RacesTableController extends BaseTableController {
   static readonly RACE_NAV_MODEL: string = "raceNav";
   private static readonly RACES_MODEL: string = "races";
 
+  // Share category initialization across route/button calls; discard failures so a later visit can retry.
+  private filterDialogPromise?: Promise<void>;
+
   readonly formatter: Formatter = Formatter;
 
   /** Configures table navigation, route-triggered loading, default sorting, and dynamic filter options. */
@@ -47,11 +50,10 @@ export default class RacesTableController extends BaseTableController {
       ?.getRoute(Routes.Races)
       ?.attachMatched((_: Route$MatchedEvent) => {
         super.runAsync(this.loadRacesModel(), "Failed to load races:");
+        super.runAsync(this.initFilterDialog(), "Failed to initialize race filter dialog:");
       }, this);
 
     super.sortTable("raceNumber", false, "number");
-
-    void this.initFilterDialog();
   }
 
   /**
@@ -103,17 +105,19 @@ export default class RacesTableController extends BaseTableController {
   }
 
   /**
-   * Opens the race filtering dialog, logging fragment-loading failures.
+   * Ensures dynamic categories are ready before opening the race filtering dialog; retries failed initialization.
    *
    * @param _event - Filter-button press event; unused because the dialog is fixed for this controller.
    * @returns A promise resolving after the dialog opens or a loading failure is logged.
    */
   async onFilterButtonPress(_event: Button$PressEvent): Promise<void> {
     try {
+      await this.initFilterDialog();
       const dialog = await super.getViewSettingsDialog(RacesTableController.FILTER_DIALOG);
       dialog.open();
     } catch (error) {
       console.error("Failed to load filter dialog:", error);
+      super.showDataUpdatedMessage(false);
     }
   }
 
@@ -200,73 +204,78 @@ export default class RacesTableController extends BaseTableController {
   }
 
   /**
-   * Adds backend-provided filter categories only when they contain multiple choices; logs loading errors.
+   * Initializes dynamic categories once, sharing in-flight work and permitting retries after failure.
    *
-   * @returns A promise resolving after dynamic categories are added, or after a loading failure is logged.
+   * @returns A promise resolving after initialization; loading failures reject and clear the cached promise.
    */
-  private async initFilterDialog(): Promise<void> {
-    try {
-      const filters: any = await super.getFilters();
-      const viewSettingsDialog: ViewSettingsDialog = await super.getViewSettingsDialog(
-        RacesTableController.FILTER_DIALOG
-      );
-      if (filters.boatClasses && filters.boatClasses.length > 1) {
-        const boatClassFilter: ViewSettingsFilterItem = new ViewSettingsFilterItem({
-          multiSelect: true,
-          key: "boatClass",
-          text: "{i18n>common.boatClass}"
-        });
-        filters.boatClasses.forEach((boatClass: any) => {
-          boatClassFilter.addItem(
-            new ViewSettingsItem({
-              text: `${boatClass.caption} (${boatClass.abbreviation})`,
-              key: `boatClass/id___EQ___${boatClass.id}`
-            })
-          );
-        });
-        viewSettingsDialog.insertFilterItem(boatClassFilter, 0);
-      }
-      if (filters.ageClasses && filters.ageClasses.length > 1) {
-        const ageClassFilter: ViewSettingsFilterItem = new ViewSettingsFilterItem({
-          multiSelect: true,
-          key: "ageClass",
-          text: "{i18n>common.ageClass}"
-        });
-        filters.ageClasses.forEach((ageClass: any) => {
-          ageClassFilter.addItem(
-            new ViewSettingsItem({
-              text: `${ageClass.caption} ${ageClass.suffix}`,
-              key: `ageClass/id___EQ___${ageClass.id}`
-            })
-          );
-        });
-        viewSettingsDialog.insertFilterItem(ageClassFilter, 1);
-      }
-      if (filters.distances && filters.distances.length > 1) {
-        const distancesFilter: ViewSettingsFilterItem = new ViewSettingsFilterItem({
-          multiSelect: true,
-          key: "distance",
-          text: "{i18n>common.distance}"
-        });
-        filters.distances.forEach((distance: any) => {
-          distancesFilter.addItem(new ViewSettingsItem({ text: distance + "m", key: `distance___EQ___${distance}` }));
-        });
-        viewSettingsDialog.insertFilterItem(distancesFilter, 2);
-      }
-      if (filters.lightweight && filters.lightweight.length > 1) {
-        const lightweightFilter: ViewSettingsFilterItem = new ViewSettingsFilterItem({
-          multiSelect: false,
-          key: "lightweight",
-          text: "{i18n>common.lightweight}"
-        });
-        filters.lightweight.forEach((lightweight: any) => {
-          const text: string = lightweight ? this.i18n("common.yes") : this.i18n("common.no");
-          lightweightFilter.addItem(new ViewSettingsItem({ text: text, key: `lightweight___EQ___${lightweight}` }));
-        });
-        viewSettingsDialog.insertFilterItem(lightweightFilter, 5);
-      }
-    } catch (error) {
-      console.error("Failed to initialize race filter dialog:", error);
+  private initFilterDialog(): Promise<void> {
+    this.filterDialogPromise ??= this.populateFilterDialog().catch((error: unknown) => {
+      this.filterDialogPromise = undefined;
+      throw error;
+    });
+    return this.filterDialogPromise;
+  }
+
+  /** Adds backend-provided filter categories only when they contain multiple choices. */
+  private async populateFilterDialog(): Promise<void> {
+    const filters: any = await super.getFilters();
+    const viewSettingsDialog: ViewSettingsDialog = await super.getViewSettingsDialog(
+      RacesTableController.FILTER_DIALOG
+    );
+    if (filters.boatClasses && filters.boatClasses.length > 1) {
+      const boatClassFilter: ViewSettingsFilterItem = new ViewSettingsFilterItem({
+        multiSelect: true,
+        key: "boatClass",
+        text: "{i18n>common.boatClass}"
+      });
+      filters.boatClasses.forEach((boatClass: any) => {
+        boatClassFilter.addItem(
+          new ViewSettingsItem({
+            text: `${boatClass.caption} (${boatClass.abbreviation})`,
+            key: `boatClass/id___EQ___${boatClass.id}`
+          })
+        );
+      });
+      viewSettingsDialog.insertFilterItem(boatClassFilter, 0);
+    }
+    if (filters.ageClasses && filters.ageClasses.length > 1) {
+      const ageClassFilter: ViewSettingsFilterItem = new ViewSettingsFilterItem({
+        multiSelect: true,
+        key: "ageClass",
+        text: "{i18n>common.ageClass}"
+      });
+      filters.ageClasses.forEach((ageClass: any) => {
+        ageClassFilter.addItem(
+          new ViewSettingsItem({
+            text: `${ageClass.caption} ${ageClass.suffix}`,
+            key: `ageClass/id___EQ___${ageClass.id}`
+          })
+        );
+      });
+      viewSettingsDialog.insertFilterItem(ageClassFilter, 1);
+    }
+    if (filters.distances && filters.distances.length > 1) {
+      const distancesFilter: ViewSettingsFilterItem = new ViewSettingsFilterItem({
+        multiSelect: true,
+        key: "distance",
+        text: "{i18n>common.distance}"
+      });
+      filters.distances.forEach((distance: any) => {
+        distancesFilter.addItem(new ViewSettingsItem({ text: distance + "m", key: `distance___EQ___${distance}` }));
+      });
+      viewSettingsDialog.insertFilterItem(distancesFilter, 2);
+    }
+    if (filters.lightweight && filters.lightweight.length > 1) {
+      const lightweightFilter: ViewSettingsFilterItem = new ViewSettingsFilterItem({
+        multiSelect: false,
+        key: "lightweight",
+        text: "{i18n>common.lightweight}"
+      });
+      filters.lightweight.forEach((lightweight: any) => {
+        const text: string = lightweight ? this.i18n("common.yes") : this.i18n("common.no");
+        lightweightFilter.addItem(new ViewSettingsItem({ text: text, key: `lightweight___EQ___${lightweight}` }));
+      });
+      viewSettingsDialog.insertFilterItem(lightweightFilter, 5);
     }
   }
 

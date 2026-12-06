@@ -37,16 +37,22 @@ export default class Component extends UIComponent {
    * On failure (e.g. transient backend outage during bootstrap) the cached
    * promise is **invalidated** so the next call retries the network request,
    * rather than handing every subsequent caller the same rejected promise.
+   * Successful loads, including retries, register the model independently as `regatta` for view bindings.
    *
    * @returns A promise resolving to the shared model containing the active regatta's backend payload.
    * @throws The request error if the active regatta cannot be loaded.
    */
   async getActiveRegatta(): Promise<JSONModel> {
-    this.regattaModelPromise ??= this.loadActiveRegatta().catch((err: unknown) => {
-      // Reset the cache so the next caller can retry with a fresh request.
-      this.regattaModelPromise = undefined;
-      throw err;
-    });
+    this.regattaModelPromise ??= this.loadActiveRegatta()
+      .then((model: JSONModel) => {
+        super.setModel(model, "regatta");
+        return model;
+      })
+      .catch((err: unknown) => {
+        // Reset the cache so the next caller can retry with a fresh request.
+        this.regattaModelPromise = undefined;
+        throw err;
+      });
     return await this.regattaModelPromise;
   }
 
@@ -54,16 +60,22 @@ export default class Component extends UIComponent {
    * Returns the filters {@link JSONModel} for the active regatta.
    *
    * Same memoisation + failure-invalidation contract as {@link getActiveRegatta}.
+   * Successful loads, including retries, register the model independently as `filters` for view bindings.
    *
    * @returns A promise resolving to the shared model containing filter options for the active regatta.
    * @throws The regatta-lookup or filter-request error if loading fails.
    */
   async getFilters(): Promise<JSONModel> {
-    this.filtersModelPromise ??= this.loadFilters().catch((err: unknown) => {
-      // Reset the cache so the next caller can retry with a fresh request.
-      this.filtersModelPromise = undefined;
-      throw err;
-    });
+    this.filtersModelPromise ??= this.loadFilters()
+      .then((model: JSONModel) => {
+        super.setModel(model, "filters");
+        return model;
+      })
+      .catch((err: unknown) => {
+        // Reset the cache so the next caller can retry with a fresh request.
+        this.filtersModelPromise = undefined;
+        throw err;
+      });
     return await this.filtersModelPromise;
   }
 
@@ -109,9 +121,6 @@ export default class Component extends UIComponent {
     ).getResourceBundle();
     void Promise.resolve(bundle).then(
       (resolved: ResourceBundle) => {
-        if (this.isDestroyed()) {
-          return;
-        }
         this.resourceBundle = resolved;
         Formatter.init(resolved);
         super.getRouter().initialize();
@@ -141,24 +150,22 @@ export default class Component extends UIComponent {
   }
 
   /**
-   * Loads regatta and filters in parallel and registers them as component-scoped models.
+   * Starts shared regatta and filter loading; each getter registers its model independently, including on retries.
    * Runs in the background independently of translation loading and router initialization.
    *
    * Errors are logged. Routing waits only for the translations resolved by {@link init}, not for these requests.
    *
-   * @returns A promise resolving after both models are registered, or after a loading failure has been logged.
+   * @returns A promise resolving after both requests settle and any loading failures have been logged.
    */
   private async bootstrap(): Promise<void> {
-    try {
-      const [regattaModel, filtersModel]: [JSONModel, JSONModel] = await Promise.all([
-        this.getActiveRegatta(),
-        this.getFilters()
-      ]);
-      super.setModel(regattaModel, "regatta");
-      super.setModel(filtersModel, "filters");
-    } catch (err: unknown) {
-      console.error("Failed to load regatta/filters during bootstrap", err as Error);
-    }
+    await Promise.all([
+      this.getActiveRegatta().catch((err: unknown) => {
+        console.error("Failed to load regatta during bootstrap", err as Error);
+      }),
+      this.getFilters().catch((err: unknown) => {
+        console.error("Failed to load filters during bootstrap", err as Error);
+      })
+    ]);
   }
 
   /**

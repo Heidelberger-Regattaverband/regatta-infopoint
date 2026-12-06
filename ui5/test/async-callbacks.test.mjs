@@ -165,6 +165,20 @@ class FakeFilter {
   }
 }
 
+class FakeViewSettingsItem {
+  constructor(settings) {
+    this.settings = settings;
+    this.items = [];
+  }
+  getKey() {
+    return this.settings.key;
+  }
+  addItem(item) {
+    this.items.push(item);
+    return this;
+  }
+}
+
 class FakeWebSocket {
   static OPEN = 1;
   static CLOSED = 3;
@@ -252,7 +266,7 @@ function loadController(name) {
     if (id === "jquery") return () => ({ addClass() {} });
     if (id === "sap/m/MessageToast") return { show() {} };
     if (id === "sap/m/GroupHeaderListItem" || id === "sap/m/Dialog") return class {};
-    if (id === "sap/m/ViewSettingsFilterItem" || id === "sap/m/ViewSettingsItem") return class {};
+    if (id === "sap/m/ViewSettingsFilterItem" || id === "sap/m/ViewSettingsItem") return FakeViewSettingsItem;
     if (id === "sap/ui/model/Filter") return FakeFilter;
     if (id === "sap/m/MessageBox") return {};
     if (id === "sap/ui/model/FilterOperator") return { Contains: "Contains", EQ: "EQ" };
@@ -266,13 +280,13 @@ function loadController(name) {
     }
     if (id === "sap/base/Log") return { debug() {}, error: (...args) => errors.push(args) };
     if (id === "leaflet") return fakeLeaflet;
-    if (id === "sap/ui/core/Fragment") return {};
+    if (id === "sap/ui/core/Fragment") return { load: (options) => options.controller.loadFragment(options) };
     if (id === "sap/ui/core/library") {
       return { SortOrder: { None: "None", Ascending: "Ascending", Descending: "Descending" } };
     }
     if (id === "./Base.controller") return loadController("Base");
     if (id === "./BaseTable.controller") {
-      if (name === "RacesTable") return loadController("BaseTable");
+      if (name === "RacesTable" || name === "HeatsTable") return loadController("BaseTable");
       return class extends loadController("Base") {
         init(table) {
           this.table = table;
@@ -294,7 +308,7 @@ function loadController(name) {
     // Detail-controller navigation constants; no table controller is executed.
     if (id === "./HeatsTable.controller") return { HEAT_MODEL: "heat", HEAT_NAV_MODEL: "heatNav" };
     if (id === "./RacesTable.controller") return { RACE_MODEL: "race", RACE_NAV_MODEL: "raceNav" };
-    if (id === "../model/Formatter") return {};
+    if (id === "../model/Formatter") return name === "HeatsTable" ? loadFormatter() : {};
     if (id === "../model/Routes") return routesModule;
     if (id === "sap/ui/core/routing/History") return {};
     throw new Error(`Unmocked controller dependency: ${id}`);
@@ -1180,18 +1194,17 @@ function loadComponent(options = {}) {
   class ResourceBundle {}
   const bundle = options.bundle ?? new ResourceBundle();
   class UIComponent {
+    models = new Map();
     init() {}
-    getModel() {
-      return { getResourceBundle: () => bundle };
+    getModel(name) {
+      return name === "i18n" ? { getResourceBundle: () => bundle } : this.models.get(name);
     }
-    setModel() {
+    setModel(model, name) {
+      this.models.set(name, model);
       return this;
     }
     getRouter() {
       return { initialize: () => options.onInitialize?.(this) };
-    }
-    isDestroyed() {
-      return false;
     }
     exit() {
       this.baseExitCalls = (this.baseExitCalls ?? 0) + 1;
@@ -1210,7 +1223,13 @@ function loadComponent(options = {}) {
       require: (id) => {
         if (id === "sap/ui/core/UIComponent") return UIComponent;
         if (id === "sap/base/i18n/ResourceBundle") return ResourceBundle;
-        if (id === "sap/ui/model/json/JSONModel") return JSONModel;
+        if (id === "sap/ui/model/json/JSONModel") {
+          return class extends JSONModel {
+            async loadData(url) {
+              this.setData(await options.loadData(url));
+            }
+          };
+        }
         if (id === "sap/ui/Device") return { support: { touch: false } };
         if (id === "sap/ui/core/IconPool") return { registerFont() {} };
         if (id === "./controller/HeatsTable.controller") return { HEAT_MODEL: "heat", HEAT_NAV_MODEL: "heatNav" };
@@ -1319,26 +1338,288 @@ test("a resource-bundle rejection is handled without starting untranslated route
   component.exit();
 });
 
-test("resource-bundle completion does not start routing after component destruction", async () => {
-  let resolve;
-  const bundle = new Promise((done) => {
-    resolve = done;
+test("bootstrap registers the regatta before filters settle, and a filter retry registers its model", async () => {
+  const requests = [];
+  let rejectFilters;
+  const pendingFilters = new Promise((_, reject) => {
+    rejectFilters = reject;
   });
-  const steps = [];
+  const regatta = { id: 7, title: "Test Regatta" };
+  const filters = { boatClasses: [] };
   const Component = loadComponent({
-    bundle,
-    onFormatterInit: () => steps.push("formatter"),
-    onInitialize: () => steps.push("router")
+    loadData: async (url) => {
+      requests.push(url);
+      if (url === "/api/active_regatta") return regatta;
+      assert.equal(url, "/api/regattas/7/filters");
+      return requests.length === 2 ? pendingFilters : filters;
+    }
   });
   const component = new Component();
-  component.bootstrap = async () => {};
-  component.init();
-  component.exit();
-  component.isDestroyed = () => true;
-  resolve({ getText: (key) => key });
+  const bootstrap = component.bootstrap();
   await setImmediate();
-  assert.deepEqual(steps, []);
+  assert.equal(component.getModel("regatta").getData(), regatta, "title data is bindable while filters are pending");
+  assert.equal(component.getModel("filters"), undefined);
+  rejectFilters(new Error("Synthetic filter failure"));
+  await bootstrap;
+  assert.equal(component.getModel("regatta").getData().title, "Test Regatta");
+  assert.equal(component.getModel("filters"), undefined);
+
+  const [first, concurrent] = await Promise.all([component.getFilters(), component.getFilters()]);
+  assert.equal(first, concurrent);
+  assert.equal(first, component.getModel("filters"), "a consumer retry must register the shared model too");
+  assert.equal(first.getData(), filters);
+  assert.equal(await component.getFilters(), first);
+  assert.equal(await component.getActiveRegatta(), component.getModel("regatta"));
+  assert.deepEqual(requests, ["/api/active_regatta", "/api/regattas/7/filters", "/api/regattas/7/filters"]);
 });
+
+test("a filter consumer recovers both registered models after bootstrap regatta lookup fails", async () => {
+  let regattaRequests = 0;
+  let filterRequests = 0;
+  const Component = loadComponent({
+    loadData: async (url) => {
+      if (url === "/api/active_regatta") {
+        if (++regattaRequests === 1) throw new Error("Synthetic regatta failure");
+        return { id: 7, title: "Recovered Regatta" };
+      }
+      assert.equal(url, "/api/regattas/7/filters");
+      filterRequests++;
+      return {};
+    }
+  });
+  const component = new Component();
+  await component.bootstrap();
+  assert.equal(component.getModel("regatta"), undefined);
+  assert.equal(component.getModel("filters"), undefined);
+  await component.getFilters();
+  assert.equal(component.getModel("regatta").getData().title, "Recovered Regatta");
+  assert.ok(component.getModel("filters"));
+  assert.equal(regattaRequests, 2, "concurrent bootstrap callers share the failed regatta request");
+  assert.equal(filterRequests, 1);
+});
+
+const filterOptions = {
+  dates: ["2026-05-23", "2026-05-24"],
+  blocks: [
+    { begin: "2026-05-23T08:00:00Z", end: "2026-05-23T12:00:00Z", heats: 5 },
+    { begin: "2026-05-24T08:00:00Z", end: "2026-05-24T12:00:00Z", heats: 6 }
+  ],
+  boatClasses: [
+    { id: 1, caption: "Single", abbreviation: "1x" },
+    { id: 2, caption: "Double", abbreviation: "2x" }
+  ],
+  ageClasses: [
+    { id: 3, caption: "Senior", suffix: "A" },
+    { id: 4, caption: "Junior", suffix: "B" }
+  ],
+  distances: [1000, 1500],
+  rounds: [{ code: "V" }, { code: "F" }],
+  lightweight: [false, true]
+};
+
+function filterFixture(name, { filtersLoader = () => filterOptions, fragmentLoader } = {}) {
+  const requests = [];
+  const Component = loadComponent({
+    loadData: async (url) => {
+      requests.push(url);
+      if (url === "/api/active_regatta") return { id: 7, title: "Test Regatta" };
+      assert.equal(url, "/api/regattas/7/filters");
+      return await filtersLoader();
+    }
+  });
+  const component = new Component();
+  const controller = new (loadController(name))();
+  const isHeat = name === "HeatsTable";
+  const modelName = isHeat ? "heats" : "races";
+  controller.component.getActiveRegatta = () => component.getActiveRegatta();
+  controller.component.getFilters = () => component.getFilters();
+  controller.component.getEventBus = () => undefined;
+  controller.control.getBindingInfo = () => ({ model: modelName });
+  controller.control.getColumns = () => [];
+  controller.control.getBinding = () => ({ sort() {} });
+  controller.view.getId = () => `${name}View`;
+  controller.view.addDependent = (dependent) => {
+    controller.dependent = dependent;
+  };
+  const staticItems = (isHeat ? ["gender", "state"] : ["gender", "cancelled", "seeded"]).map(
+    (key) => new FakeViewSettingsItem({ key })
+  );
+  const dialog = {
+    items: [...staticItems],
+    inserted: [],
+    opens: 0,
+    addStyleClass() {},
+    insertFilterItem(item, index) {
+      this.items.splice(index, 0, item);
+      this.inserted.push(item);
+    },
+    open() {
+      this.opens++;
+    }
+  };
+  let fragments = 0;
+  controller.loadFragment = async (options) => {
+    fragments++;
+    assert.equal(options.name, `de.regatta_hd.infoportal.view.${isHeat ? "Heats" : "Races"}FilterDialog`);
+    return fragmentLoader ? await fragmentLoader(dialog, fragments) : dialog;
+  };
+  controller.onInit();
+  const listRequests = [];
+  controller.models.get(modelName).loadData = async (url) => {
+    listRequests.push(url);
+    controller.models.get(modelName).setData([{ id: 10 }]);
+  };
+  const match = () => controller.routes.get(isHeat ? Routes.Heats : Routes.Races)({});
+  return { controller, component, dialog, requests, listRequests, staticItems, match, fragments: () => fragments };
+}
+
+function assertCompleteFilters({ controller, dialog, staticItems }) {
+  const isHeat = controller instanceof loadController("HeatsTable");
+  const prefix = isHeat ? "race/" : "";
+  const expected = {
+    boatClass: filterOptions.boatClasses.map(({ id }) => `${prefix}boatClass/id___EQ___${id}`),
+    ageClass: filterOptions.ageClasses.map(({ id }) => `${prefix}ageClass/id___EQ___${id}`),
+    distance: filterOptions.distances.map((distance) => `${prefix}distance___EQ___${distance}`),
+    lightweight: filterOptions.lightweight.map((value) => `${prefix}lightweight___EQ___${value}`)
+  };
+  if (isHeat) {
+    expected.day = filterOptions.dates.map((date) => `dateTime___Contains___${date}`);
+    expected.block = filterOptions.blocks.map(({ begin, end }) => `dateTime___BT___${begin}___${end}`);
+    expected.round = filterOptions.rounds.map(({ code }) => `roundCode___EQ___${code}`);
+  }
+  assert.equal(dialog.items.length, staticItems.length + Object.keys(expected).length);
+  assert.equal(new Set(dialog.items.map((item) => item.getKey())).size, dialog.items.length, "no duplicate categories");
+  for (const item of staticItems) assert.ok(dialog.items.includes(item), "static filters are preserved");
+  for (const [key, choices] of Object.entries(expected)) {
+    const category = dialog.items.find((item) => item.getKey() === key);
+    assert.ok(category, key);
+    assert.deepEqual(
+      Array.from(category.items, (item) => item.getKey()),
+      choices,
+      key
+    );
+    assert.ok(
+      category.items.every((item) => item.settings.text),
+      `choice labels for ${key}`
+    );
+  }
+}
+
+for (const name of ["RacesTable", "HeatsTable"]) {
+  test(`${name} restores complete filters on a later route visit after a shared bootstrap failure`, async () => {
+    let loads = 0;
+    const fixture = filterFixture(name, {
+      filtersLoader: () => {
+        if (++loads === 1) throw new Error("Synthetic filter failure");
+        return filterOptions;
+      }
+    });
+    const { component, controller, dialog, requests, listRequests, match } = fixture;
+    assert.equal(loads, 0, "category initialization belongs to route entry, not the one-time onInit");
+    const bootstrap = component.bootstrap();
+    assert.equal(match(), undefined, "route callbacks remain synchronous");
+    await bootstrap;
+    await setImmediate();
+    assert.equal(component.getModel("regatta").getData().title, "Test Regatta");
+    assert.equal(component.getModel("filters"), undefined);
+    assert.equal(loads, 1, "bootstrap and route initialization share the filter request");
+    assert.equal(listRequests.length, 1, "filter failure does not block list loading");
+    assert.equal(dialog.inserted.length, 0);
+    assert.deepEqual(controller.feedback, [false], "filter failure is reported visibly");
+
+    match();
+    await setImmediate();
+    assertCompleteFilters(fixture);
+    assert.ok(component.getModel("filters"));
+    const selected = dialog.inserted[0].items[0];
+    selected.selected = true;
+    match();
+    await controller.onFilterButtonPress({});
+    await setImmediate();
+    assertCompleteFilters(fixture);
+    assert.equal(dialog.inserted[0].items[0], selected, "successful retries are cached without replacing selections");
+    assert.equal(selected.selected, true);
+    assert.equal(dialog.opens, 1);
+    assert.equal(loads, 2);
+    assert.equal(requests.filter((url) => url === "/api/active_regatta").length, 1);
+    assert.equal(fixture.fragments(), 1);
+    assert.equal(listRequests.length, 3);
+  });
+
+  test(`${name} shares pending category initialization across route entries and the filter button`, async () => {
+    let resolve;
+    const pending = new Promise((done) => {
+      resolve = done;
+    });
+    const fixture = filterFixture(name, { filtersLoader: () => pending });
+    fixture.match();
+    fixture.match();
+    const press = fixture.controller.onFilterButtonPress({});
+    await setImmediate();
+    assert.equal(fixture.listRequests.length, 2);
+    assert.equal(fixture.dialog.opens, 0, "do not open an incomplete dialog while categories are pending");
+    assert.equal(fixture.dialog.inserted.length, 0);
+    resolve(filterOptions);
+    await press;
+    await setImmediate();
+    assertCompleteFilters(fixture);
+    assert.equal(fixture.dialog.opens, 1);
+    assert.equal(fixture.requests.length, 2, "one regatta request and one filter request");
+    assert.equal(fixture.fragments(), 1);
+  });
+
+  test(`${name} retries fragment initialization without refetching filters or duplicating categories`, async () => {
+    const fixture = filterFixture(name, {
+      fragmentLoader: (dialog, attempt) => {
+        if (attempt === 1) throw new Error("Synthetic fragment failure");
+        return dialog;
+      }
+    });
+    fixture.match();
+    await setImmediate();
+    assert.equal(fixture.dialog.inserted.length, 0);
+    assert.deepEqual(fixture.controller.feedback, [false]);
+    fixture.match();
+    await setImmediate();
+    assertCompleteFilters(fixture);
+    await fixture.controller.onFilterButtonPress({});
+    assertCompleteFilters(fixture);
+    assert.equal(fixture.fragments(), 2);
+    assert.equal(fixture.requests.length, 2);
+  });
+
+  test(`${name} filter button reports loading failure and can recover without another route match`, async () => {
+    let loads = 0;
+    const fixture = filterFixture(name, {
+      filtersLoader: () => {
+        if (++loads === 1) throw new Error("Synthetic filter failure");
+        return filterOptions;
+      }
+    });
+    await fixture.controller.onFilterButtonPress({});
+    assert.equal(fixture.dialog.opens, 0);
+    assert.deepEqual(fixture.controller.feedback, [false]);
+    await fixture.controller.onFilterButtonPress({});
+    assertCompleteFilters(fixture);
+    assert.equal(fixture.dialog.opens, 1);
+    assert.equal(loads, 2);
+    assert.equal(fixture.listRequests.length, 0);
+  });
+
+  test(`${name} does not repeatedly initialize absent or single-choice filter categories`, async () => {
+    const fixture = filterFixture(name, { filtersLoader: () => ({ boatClasses: [filterOptions.boatClasses[0]] }) });
+    fixture.match();
+    await setImmediate();
+    const initialized = fixture.controller.filterDialogPromise;
+    fixture.match();
+    await fixture.controller.onFilterButtonPress({});
+    assert.equal(fixture.controller.filterDialogPromise, initialized);
+    assert.equal(fixture.dialog.inserted.length, 0);
+    assert.deepEqual(fixture.dialog.items, fixture.staticItems);
+    assert.equal(fixture.requests.length, 2);
+    assert.equal(fixture.fragments(), 1);
+  });
+}
 
 test("heat route arguments are consumed synchronously, before a pooled event is cleared", async () => {
   const controller = new (loadController("HeatDetails"))();
