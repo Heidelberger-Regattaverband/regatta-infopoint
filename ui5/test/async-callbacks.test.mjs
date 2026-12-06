@@ -114,6 +114,20 @@ class JSONModel {
   }
 }
 
+const ajaxRequests = [];
+const fakeJQuery = () => ({ addClass() {} });
+fakeJQuery.ajax = (request) => {
+  ajaxRequests.push(request);
+};
+const intervalTimers = new Map();
+let nextIntervalId = 0;
+const addIntervalTimer = (callback, delay) => {
+  const id = nextIntervalId++;
+  intervalTimers.set(id, { callback, delay });
+  return id;
+};
+const removeIntervalTimer = (id) => intervalTimers.delete(id);
+
 const browserListeners = new Map();
 const browserCaptureListeners = new Map();
 const addBrowserListener = (type, callback, capture = false) => {
@@ -328,7 +342,7 @@ function loadController(name) {
     if (id === "sap/ui/core/mvc/Controller") return Controller;
     if (id === "sap/ui/model/json/JSONModel") return JSONModel;
     if (id === "sap/ui/model/BindingMode") return { OneWay: "OneWay" };
-    if (id === "jquery") return () => ({ addClass() {} });
+    if (id === "jquery") return fakeJQuery;
     if (id === "sap/m/MessageToast")
       return {
         show: () => {
@@ -406,6 +420,8 @@ function loadController(name) {
       location: { protocol: "https:", host: "test.invalid" },
       addEventListener: addBrowserListener,
       removeEventListener: removeBrowserListener,
+      setInterval: addIntervalTimer,
+      clearInterval: removeIntervalTimer,
       window: { addEventListener: addBrowserListener, removeEventListener: removeBrowserListener },
       console: { error: (...args) => errors.push(args), debug() {}, warn() {} }
     },
@@ -1095,6 +1111,168 @@ test("notifications load on every route match, not directly during initializatio
 
   assert.equal(controller.onRefresh(), undefined);
   assert.equal(loads, 3, "manual refresh must still load notifications");
+});
+
+function launchpadFixture(t) {
+  const controller = new (loadController("Launchpad"))();
+  const loads = [];
+  const delegates = [];
+  let identityChecks = 0;
+  controller.getIdentity = () => identityChecks++;
+  controller.component.getActiveRegatta = () => Promise.resolve(new JSONModel({ id: 7 }));
+  controller.notificationsModel.loadData = async (url) => {
+    loads.push(url);
+  };
+  controller.view.addEventDelegate = (delegate, context) => delegates.push({ delegate, context });
+  controller.onInit();
+  t.after(() => controller.onExit());
+  return {
+    controller,
+    loads,
+    identityChecks: () => identityChecks,
+    show: () => delegates.forEach(({ delegate, context }) => delegate.onBeforeShow?.call(context)),
+    hide: () => delegates.forEach(({ delegate, context }) => delegate.onBeforeHide?.call(context))
+  };
+}
+
+test("launchpad polls only while visible and reloads immediately on return without duplicate timers", async (t) => {
+  const { controller, loads, show, hide, identityChecks } = launchpadFixture(t);
+  assert.equal(loads.length, 0, "onInit must not start notification work before the view is shown");
+  assert.equal(intervalTimers.size, 0);
+  assert.equal(identityChecks(), 1);
+  assert.ok(controller.models.has("credentials"));
+  assert.ok(controller.models.has("notifications"));
+  show();
+  await setImmediate();
+  const firstTimer = controller.notificationsTimer;
+  assert.equal(loads.length, 1);
+  assert.equal(intervalTimers.get(firstTimer).delay, 60_000);
+  assert.equal(intervalTimers.size, 1);
+  show();
+  await setImmediate();
+  assert.equal(loads.length, 1);
+  assert.equal(controller.notificationsTimer, firstTimer);
+  intervalTimers.get(firstTimer).callback();
+  await setImmediate();
+  assert.equal(loads.length, 2);
+  hide();
+  hide();
+  assert.equal(controller.notificationsTimer, undefined);
+  assert.equal(intervalTimers.size, 0);
+  for (const timer of intervalTimers.values()) timer.callback();
+  await setImmediate();
+  assert.equal(loads.length, 2, "no polling request can start while the cached launchpad is hidden");
+  show();
+  await setImmediate();
+  assert.equal(loads.length, 3, "a return visit refreshes immediately");
+  assert.notEqual(controller.notificationsTimer, firstTimer);
+  assert.equal(intervalTimers.size, 1);
+  assert.equal(identityChecks(), 1, "visibility changes do not repeat unrelated initialization");
+  assert.ok(loads.every((url) => url === "/api/regattas/7/visible_notifications"));
+});
+
+test("launchpad hiding cancels only its own timer, not another live controller's timer", async (t) => {
+  const first = launchpadFixture(t);
+  const second = launchpadFixture(t);
+  first.show();
+  second.show();
+  await setImmediate();
+  assert.equal(intervalTimers.size, 2);
+  first.hide();
+  assert.equal(intervalTimers.size, 1);
+  intervalTimers.get(second.controller.notificationsTimer).callback();
+  await setImmediate();
+  assert.equal(first.loads.length, 1);
+  assert.equal(second.loads.length, 2);
+});
+
+test("launchpad polling recovers after a loading failure without scheduling another timer", async (t) => {
+  const { controller, loads, show, hide } = launchpadFixture(t);
+  const before = errors.length;
+  controller.component.getActiveRegatta = () => Promise.reject(new Error("Synthetic regatta failure"));
+  show();
+  await setImmediate();
+  const timer = controller.notificationsTimer;
+  assert.equal(loads.length, 0);
+  assert.equal(errors.length, before + 1);
+  assert.equal(intervalTimers.size, 1);
+  controller.component.getActiveRegatta = () => Promise.resolve(new JSONModel({ id: 7 }));
+  intervalTimers.get(timer).callback();
+  await setImmediate();
+  assert.equal(loads.length, 1);
+  assert.equal(controller.notificationsTimer, timer);
+  hide();
+  show();
+  await setImmediate();
+  assert.equal(loads.length, 2);
+  assert.equal(intervalTimers.size, 1);
+});
+
+test("launchpad destruction cancels polling and retains implemented base cleanup", async (t) => {
+  const { controller, show } = launchpadFixture(t);
+  show();
+  await setImmediate();
+  const original = BaseController.prototype.onExit;
+  let baseCalls = 0;
+  BaseController.prototype.onExit = function () {
+    assert.equal(this.notificationsTimer, undefined);
+    assert.equal(intervalTimers.size, 0);
+    baseCalls++;
+  };
+  try {
+    controller.onExit();
+    assert.equal(baseCalls, 1);
+    assert.equal(intervalTimers.size, 0);
+  } finally {
+    if (original === undefined) delete BaseController.prototype.onExit;
+    else BaseController.prototype.onExit = original;
+  }
+  assert.equal(controller.onExit(), undefined, "cleanup remains safe without an abstract base hook");
+});
+
+test("dismissed launchpad notifications are destroyed before acknowledgement, and successful reads still reload", async (t) => {
+  const { controller, loads } = launchpadFixture(t);
+  const registry = new Map();
+  const items = [];
+  const parent = {
+    removeItem(item) {
+      items.splice(items.indexOf(item), 1);
+    }
+  };
+  for (const id of [1, 7, 0]) {
+    const item = {
+      destroyed: false,
+      getCounter() {
+        assert.equal(this.destroyed, false, "the ID must be read before destroying the item");
+        return id;
+      },
+      getParent: () => parent,
+      destroy() {
+        assert.equal(items.includes(this), false, "remove the item from its owning aggregation first");
+        this.destroyed = true;
+        registry.delete(id);
+      }
+    };
+    items.push(item);
+    registry.set(id, item);
+  }
+  const before = ajaxRequests.length;
+  for (const item of [...items]) {
+    controller.onNotificationClose({ getSource: () => item });
+    assert.equal(item.destroyed, true);
+    assert.equal(ajaxRequests.at(-1).type, "POST");
+  }
+  assert.equal(items.length, 0);
+  assert.equal(registry.size, 0);
+  const requests = ajaxRequests.slice(before);
+  assert.deepEqual(
+    requests.map((request) => request.url),
+    ["/api/notifications/1/read", "/api/notifications/7/read", "/api/notifications/0/read"]
+  );
+  assert.equal(loads.length, 0, "removal itself does not perform an unrelated reload");
+  requests.forEach((request) => request.success());
+  await setImmediate();
+  assert.equal(loads.length, 3, "the existing acknowledgement-success reload behavior is retained");
 });
 
 function notificationDialogFixture() {
