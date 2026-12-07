@@ -1,7 +1,7 @@
 import type { RouteName } from "./Routes";
 
 /**
- * Shared navigation state and the partial backend data shapes consumed by `Formatter`.
+ * Shared navigation state and partial backend data shapes consumed by controllers and `Formatter`.
  * These interfaces describe frontend needs, not the complete REST API payloads.
  *
  * @namespace de.regatta_hd.infoportal.model.Types
@@ -24,7 +24,8 @@ export interface NavigationData {
 
 /** Race fields needed for labels, distance display, grouping, and state highlighting. */
 export interface Race {
-  number?: number;
+  /** Backend race number, including suffixes such as `115a`. */
+  number?: string;
   shortLabel?: string;
   comment?: string;
   cancelled?: boolean;
@@ -95,6 +96,73 @@ export interface Crew {
   cox?: boolean;
   pos?: number;
   athlete: Athlete;
+}
+
+/** Active-regatta metadata consumed by the frontend. */
+export interface Regatta {
+  id: number;
+  title?: string;
+  subTitle?: string;
+  venue?: string;
+  startDate?: string;
+  endDate?: string;
+  url?: string;
+}
+
+/** Backend-provided filter choices; omitted categories are tolerated by the dialogs. */
+export interface Filters {
+  boatClasses?: { id: number; caption: string; abbreviation: string }[];
+  ageClasses?: { id: number; caption: string; suffix: string }[];
+  distances?: number[];
+  dates?: string[];
+  blocks?: { begin: string; end: string; heats: number }[];
+  rounds?: { id?: number; code: RoundCode }[];
+  lightweight?: boolean[];
+}
+
+/** Selected race payload, with a required backend identity. */
+export interface RaceRow extends Race {
+  id: number;
+}
+
+/** Selected heat payload, with a required backend identity. */
+export interface HeatRow extends Heat {
+  id: number;
+}
+
+/** Selected athlete payload, with a required backend identity. */
+export interface AthleteRow extends Athlete {
+  id: number;
+}
+
+/** Selected club payload, with a required backend identity. */
+export interface ClubRow extends Club {
+  id: number;
+}
+
+/** Optional race/heat links carried by an entry row. */
+export interface EntryRow {
+  race?: RaceRow;
+  heats?: HeatRow[];
+}
+
+/** Notification model fields; UI5 priority selectors can replace numeric backend values with string keys. */
+export interface Notification {
+  id: number;
+  title: string;
+  text?: string;
+  priority?: number | string;
+  visible: boolean;
+  modifiedAt?: string;
+  eventId?: number;
+}
+
+/** Editable notification fields; the priority selector can write a string key into the dialog model. */
+export interface NotificationDraft {
+  title: string;
+  text?: string | null;
+  priority: number | string;
+  visible: boolean;
 }
 
 /** Aquarius race-state codes, preserved verbatim for backend compatibility. */

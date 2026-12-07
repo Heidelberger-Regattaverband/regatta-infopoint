@@ -3,13 +3,12 @@ import { Button$PressEvent } from "sap/m/Button";
 import { ComboBox$SelectionChangeEvent } from "sap/m/ComboBox";
 import Dialog from "sap/m/Dialog";
 import MessageBox from "sap/m/MessageBox";
-import MessageToast from "sap/m/MessageToast";
 import { Switch$ChangeEvent } from "sap/m/Switch";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
-import Context from "sap/ui/model/Context";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
+import type { Notification, NotificationDraft, Regatta } from "../model/Types";
 import BaseController from "./Base.controller";
 
 const MODEL_NOTIFICATIONS: string = "notifications";
@@ -24,7 +23,6 @@ export default class NotificationsController extends BaseController {
   private readonly notificationsModel: JSONModel = new JSONModel();
   private readonly dialogModel: JSONModel = new JSONModel();
   private currentNotificationId?: number;
-  private isEditMode: boolean = false;
 
   /** Registers the notification and dialog models and reloads notifications whenever the route matches. */
   onInit(): void {
@@ -49,7 +47,6 @@ export default class NotificationsController extends BaseController {
 
   /** Opens a blank creation form without modifying an existing notification. */
   onAddNotification(): void {
-    this.isEditMode = false;
     this.currentNotificationId = undefined;
     this.dialogModel.setData({
       title: "",
@@ -66,16 +63,15 @@ export default class NotificationsController extends BaseController {
    * @param event - Edit-button press event whose binding context identifies the notification to edit.
    */
   onEditNotification(event: Button$PressEvent): void {
-    const context: Context | undefined | null = event.getSource().getBindingContext(MODEL_NOTIFICATIONS);
-    const notification: any = context?.getObject();
+    const notification = event.getSource().getBindingContext(MODEL_NOTIFICATIONS)?.getObject() as
+      Notification | undefined;
 
     if (notification) {
-      this.isEditMode = true;
       this.currentNotificationId = notification.id;
       this.dialogModel.setData({
         title: notification.title,
         text: notification.text,
-        priority: Number.parseInt(notification.priority || "0", 10),
+        priority: Number.parseInt(String(notification.priority || 0), 10),
         visible: notification.visible !== false
       });
       this.openDialog();
@@ -88,14 +84,14 @@ export default class NotificationsController extends BaseController {
    * @param event - Delete-button press event whose binding context identifies the notification to confirm.
    */
   onDeleteNotification(event: Button$PressEvent): void {
-    const context: Context | undefined | null = event.getSource().getBindingContext(MODEL_NOTIFICATIONS);
-    const notification: any = context?.getObject();
+    const notification = event.getSource().getBindingContext(MODEL_NOTIFICATIONS)?.getObject() as
+      Notification | undefined;
 
     if (notification) {
       MessageBox.confirm(super.i18n("notifications.delete.message"), {
         title: super.i18n("notifications.delete.title"),
         emphasizedAction: MessageBox.Action.CANCEL,
-        onClose: (action: any) => {
+        onClose: (action) => {
           if (action === MessageBox.Action.OK) {
             this.deleteNotification(notification.id);
           }
@@ -110,8 +106,8 @@ export default class NotificationsController extends BaseController {
    * @param event - Switch-change event providing the notification binding context and requested visibility state.
    */
   onVisibilityChange(event: Switch$ChangeEvent): void {
-    const context: Context | undefined | null = event.getSource().getBindingContext(MODEL_NOTIFICATIONS);
-    const notification: any = context?.getObject();
+    const notification = event.getSource().getBindingContext(MODEL_NOTIFICATIONS)?.getObject() as
+      Notification | undefined;
     const newState: boolean = event.getParameters().state || false;
 
     if (notification) {
@@ -125,8 +121,8 @@ export default class NotificationsController extends BaseController {
    * @param event - Combo-box selection event providing the notification context and numeric priority key.
    */
   onPriorityChange(event: ComboBox$SelectionChangeEvent): void {
-    const context: Context | undefined | null = event.getSource().getBindingContext(MODEL_NOTIFICATIONS);
-    const notification: any = context?.getObject();
+    const notification = event.getSource().getBindingContext(MODEL_NOTIFICATIONS)?.getObject() as
+      Notification | undefined;
     const newPriority: number = Number.parseInt(event.getParameters().selectedItem?.getKey() || "0", 10);
 
     if (notification) {
@@ -134,18 +130,17 @@ export default class NotificationsController extends BaseController {
     }
   }
 
-  /** Requires a nonblank title, then dispatches creation or update according to the dialog's edit mode. */
+  /** Requires a nonblank title; a set notification ID selects update, otherwise creation. */
   onSaveNotification(): void {
-    const dialogData: any = this.dialogModel.getData();
+    const dialogData = this.dialogModel.getData() as NotificationDraft;
 
     // Validation
     if (!dialogData.title || dialogData.title.trim() === "") {
-      MessageToast.show(super.i18n("notifications.validation.titleRequired"));
-      $(".sapMMessageToast").addClass("sapMMessageToastDanger");
+      super.showErrorMessageToast(super.i18n("notifications.validation.titleRequired"));
       return;
     }
 
-    if (this.isEditMode && this.currentNotificationId) {
+    if (this.currentNotificationId !== undefined) {
       this.updateNotification(this.currentNotificationId, dialogData);
     } else {
       void this.createNotification(dialogData);
@@ -165,7 +160,7 @@ export default class NotificationsController extends BaseController {
    */
   private async loadNotifications(): Promise<void> {
     try {
-      const regatta = await super.getActiveRegatta();
+      const regatta: Regatta = await super.getActiveRegatta();
       const regattaId = regatta.id;
 
       // Load all notifications for admin (including invisible ones)
@@ -174,19 +169,17 @@ export default class NotificationsController extends BaseController {
       $.ajax({
         type: "GET",
         url: url,
-        success: (notifications: any[]) => {
+        success: (notifications: Notification[]) => {
           this.notificationsModel.setData(notifications);
         },
         error: (xhr: any) => {
           console.error("Failed to load notifications:", xhr);
-          MessageToast.show(super.i18n("notifications.error.loadFailed"));
-          $(".sapMMessageToast").addClass("sapMMessageToastDanger");
+          super.showErrorMessageToast(super.i18n("notifications.error.loadFailed"));
         }
       });
     } catch (error) {
       console.error("Failed to get active regatta:", error);
-      MessageToast.show(super.i18n("notifications.error.regattaFailed"));
-      $(".sapMMessageToast").addClass("sapMMessageToastDanger");
+      super.showErrorMessageToast(super.i18n("notifications.error.regattaFailed"));
     }
   }
 
@@ -198,9 +191,9 @@ export default class NotificationsController extends BaseController {
    * @returns A promise resolving after dispatch, or after a regatta-lookup failure is handled.
    * It does not wait for the POST request to finish.
    */
-  private async createNotification(data: any): Promise<void> {
+  private async createNotification(data: NotificationDraft): Promise<void> {
     try {
-      const regatta = await super.getActiveRegatta();
+      const regatta: Regatta = await super.getActiveRegatta();
       const regattaId = regatta.id;
 
       $.ajax({
@@ -210,25 +203,22 @@ export default class NotificationsController extends BaseController {
         data: JSON.stringify({
           title: data.title,
           text: data.text,
-          priority: Number.parseInt(data.priority, 10),
+          priority: Number.parseInt(String(data.priority), 10),
           visible: data.visible
         }),
         success: () => {
-          MessageToast.show(super.i18n("notifications.success.created"));
-          $(".sapMMessageToast").addClass("sapMMessageToastSuccess");
+          super.showSuccessMessageToast(super.i18n("notifications.success.created"));
           void this.loadNotifications();
           this.closeDialog();
         },
         error: (xhr: any) => {
           console.error("Failed to create notification:", xhr);
-          MessageToast.show(super.i18n("notifications.error.createFailed"));
-          $(".sapMMessageToast").addClass("sapMMessageToastDanger");
+          super.showErrorMessageToast(super.i18n("notifications.error.createFailed"));
         }
       });
     } catch (error) {
       console.error("Failed to get active regatta:", error);
-      MessageToast.show(super.i18n("notifications.error.regattaFailed"));
-      $(".sapMMessageToast").addClass("sapMMessageToastDanger");
+      super.showErrorMessageToast(super.i18n("notifications.error.regattaFailed"));
     }
   }
 
@@ -238,7 +228,7 @@ export default class NotificationsController extends BaseController {
    * @param notificationId - Backend ID of the notification to update.
    * @param data - Replacement title, text, priority, and visibility fields; priority is parsed as a decimal integer.
    */
-  private updateNotification(notificationId: number, data: any): void {
+  private updateNotification(notificationId: number, data: NotificationDraft): void {
     $.ajax({
       type: "PUT",
       url: `/api/notifications/${notificationId}`,
@@ -246,19 +236,17 @@ export default class NotificationsController extends BaseController {
       data: JSON.stringify({
         title: data.title,
         text: data.text,
-        priority: Number.parseInt(data.priority, 10),
+        priority: Number.parseInt(String(data.priority), 10),
         visible: data.visible
       }),
       success: () => {
-        MessageToast.show(super.i18n("notifications.success.updated"));
-        $(".sapMMessageToast").addClass("sapMMessageToastSuccess");
+        super.showSuccessMessageToast(super.i18n("notifications.success.updated"));
         void this.loadNotifications();
         this.closeDialog();
       },
       error: (xhr: any) => {
         console.error("Failed to update notification:", xhr);
-        MessageToast.show(super.i18n("notifications.error.updateFailed"));
-        $(".sapMMessageToast").addClass("sapMMessageToastDanger");
+        super.showErrorMessageToast(super.i18n("notifications.error.updateFailed"));
       }
     });
   }
@@ -278,14 +266,12 @@ export default class NotificationsController extends BaseController {
         visible: visible
       }),
       success: () => {
-        MessageToast.show(super.i18n("notifications.success.visibilityUpdated"));
-        $(".sapMMessageToast").addClass("sapMMessageToastSuccess");
+        super.showSuccessMessageToast(super.i18n("notifications.success.visibilityUpdated"));
         void this.loadNotifications();
       },
       error: (xhr: any) => {
         console.error("Failed to update notification visibility:", xhr);
-        MessageToast.show(super.i18n("notifications.error.visibilityFailed"));
-        $(".sapMMessageToast").addClass("sapMMessageToastDanger");
+        super.showErrorMessageToast(super.i18n("notifications.error.visibilityFailed"));
         void this.loadNotifications().catch((revertError: unknown) => {
           console.error("Failed to revert switch state:", revertError);
         });
@@ -303,14 +289,12 @@ export default class NotificationsController extends BaseController {
       type: "DELETE",
       url: `/api/notifications/${notificationId}`,
       success: () => {
-        MessageToast.show(super.i18n("notifications.success.deleted"));
-        $(".sapMMessageToast").addClass("sapMMessageToastSuccess");
+        super.showSuccessMessageToast(super.i18n("notifications.success.deleted"));
         void this.loadNotifications();
       },
       error: (xhr: any) => {
         console.error("Failed to delete notification:", xhr);
-        MessageToast.show(super.i18n("notifications.error.deleteFailed"));
-        $(".sapMMessageToast").addClass("sapMMessageToastDanger");
+        super.showErrorMessageToast(super.i18n("notifications.error.deleteFailed"));
       }
     });
   }

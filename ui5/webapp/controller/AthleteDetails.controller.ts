@@ -1,15 +1,12 @@
-import Button, { Button$PressEvent } from "sap/m/Button";
+import { Button$PressEvent } from "sap/m/Button";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
-import ListItemBase from "sap/m/ListItemBase";
-import Table from "sap/m/Table";
 import { Route$PatternMatchedEvent } from "sap/ui/core/routing/Route";
-import Context from "sap/ui/model/Context";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
+import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData } from "../model/Types";
+import { NavigationData, type EntryRow, type Regatta } from "../model/Types";
 import BaseController from "./Base.controller";
-import RacesTableController from "./RacesTable.controller";
 
 /**
  * Displays an athlete and their race entries, with navigation to club and race details.
@@ -21,14 +18,11 @@ export default class AthleteDetailsController extends BaseController {
   private static readonly ENTRIES_MODEL: string = "entries";
 
   readonly formatter: Formatter = Formatter;
-  private table?: Table;
   private athleteId?: number;
 
   /** Registers detail models and loads them when the athlete route matches. */
   onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
-
-    this.table = super.getView()?.byId("athleteEntriesTable") as Table;
 
     super.setViewModel(new JSONModel(), AthleteDetailsController.ENTRIES_MODEL);
     super.setViewModel(new JSONModel(), AthleteDetailsController.ATHLETE_MODEL);
@@ -61,19 +55,17 @@ export default class AthleteDetailsController extends BaseController {
    * @param event - Selection event whose list item is bound to the athlete's race entry.
    */
   onSelectionChange(event: ListBase$SelectionChangeEvent): void {
-    const selectedItem: ListItemBase | undefined = event.getParameter("listItem");
-    if (selectedItem) {
-      const bindingCtx: Context | null | undefined = selectedItem.getBindingContext(
-        AthleteDetailsController.ENTRIES_MODEL
-      );
-      const entry: any = bindingCtx?.getModel().getProperty(bindingCtx.getPath());
-      super.getComponentJSONModel(RacesTableController.RACE_MODEL).setData(entry.race);
-
-      const navData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: Routes.Athletes };
-      super.getComponentJSONModel(RacesTableController.RACE_NAV_MODEL).setData(navData);
-
-      super.navToRaceDetails(entry.race.id);
+    const entry = event
+      .getParameter("listItem")
+      ?.getBindingContext(AthleteDetailsController.ENTRIES_MODEL)
+      ?.getObject() as EntryRow | undefined;
+    if (!entry?.race) {
+      return;
     }
+    super.getComponentJSONModel(ModelNames.Race).setData(entry.race);
+    const navData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: Routes.Athletes };
+    super.getComponentJSONModel(ModelNames.RaceNavigation).setData(navData);
+    super.navToRaceDetails(entry.race.id);
   }
 
   /**
@@ -82,14 +74,12 @@ export default class AthleteDetailsController extends BaseController {
    * @param event - Press event providing the refresh button to disable during loading.
    */
   onRefreshButtonPress(event: Button$PressEvent): void {
-    const source: Button = event.getSource();
-    source.setEnabled(false);
-    super.runAsync(
-      this.loadData()
-        .then((succeeded: [boolean, boolean]) => {
-          super.showDataUpdatedMessage(succeeded[0] && succeeded[1]);
-        })
-        .finally(() => source.setEnabled(true)),
+    void super.refreshWithFeedback(
+      event.getSource(),
+      async () => {
+        const [entries, athlete] = await this.loadData();
+        return entries && athlete;
+      },
       "Failed to refresh athlete details:"
     );
   }
@@ -111,7 +101,7 @@ export default class AthleteDetailsController extends BaseController {
    * @returns Update results in `[entries, athlete]` order.
    */
   private async loadData(): Promise<[boolean, boolean]> {
-    const regatta: any = await super.getActiveRegatta();
+    const regatta: Regatta = await super.getActiveRegatta();
 
     const athleteUrl: string = `/api/regattas/${regatta.id}/athletes/${this.athleteId}`;
     const entriesUrl: string = `/api/regattas/${regatta.id}/athletes/${this.athleteId}/entries`;

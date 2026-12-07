@@ -1,15 +1,13 @@
-import Button, { Button$PressEvent } from "sap/m/Button";
+import { Button$PressEvent } from "sap/m/Button";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
-import ListItemBase from "sap/m/ListItemBase";
 import { Route$PatternMatchedEvent } from "sap/ui/core/routing/Route";
-import Context from "sap/ui/model/Context";
 import JSONModel from "sap/ui/model/json/JSONModel";
+import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
+import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData } from "../model/Types";
+import { NavigationData, type EntryRow, type RaceRow } from "../model/Types";
 import BaseController from "./Base.controller";
-import HeatsTableController from "./HeatsTable.controller";
-import RacesTableController from "./RacesTable.controller";
 
 /**
  * Race-entry detail view with keyboard and event-bus navigation through the selected races list.
@@ -64,32 +62,30 @@ export default class RaceDetailsController extends BaseController {
    * view via a deep link instead of via the races list — see {@link onPatternMatched}.
    */
   private updateNavOnPatternMatched(): void {
-    const race: any = super.getComponentJSONModel(RacesTableController.RACE_MODEL).getData();
+    const race = super.getComponentJSONModel(ModelNames.Race).getData() as RaceRow | undefined;
     const cameFromList: boolean = race?.id != null && String(race.id) === String(this.raceId);
     if (!cameFromList) {
       const navData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: undefined };
-      super.getComponentJSONModel(RacesTableController.RACE_NAV_MODEL).setData(navData);
+      super.getComponentJSONModel(ModelNames.RaceNavigation).setData(navData);
     }
   }
 
   /** Enables list-change updates and keyboard navigation only while this detail view is visible. */
   private onBeforeShow(): void {
-    super.getEventBus()?.subscribe("race", "itemChanged", this.onItemChanged, this);
+    super.getEventBus()?.subscribe(EventBusChannels.Race, EventBusEvents.ItemChanged, this.onItemChanged, this);
     globalThis.addEventListener("keydown", this.keyListener);
   }
 
   /** Removes visibility-scoped listeners and clears the route ID before leaving the detail view. */
   private onBeforeHide(): void {
     globalThis.removeEventListener("keydown", this.keyListener);
-    super.getEventBus()?.unsubscribe("race", "itemChanged", this.onItemChanged, this);
+    super.getEventBus()?.unsubscribe(EventBusChannels.Race, EventBusEvents.ItemChanged, this.onItemChanged, this);
     delete this.raceId;
   }
 
   /** Uses the stored navigation back target, falling back to the races list when none is set. */
   onNavBack(): void {
-    const navData: NavigationData | undefined = super
-      .getComponentJSONModel(RacesTableController.RACE_NAV_MODEL)
-      .getData();
+    const navData: NavigationData | undefined = super.getComponentJSONModel(ModelNames.RaceNavigation).getData();
     if (navData?.back) {
       super.navBack(navData.back);
     } else {
@@ -98,19 +94,19 @@ export default class RaceDetailsController extends BaseController {
   }
 
   onFirstPress(): void {
-    super.getEventBus()?.publish("race", "first", {});
+    super.getEventBus()?.publish(EventBusChannels.Race, EventBusEvents.First, {});
   }
 
   onPreviousPress(): void {
-    super.getEventBus()?.publish("race", "previous", {});
+    super.getEventBus()?.publish(EventBusChannels.Race, EventBusEvents.Previous, {});
   }
 
   onNextPress(): void {
-    super.getEventBus()?.publish("race", "next", {});
+    super.getEventBus()?.publish(EventBusChannels.Race, EventBusEvents.Next, {});
   }
 
   onLastPress(): void {
-    super.getEventBus()?.publish("race", "last", {});
+    super.getEventBus()?.publish(EventBusChannels.Race, EventBusEvents.Last, {});
   }
 
   /**
@@ -119,16 +115,7 @@ export default class RaceDetailsController extends BaseController {
    * @param event - Press event providing the refresh button to disable during loading.
    */
   onRefreshButtonPress(event: Button$PressEvent): void {
-    const source: Button = event.getSource();
-    source.setEnabled(false);
-    super.runAsync(
-      this.loadRaceModel()
-        .then((succeeded: boolean) => {
-          super.showDataUpdatedMessage(succeeded);
-        })
-        .finally(() => source.setEnabled(true)),
-      "Failed to refresh race details:"
-    );
+    void super.refreshWithFeedback(event.getSource(), () => this.loadRaceModel(), "Failed to refresh race details:");
   }
 
   /**
@@ -137,23 +124,18 @@ export default class RaceDetailsController extends BaseController {
    * @param event - Selection event whose list item is bound to an entry with its heat collection.
    */
   onEntriesItemPress(event: ListBase$SelectionChangeEvent): void {
-    const selectedItem: ListItemBase | undefined = event.getParameter("listItem");
-    if (selectedItem) {
-      const bindingCtx: Context | null | undefined = selectedItem.getBindingContext(
-        RaceDetailsController.RACE_ENTRIES_MODEL
-      );
-      const entry: any = bindingCtx?.getModel().getProperty(bindingCtx.getPath());
-
-      if (entry?.heats?.length > 0) {
-        const heat: any = entry.heats[0];
-
-        const heatNavData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: Routes.RaceDetails };
-        super.getComponentJSONModel(HeatsTableController.HEAT_NAV_MODEL).setData(heatNavData);
-
-        super.getComponentJSONModel(HeatsTableController.HEAT_MODEL).setData(heat);
-        super.navToHeatDetails(heat.id);
-      }
+    const entry = event
+      .getParameter("listItem")
+      ?.getBindingContext(RaceDetailsController.RACE_ENTRIES_MODEL)
+      ?.getObject() as EntryRow | undefined;
+    const heat = entry?.heats?.[0];
+    if (!heat) {
+      return;
     }
+    const heatNavData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: Routes.RaceDetails };
+    super.getComponentJSONModel(ModelNames.HeatNavigation).setData(heatNavData);
+    super.getComponentJSONModel(ModelNames.Heat).setData(heat);
+    super.navToHeatDetails(heat.id);
   }
 
   /**
@@ -162,7 +144,7 @@ export default class RaceDetailsController extends BaseController {
    * @returns Whether the race-detail request succeeded.
    */
   private async loadRaceModel(): Promise<boolean> {
-    const race: any = super.getComponentJSONModel(RacesTableController.RACE_MODEL).getData();
+    const race = super.getComponentJSONModel(ModelNames.Race).getData() as RaceRow | undefined;
     if (race?.id) {
       this.raceId = race.id;
     }

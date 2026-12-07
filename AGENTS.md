@@ -21,6 +21,14 @@ cd ui5 && npm run check          # Type checking + lint + formatting check
 cd ui5 && npm run watch          # Watch mode for development
 ```
 
+# Coding Style
+
+- Prefer simple, direct code and keep fixes focused.
+- Avoid defensive checks for hypothetical situations, such as repeated
+  `isDestroyed()` guards without a concrete lifecycle requirement.
+- Add safeguards when an actual requirement or demonstrated failure
+  justifies them.
+
 # Architecture
 
 **Regatta information system** for the Heidelberger Regatta-Verband. Reads from a Microsoft SQL Server database managed by the Aquarius regatta management software and serves live race data, schedules, scoring, athlete/club info, and timekeeping via a web UI.
@@ -168,4 +176,3 @@ Docker image: multi-stage (`rust:1.100` builder with Node.js 24, `ubuntu:26.04` 
 # MCP Servers
 
 - For UI5 related tasks or questions use MCP `@ui5/mcp-server`
-- For UI5 Web Components use MCP `@ui5/webcomponents`

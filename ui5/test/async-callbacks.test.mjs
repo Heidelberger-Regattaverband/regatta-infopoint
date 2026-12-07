@@ -20,6 +20,24 @@ vm.runInNewContext(
 );
 const { Routes } = routesModule;
 
+const modelNamesModule = {};
+vm.runInNewContext(
+  ts.transpileModule(readFileSync(new URL("../webapp/model/ModelNames.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  }).outputText,
+  { exports: modelNamesModule }
+);
+const { ModelNames } = modelNamesModule;
+
+const eventBusModule = {};
+vm.runInNewContext(
+  ts.transpileModule(readFileSync(new URL("../webapp/model/EventBus.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  }).outputText,
+  { exports: eventBusModule }
+);
+const { EventBusChannels, EventBusEvents } = eventBusModule;
+
 const leafletState = { maps: [] };
 const fakeLeaflet = {
   latLng: (lat, lng) => ({ lat, lng }),
@@ -109,7 +127,8 @@ class JSONModel {
   setSizeLimit(limit) {
     this.iSizeLimit = limit;
   }
-  setDefaultBindingMode() {
+  setDefaultBindingMode(mode) {
+    this.bindingMode = mode;
     return this;
   }
 }
@@ -123,12 +142,89 @@ class FakeMessageStrip {
   }
 }
 
+const ajaxRequests = [];
+const toastMessages = [];
+const toastClasses = [];
+const fakeJQuery = (selector) => ({ addClass: (name) => toastClasses.push({ selector, name }) });
+fakeJQuery.ajax = (request) => {
+  ajaxRequests.push(request);
+};
+const intervalTimers = new Map();
+let nextIntervalId = 0;
+const addIntervalTimer = (callback, delay) => {
+  const id = nextIntervalId++;
+  intervalTimers.set(id, { callback, delay });
+  return id;
+};
+const removeIntervalTimer = (id) => intervalTimers.delete(id);
+
 const browserListeners = new Map();
-const addBrowserListener = (type, callback) => {
+const browserCaptureListeners = new Map();
+const addBrowserListener = (type, callback, capture = false) => {
   if (!browserListeners.has(type)) browserListeners.set(type, new Set());
   browserListeners.get(type).add(callback);
+  if (capture) {
+    if (!browserCaptureListeners.has(type)) browserCaptureListeners.set(type, new Set());
+    browserCaptureListeners.get(type).add(callback);
+  }
 };
-const removeBrowserListener = (type, callback) => browserListeners.get(type)?.delete(callback);
+const removeBrowserListener = (type, callback, capture = false) => {
+  if ((browserCaptureListeners.get(type)?.has(callback) ?? false) !== capture) return;
+  browserListeners.get(type)?.delete(callback);
+  browserCaptureListeners.get(type)?.delete(callback);
+};
+
+const popupState = { dialog: false, popover: false, toast: false };
+class FakeControl {}
+class FakePopup {}
+const confirmations = [];
+const fakeMessageBox = {
+  Action: { OK: "OK", CANCEL: "CANCEL" },
+  confirm(message, options) {
+    popupState.dialog = true;
+    confirmations.push({ message, ...options });
+  }
+};
+
+// Minimal DOM ancestry/selector behavior for keyboard-target tests; not a browser rendering fixture.
+class FakeElement {
+  constructor(tagName = "div", attributes = {}, parent = null) {
+    this.tagName = tagName;
+    this.attributes = attributes;
+    this.parent = parent;
+  }
+  contains(target) {
+    for (let element = target; element; element = element.parent) {
+      if (element === this) return true;
+    }
+    return false;
+  }
+  closest(selector) {
+    for (let element = this; element; element = element.parent) {
+      for (const clause of selector.split(",").map((value) => value.trim())) {
+        if (clause === element.tagName) return element;
+        const role = clause.match(/^\[role='([^']+)'\]$/)?.[1];
+        if (role && element.attributes.role === role) return element;
+        if (
+          clause === "[contenteditable]:not([contenteditable='false'])" &&
+          "contenteditable" in element.attributes &&
+          element.attributes.contenteditable !== "false"
+        ) {
+          return element;
+        }
+        if (
+          clause === "[tabindex]:not([tabindex='-1'])" &&
+          "tabindex" in element.attributes &&
+          element.attributes.tabindex !== "-1"
+        ) {
+          return element;
+        }
+      }
+    }
+    return null;
+  }
+}
+const fakeBody = new FakeElement("body");
 
 class FakeEventBus {
   subscriptions = [];
@@ -175,6 +271,34 @@ class FakeFilter {
   }
 }
 
+class FakeViewSettingsItem {
+  constructor(settings) {
+    this.settings = settings;
+    this.items = [];
+  }
+  getKey() {
+    return this.settings.key;
+  }
+  addItem(item) {
+    this.items.push(item);
+    return this;
+  }
+}
+
+const filterCategoryModule = {};
+vm.runInNewContext(
+  ts.transpileModule(readFileSync(new URL("../webapp/controller/FilterCategory.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }
+  }).outputText,
+  {
+    exports: filterCategoryModule,
+    require: (id) => {
+      if (id === "sap/m/ViewSettingsFilterItem" || id === "sap/m/ViewSettingsItem") return FakeViewSettingsItem;
+      throw new Error(`Unmocked filter category dependency: ${id}`);
+    }
+  }
+);
+
 class FakeWebSocket {
   static OPEN = 1;
   static CLOSED = 3;
@@ -201,6 +325,8 @@ class FakeWebSocket {
 class Controller {
   constructor() {
     this.feedback = [];
+    this.errorToasts = [];
+    this.infoToasts = [];
     this.busy = [];
     this.routes = new Map();
     this.routeHandlers = new Map();
@@ -268,16 +394,34 @@ function loadController(name) {
   const require = (id) => {
     if (id === "sap/ui/core/mvc/Controller") return Controller;
     if (id === "sap/ui/model/json/JSONModel") return JSONModel;
-    if (id === "jquery") return () => ({ addClass() {} });
-    if (id === "sap/m/MessageToast") return { show() {} };
     if (id === "sap/m/MessageStrip") return FakeMessageStrip;
     if (id === "sap/ui/core/InvisibleMessage") {
       return { getInstance: () => ({ announce: (text, mode) => announcements.push({ text, mode }) }) };
     }
+    if (id === "sap/ui/model/BindingMode") return { OneWay: "OneWay" };
+    if (id === "jquery") return fakeJQuery;
+    if (id === "sap/m/MessageToast")
+      return {
+        show: (message) => {
+          toastMessages.push(message);
+          popupState.toast = true;
+        }
+      };
+    if (id === "sap/ui/core/Control") return FakeControl;
     if (id === "sap/m/GroupHeaderListItem" || id === "sap/m/Dialog") return class {};
-    if (id === "sap/m/ViewSettingsFilterItem" || id === "sap/m/ViewSettingsItem") return class {};
+    if (id === "sap/m/ViewSettingsFilterItem" || id === "sap/m/ViewSettingsItem") return FakeViewSettingsItem;
     if (id === "sap/ui/model/Filter") return FakeFilter;
-    if (id === "sap/m/MessageBox") return {};
+    if (id === "sap/m/MessageBox") return fakeMessageBox;
+    if (id === "sap/m/InstanceManager") {
+      return {
+        hasOpenDialog: () => popupState.dialog,
+        hasOpenPopover: () => popupState.popover || popupState.toast,
+        getOpenPopovers: () => [
+          ...(popupState.popover ? [new FakeControl()] : []),
+          ...(popupState.toast ? [new FakePopup()] : [])
+        ]
+      };
+    }
     if (id === "sap/ui/model/FilterOperator") return { Contains: "Contains", EQ: "EQ" };
     if (id === "sap/ui/model/Sorter") {
       return class {
@@ -289,7 +433,7 @@ function loadController(name) {
     }
     if (id === "sap/base/Log") return { debug() {}, error: (...args) => errors.push(args) };
     if (id === "leaflet") return fakeLeaflet;
-    if (id === "sap/ui/core/Fragment") return {};
+    if (id === "sap/ui/core/Fragment") return { load: (options) => options.controller.loadFragment(options) };
     if (id === "sap/ui/core/library") {
       return {
         SortOrder: { None: "None", Ascending: "Ascending", Descending: "Descending" },
@@ -298,7 +442,7 @@ function loadController(name) {
     }
     if (id === "./Base.controller") return loadController("Base");
     if (id === "./BaseTable.controller") {
-      if (name === "RacesTable") return loadController("BaseTable");
+      if (name === "RacesTable" || name === "HeatsTable") return loadController("BaseTable");
       return class extends loadController("Base") {
         init(table) {
           this.table = table;
@@ -317,10 +461,10 @@ function loadController(name) {
         }
       };
     }
-    // Detail-controller navigation constants; no table controller is executed.
-    if (id === "./HeatsTable.controller") return { HEAT_MODEL: "heat", HEAT_NAV_MODEL: "heatNav" };
-    if (id === "./RacesTable.controller") return { RACE_MODEL: "race", RACE_NAV_MODEL: "raceNav" };
-    if (id === "../model/Formatter") return {};
+    if (id === "../model/ModelNames") return modelNamesModule;
+    if (id === "../model/EventBus") return eventBusModule;
+    if (id === "./FilterCategory") return filterCategoryModule;
+    if (id === "../model/Formatter") return name === "HeatsTable" || name === "Timekeeping" ? loadFormatter() : {};
     if (id === "../model/Routes") return routesModule;
     if (id === "sap/ui/core/routing/History") return {};
     throw new Error(`Unmocked controller dependency: ${id}`);
@@ -332,9 +476,13 @@ function loadController(name) {
       exports: module.exports,
       require,
       WebSocket: FakeWebSocket,
+      Element: FakeElement,
+      document: { body: fakeBody },
       location: { protocol: "https:", host: "test.invalid" },
       addEventListener: addBrowserListener,
       removeEventListener: removeBrowserListener,
+      setInterval: addIntervalTimer,
+      clearInterval: removeIntervalTimer,
       window: { addEventListener: addBrowserListener, removeEventListener: removeBrowserListener },
       console: { error: (...args) => errors.push(args), debug() {}, warn() {} }
     },
@@ -346,9 +494,241 @@ function loadController(name) {
 }
 
 const BaseController = loadController("Base");
+const originalToastHelpers = {
+  info: BaseController.prototype.showInfoMessageToast,
+  error: BaseController.prototype.showErrorMessageToast,
+  success: BaseController.prototype.showSuccessMessageToast
+};
 BaseController.prototype.showDataUpdatedMessage = function (succeeded) {
   this.feedback.push(succeeded);
 };
+BaseController.prototype.showErrorMessageToast = function (message) {
+  this.errorToasts.push(message);
+  popupState.toast = true;
+};
+BaseController.prototype.showInfoMessageToast = function (message) {
+  this.infoToasts.push(message);
+  popupState.toast = true;
+};
+
+for (const [name, loader, dual] of [
+  ["RacesTable", "loadRacesModel", false],
+  ["HeatsTable", "loadHeatsModel", false],
+  ["AthletesTable", "loadModel", false],
+  ["ClubsTable", "loadModel", false],
+  ["RaceDetails", "loadRaceModel", false],
+  ["HeatDetails", "loadHeatModel", false],
+  ["AthleteDetails", "loadData", true],
+  ["ClubDetails", "loadData", true],
+  ["ScheduleTable", "loadScheduleModel", false],
+  ["ScoringTable", "loadScoringModel", false]
+]) {
+  test(`${name} refresh disables/restores once and reports success, failure, or rejection once`, async () => {
+    const cases = dual
+      ? [
+          [true, true],
+          [true, false],
+          [false, true],
+          [false, false]
+        ]
+      : [true, false];
+    for (const outcome of [...cases, new Error("Synthetic refresh failure")]) {
+      const controller = new (loadController(name))();
+      const enabled = [];
+      let resolve, reject;
+      const pending = new Promise((done, fail) => {
+        resolve = done;
+        reject = fail;
+      });
+      let loads = 0;
+      controller[loader] = () => {
+        loads++;
+        return pending;
+      };
+      const beforeErrors = errors.length;
+      const result = controller.onRefreshButtonPress({
+        getSource: () => ({ setEnabled: (value) => enabled.push(value) })
+      });
+      assert.deepEqual(enabled, [false]);
+      assert.equal(loads, 1);
+      assert.deepEqual(controller.feedback, []);
+      if (outcome instanceof Error) reject(outcome);
+      else resolve(outcome);
+      await result;
+      await setImmediate();
+      assert.deepEqual(enabled, [false, true]);
+      assert.deepEqual(controller.feedback, [
+        outcome instanceof Error ? false : dual ? outcome[0] && outcome[1] : outcome
+      ]);
+      assert.equal(errors.length - beforeErrors, outcome instanceof Error ? 1 : 0);
+    }
+  });
+}
+
+test("refresh helper handles synchronous loader throws and suppresses late rejection feedback after destruction", async () => {
+  const controller = new BaseController();
+  const enabled = [];
+  const button = { setEnabled: (value) => enabled.push(value) };
+  await controller.refreshWithFeedback(
+    button,
+    () => {
+      throw new Error("Synchronous failure");
+    },
+    "Refresh:"
+  );
+  assert.deepEqual(enabled, [false, true]);
+  assert.deepEqual(controller.feedback, [false]);
+  let reject;
+  const pending = new Promise((_, fail) => {
+    reject = fail;
+  });
+  const task = controller.refreshWithFeedback(button, () => pending, "Refresh:");
+  controller.view.isDestroyed = () => true;
+  const beforeErrors = errors.length;
+  reject(new Error("Late failure"));
+  await task;
+  assert.deepEqual(enabled, [false, true, false, true]);
+  assert.deepEqual(controller.feedback, [false]);
+  assert.equal(errors.length, beforeErrors + 1);
+});
+
+test("shared toast helpers preserve info/error/success styling without opening interactive popups", () => {
+  const controller = new BaseController();
+  const beforeMessages = toastMessages.length;
+  const beforeClasses = toastClasses.length;
+  const beforeConfirmations = confirmations.length;
+  popupState.dialog = popupState.popover = false;
+  for (const kind of ["info", "error", "success"]) originalToastHelpers[kind].call(controller, kind);
+  assert.deepEqual(toastMessages.slice(beforeMessages), ["info", "error", "success"]);
+  assert.deepEqual(
+    toastClasses.slice(beforeClasses),
+    ["Info", "Danger", "Success"].map((kind) => ({ selector: ".sapMMessageToast", name: `sapMMessageToast${kind}` }))
+  );
+  assert.equal(confirmations.length, beforeConfirmations);
+  assert.equal(popupState.dialog, false);
+  assert.equal(popupState.popover, false);
+  for (const name of ["Notifications", "Launchpad"]) {
+    const source = readFileSync(new URL(`../webapp/controller/${name}.controller.ts`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /MessageToast\.show|sapMMessageToast/);
+  }
+});
+
+test("all seven row-selection handlers ignore missing selections, contexts, and bound objects", () => {
+  for (const [name, handler] of [
+    ["RacesTable", "onItemPress"],
+    ["HeatsTable", "onItemPress"],
+    ["AthletesTable", "onItemPress"],
+    ["ClubsTable", "onItemPress"],
+    ["RaceDetails", "onEntriesItemPress"],
+    ["AthleteDetails", "onSelectionChange"],
+    ["ClubDetails", "onSelectionChange"]
+  ]) {
+    const controller = new (loadController(name))();
+    const calls = [];
+    controller.component.getRouter = () => ({ navTo: () => calls.push("navigate") });
+    controller.component.getModel = () => {
+      calls.push("model access");
+      return new JSONModel();
+    };
+    controller.component.getEventBus = () => ({ publish: () => calls.push("publish") });
+    controller.table = {
+      indexOfItem: () => {
+        calls.push("table selection");
+        return 0;
+      },
+      getItems: () => []
+    };
+    for (const item of [
+      undefined,
+      { getBindingContext: () => null },
+      { getBindingContext: () => undefined },
+      { getBindingContext: () => ({ getObject: () => undefined }) },
+      { getBindingContext: () => ({ getObject: () => null }) }
+    ]) {
+      assert.doesNotThrow(() => controller[handler]({ getParameter: () => item }));
+      assert.deepEqual(calls, [], `${name} must not alter state without a bound row`);
+    }
+    if (name.endsWith("Details")) {
+      for (const entry of [{}, { heats: [] }]) {
+        controller[handler]({ getParameter: () => ({ getBindingContext: () => ({ getObject: () => entry }) }) });
+        assert.deepEqual(calls, [], "omitted race/heat links cannot navigate");
+      }
+    }
+  }
+});
+
+test("list binding contexts reuse each controller's view-local model constant", () => {
+  for (const [file, owner, constant] of [
+    ["RacesTable", "RacesTableController", "RACES_MODEL"],
+    ["HeatsTable", "HeatsTableController", "HEATS_MODEL"],
+    ["AthletesTable", "AthletesTable", "ATHLETES_MODEL"],
+    ["ClubsTable", "ClubsTableController", "CLUBS_MODEL"]
+  ]) {
+    const source = readFileSync(new URL(`../webapp/controller/${file}.controller.ts`, import.meta.url), "utf8");
+    assert.match(source, new RegExp(`getBindingContext\\(\\s*${owner}\\.${constant}\\s*\\)`));
+    assert.doesNotMatch(source, /getBindingContext\("(?:races|heats|athletes|clubs)"/);
+  }
+});
+
+test("list selections read bound objects directly and preserve IDs, first/last flags, and navigation targets", () => {
+  for (const [name, model, target, route, param] of [
+    ["RacesTable", "races", "race", Routes.RaceDetails, "raceId"],
+    ["HeatsTable", "heats", "heat", Routes.HeatDetails, "heatId"],
+    ["AthletesTable", "athletes", "athlete", Routes.AthleteDetails, "athleteId"],
+    ["ClubsTable", "clubs", "club", Routes.ClubDetails, "clubId"]
+  ]) {
+    for (const [id, index] of [
+      [0, 0],
+      [47, 1]
+    ]) {
+      const controller = new (loadController(name))();
+      const row = { id, number: "115a" };
+      const models = new Map([
+        [target, new JSONModel()],
+        [`${target}Nav`, new JSONModel()]
+      ]);
+      const navigations = [];
+      controller.component.getModel = (key) => models.get(key);
+      controller.component.getRouter = () => ({
+        navTo: (route, params) => navigations.push({ route, params: { ...params } })
+      });
+      controller.component.getEventBus = () => new FakeEventBus();
+      controller.navModelName = `${target}Nav`;
+      let reads = 0;
+      const item = {
+        getBindingContext: (name) => {
+          assert.equal(name, model);
+          return {
+            getObject: () => {
+              reads++;
+              return row;
+            },
+            getModel: () => {
+              throw new Error("Legacy object lookup");
+            }
+          };
+        }
+      };
+      controller.table = {
+        indexOfItem: (selected) => {
+          assert.equal(selected, item);
+          return index;
+        },
+        getItems: () => [item, {}]
+      };
+      controller.onItemPress({ getParameter: () => item });
+      assert.equal(reads, 1);
+      assert.deepEqual(navigations, [{ route, params: { [param]: id } }]);
+      if (target === "race" || target === "heat") {
+        assert.equal(models.get(target).getData(), row);
+        assert.deepEqual(
+          { ...models.get(`${target}Nav`).getData() },
+          { isFirst: index === 0, isLast: index === 1, disabled: false, back: undefined }
+        );
+      }
+    }
+  }
+});
 
 function mapFixture(render = true) {
   leafletState.maps.length = 0;
@@ -624,7 +1004,11 @@ function readBundle(locale) {
     .split(/\r?\n/)
     .flatMap((line) => {
       const match = line.match(/^([^#!\s][^=]*)=(.*)$/);
-      return match ? [[match[1].trim(), match[2]]] : [];
+      const value = match?.[2].replace(
+        /\\([\\nrt])/g,
+        (_match, escape) => ({ "\\": "\\", n: "\n", r: "\r", t: "\t" })[escape]
+      );
+      return match ? [[match[1].trim(), value]] : [];
     });
   const texts = new Map(entries);
   assert.equal(texts.size, entries.length, `duplicate translation keys in ${locale}`);
@@ -700,6 +1084,111 @@ test("crew, boat, and age-group labels localize display words while preserving n
     assert.equal(formatter.boatLabel(0, undefined), "");
     assert.equal(formatter.crewLabel([]), "");
   }
+});
+
+test("group-value labels preserve all A-J codes, localization, and unknown-value behavior", () => {
+  for (const locale of ["de", "en"]) {
+    const formatter = loadFormatter(locale);
+    const prefix = readBundle(locale).getText("common.ageClassAbbr");
+    Array.from("ABCDEFGHIJ").forEach((letter, index) => {
+      const groupValue = index * 4;
+      assert.equal(formatter.groupValueLabel(groupValue), `${prefix} ${letter}`);
+      assert.equal(formatter.boatLabel(2, { shortLabel: "M1x", groupValue }), `M1x - ${prefix} ${letter}`);
+      assert.equal(
+        formatter.heatLabel({ groupValue, race: { ageClass: { numSubClasses: 1 } } }),
+        `${prefix} ${letter}`
+      );
+    });
+    for (const value of [-1, 1, 5, 37, NaN, Infinity, -Infinity, undefined, null, "4", "A", "toString", {}, []]) {
+      assert.equal(formatter.groupValueLabel(value), "", `${locale}: unknown value ${String(value)}`);
+    }
+  }
+});
+
+test("local date and timestamp formatting preserve fixed patterns across locales, timezones, and DST", () => {
+  const inputs = [
+    "2026-05-22T23:30:00Z",
+    "2026-05-23T01:02:03.004+02:00",
+    "2024-02-29T00:00:00.007Z",
+    "2026-03-29T00:30:00.123Z",
+    "2026-03-29T01:30:00.987Z",
+    "2026-10-25T00:30:00.001Z",
+    "2026-10-25T01:30:00.999Z",
+    "2026-05-23",
+    "2026-05-23T01:02:03.123456789Z"
+  ];
+  const expected = {
+    UTC: [
+      "22.05.2026 23:30:00.000",
+      "22.05.2026 23:02:03.004",
+      "29.02.2024 00:00:00.007",
+      "29.03.2026 00:30:00.123",
+      "29.03.2026 01:30:00.987",
+      "25.10.2026 00:30:00.001",
+      "25.10.2026 01:30:00.999",
+      "23.05.2026 00:00:00.000",
+      "23.05.2026 01:02:03.123"
+    ],
+    "Europe/Berlin": [
+      "23.05.2026 01:30:00.000",
+      "23.05.2026 01:02:03.004",
+      "29.02.2024 01:00:00.007",
+      "29.03.2026 01:30:00.123",
+      "29.03.2026 03:30:00.987",
+      "25.10.2026 02:30:00.001",
+      "25.10.2026 02:30:00.999",
+      "23.05.2026 02:00:00.000",
+      "23.05.2026 03:02:03.123"
+    ],
+    "America/Los_Angeles": [
+      "22.05.2026 16:30:00.000",
+      "22.05.2026 16:02:03.004",
+      "28.02.2024 16:00:00.007",
+      "28.03.2026 17:30:00.123",
+      "28.03.2026 18:30:00.987",
+      "24.10.2026 17:30:00.001",
+      "24.10.2026 18:30:00.999",
+      "22.05.2026 17:00:00.000",
+      "22.05.2026 18:02:03.123"
+    ],
+    "Pacific/Auckland": [
+      "23.05.2026 11:30:00.000",
+      "23.05.2026 11:02:03.004",
+      "29.02.2024 13:00:00.007",
+      "29.03.2026 13:30:00.123",
+      "29.03.2026 14:30:00.987",
+      "25.10.2026 13:30:00.001",
+      "25.10.2026 14:30:00.999",
+      "23.05.2026 12:00:00.000",
+      "23.05.2026 13:02:03.123"
+    ]
+  };
+  const originalTimezone = process.env.TZ;
+  try {
+    for (const locale of ["de", "en"]) {
+      const formatter = loadFormatter(locale);
+      for (const [timezone, timestamps] of Object.entries(expected)) {
+        process.env.TZ = timezone;
+        inputs.forEach((input, index) => {
+          assert.equal(formatter.timestamp(input), timestamps[index], `${locale}/${timezone}: ${input}`);
+          assert.equal(formatter.dateTime(input), timestamps[index].slice(0, -7), `${locale}/${timezone}: ${input}`);
+        });
+      }
+    }
+  } finally {
+    if (originalTimezone === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTimezone;
+  }
+});
+
+test("local date formatters retain empty and invalid-date results", () => {
+  const formatter = loadFormatter();
+  for (const value of [undefined, null, ""]) {
+    assert.equal(formatter.dateTime(value), "");
+    assert.equal(formatter.timestamp(value), "");
+  }
+  assert.equal(formatter.dateTime("not-a-date"), "NaN.NaN.NaN NaN:NaN");
+  assert.equal(formatter.timestamp("not-a-date"), "NaN.NaN.NaN NaN:NaN:NaN.NaN");
 });
 
 test("map overlays and fixed-location popups use the selected locale", () => {
@@ -1015,14 +1504,337 @@ test("notifications load on every route match, not directly during initializatio
   assert.equal(loads, 3, "manual refresh must still load notifications");
 });
 
+function launchpadFixture(t) {
+  const controller = new (loadController("Launchpad"))();
+  const loads = [];
+  const delegates = [];
+  let identityChecks = 0;
+  controller.getIdentity = () => identityChecks++;
+  controller.component.getActiveRegatta = () => Promise.resolve(new JSONModel({ id: 7 }));
+  controller.notificationsModel.loadData = async (url) => {
+    loads.push(url);
+  };
+  controller.view.addEventDelegate = (delegate, context) => delegates.push({ delegate, context });
+  controller.onInit();
+  t.after(() => controller.onExit());
+  return {
+    controller,
+    loads,
+    identityChecks: () => identityChecks,
+    show: () => delegates.forEach(({ delegate, context }) => delegate.onBeforeShow?.call(context)),
+    hide: () => delegates.forEach(({ delegate, context }) => delegate.onBeforeHide?.call(context))
+  };
+}
+
+test("launchpad polls only while visible and reloads immediately on return without duplicate timers", async (t) => {
+  const { controller, loads, show, hide, identityChecks } = launchpadFixture(t);
+  assert.equal(loads.length, 0, "onInit must not start notification work before the view is shown");
+  assert.equal(intervalTimers.size, 0);
+  assert.equal(identityChecks(), 1);
+  assert.ok(controller.models.has("credentials"));
+  assert.ok(controller.models.has("notifications"));
+  show();
+  await setImmediate();
+  const firstTimer = controller.notificationsTimer;
+  assert.equal(loads.length, 1);
+  assert.equal(intervalTimers.get(firstTimer).delay, 60_000);
+  assert.equal(intervalTimers.size, 1);
+  show();
+  await setImmediate();
+  assert.equal(loads.length, 1);
+  assert.equal(controller.notificationsTimer, firstTimer);
+  intervalTimers.get(firstTimer).callback();
+  await setImmediate();
+  assert.equal(loads.length, 2);
+  hide();
+  hide();
+  assert.equal(controller.notificationsTimer, undefined);
+  assert.equal(intervalTimers.size, 0);
+  for (const timer of intervalTimers.values()) timer.callback();
+  await setImmediate();
+  assert.equal(loads.length, 2, "no polling request can start while the cached launchpad is hidden");
+  show();
+  await setImmediate();
+  assert.equal(loads.length, 3, "a return visit refreshes immediately");
+  assert.notEqual(controller.notificationsTimer, firstTimer);
+  assert.equal(intervalTimers.size, 1);
+  assert.equal(identityChecks(), 1, "visibility changes do not repeat unrelated initialization");
+  assert.ok(loads.every((url) => url === "/api/regattas/7/visible_notifications"));
+});
+
+test("launchpad hiding cancels only its own timer, not another live controller's timer", async (t) => {
+  const first = launchpadFixture(t);
+  const second = launchpadFixture(t);
+  first.show();
+  second.show();
+  await setImmediate();
+  assert.equal(intervalTimers.size, 2);
+  first.hide();
+  assert.equal(intervalTimers.size, 1);
+  intervalTimers.get(second.controller.notificationsTimer).callback();
+  await setImmediate();
+  assert.equal(first.loads.length, 1);
+  assert.equal(second.loads.length, 2);
+});
+
+test("launchpad polling recovers after a loading failure without scheduling another timer", async (t) => {
+  const { controller, loads, show, hide } = launchpadFixture(t);
+  const before = errors.length;
+  controller.component.getActiveRegatta = () => Promise.reject(new Error("Synthetic regatta failure"));
+  show();
+  await setImmediate();
+  const timer = controller.notificationsTimer;
+  assert.equal(loads.length, 0);
+  assert.equal(errors.length, before + 1);
+  assert.equal(intervalTimers.size, 1);
+  controller.component.getActiveRegatta = () => Promise.resolve(new JSONModel({ id: 7 }));
+  intervalTimers.get(timer).callback();
+  await setImmediate();
+  assert.equal(loads.length, 1);
+  assert.equal(controller.notificationsTimer, timer);
+  hide();
+  show();
+  await setImmediate();
+  assert.equal(loads.length, 2);
+  assert.equal(intervalTimers.size, 1);
+});
+
+test("launchpad destruction cancels polling and retains implemented base cleanup", async (t) => {
+  const { controller, show } = launchpadFixture(t);
+  show();
+  await setImmediate();
+  const original = BaseController.prototype.onExit;
+  let baseCalls = 0;
+  BaseController.prototype.onExit = function () {
+    assert.equal(this.notificationsTimer, undefined);
+    assert.equal(intervalTimers.size, 0);
+    baseCalls++;
+  };
+  try {
+    controller.onExit();
+    assert.equal(baseCalls, 1);
+    assert.equal(intervalTimers.size, 0);
+  } finally {
+    if (original === undefined) delete BaseController.prototype.onExit;
+    else BaseController.prototype.onExit = original;
+  }
+  assert.equal(controller.onExit(), undefined, "cleanup remains safe without an abstract base hook");
+});
+
+test("dismissed launchpad notifications are destroyed before acknowledgement, and successful reads still reload", async (t) => {
+  const { controller, loads } = launchpadFixture(t);
+  const registry = new Map();
+  const items = [];
+  const parent = {
+    removeItem(item) {
+      items.splice(items.indexOf(item), 1);
+    }
+  };
+  for (const id of [1, 7, 0]) {
+    const item = {
+      destroyed: false,
+      getCounter() {
+        assert.equal(this.destroyed, false, "the ID must be read before destroying the item");
+        return id;
+      },
+      getParent: () => parent,
+      destroy() {
+        assert.equal(items.includes(this), false, "remove the item from its owning aggregation first");
+        this.destroyed = true;
+        registry.delete(id);
+      }
+    };
+    items.push(item);
+    registry.set(id, item);
+  }
+  const before = ajaxRequests.length;
+  for (const item of [...items]) {
+    controller.onNotificationClose({ getSource: () => item });
+    assert.equal(item.destroyed, true);
+    assert.equal(ajaxRequests.at(-1).type, "POST");
+  }
+  assert.equal(items.length, 0);
+  assert.equal(registry.size, 0);
+  const requests = ajaxRequests.slice(before);
+  assert.deepEqual(
+    requests.map((request) => request.url),
+    ["/api/notifications/1/read", "/api/notifications/7/read", "/api/notifications/0/read"]
+  );
+  assert.equal(loads.length, 0, "removal itself does not perform an unrelated reload");
+  requests.forEach((request) => request.success());
+  await setImmediate();
+  assert.equal(loads.length, 3, "the existing acknowledgement-success reload behavior is retained");
+});
+
+function notificationDialogFixture() {
+  const controller = new (loadController("Notifications"))();
+  const writes = [];
+  let opens = 0;
+  let closes = 0;
+  controller.control.open = () => opens++;
+  controller.control.close = () => closes++;
+  controller.createNotification = async (data) => {
+    writes.push({ kind: "create", data: { ...data } });
+  };
+  controller.updateNotification = (id, data) => {
+    writes.push({ kind: "update", id, data: { ...data } });
+  };
+  controller.onInit();
+  return { controller, writes, opens: () => opens, closes: () => closes };
+}
+
+test("notification dialog mode follows only its optional ID, including zero, and Add resets it after Edit/Cancel", () => {
+  const { controller, writes, opens, closes } = notificationDialogFixture();
+  controller.onAddNotification();
+  assert.equal(controller.currentNotificationId, undefined);
+  assert.deepEqual({ ...controller.dialogModel.getData() }, { title: "", text: "", priority: 0, visible: true });
+  controller.dialogModel.setData({ ...controller.dialogModel.getData(), title: "New" });
+  controller.onSaveNotification();
+  assert.equal(writes[0].kind, "create");
+  for (const id of [7, 0, -1]) {
+    const original = { id, title: "Existing", text: "Body", priority: "2", visible: false };
+    controller.onEditNotification({
+      getSource: () => ({ getBindingContext: () => ({ getObject: () => original }) })
+    });
+    assert.equal(controller.currentNotificationId, id);
+    assert.notEqual(controller.dialogModel.getData(), original, "editing retains its separate form model");
+    assert.deepEqual(
+      { ...controller.dialogModel.getData() },
+      { title: "Existing", text: "Body", priority: 2, visible: false }
+    );
+    controller.onSaveNotification();
+    assert.equal(writes.at(-1).kind, "update");
+    assert.equal(writes.at(-1).id, id, "a set numeric ID selects update, even if it is zero");
+  }
+  controller.onCancelDialog();
+  assert.equal(closes(), 1);
+  controller.onAddNotification();
+  controller.dialogModel.setData({ ...controller.dialogModel.getData(), title: "After cancel" });
+  controller.onSaveNotification();
+  assert.equal(writes.at(-1).kind, "create", "Add must not update the previously edited record");
+  assert.equal(controller.currentNotificationId, undefined);
+  assert.equal(Object.hasOwn(controller, "isEditMode"), false);
+  assert.equal(opens(), 5);
+});
+
+test("notification title validation remains effective in both Add and Edit modes", () => {
+  const { controller, writes } = notificationDialogFixture();
+  controller.onAddNotification();
+  controller.onSaveNotification();
+  controller.onEditNotification({
+    getSource: () => ({ getBindingContext: () => ({ getObject: () => ({ id: 7, title: "   ", priority: 0 }) }) })
+  });
+  controller.onSaveNotification();
+  assert.equal(writes.length, 0);
+  assert.equal(controller.currentNotificationId, 7, "validation does not discard edit identity");
+});
+
+test("typed notification writes preserve numeric/string priorities, nullable text, and visibility-only payloads", async () => {
+  const controller = new (loadController("Notifications"))();
+  controller.component.getActiveRegatta = () => Promise.resolve(new JSONModel({ id: 7 }));
+  let reloads = 0;
+  let closes = 0;
+  controller.loadNotifications = async () => {
+    reloads++;
+  };
+  controller.closeDialog = () => {
+    closes++;
+  };
+  const beforeClasses = toastClasses.length;
+  await controller.createNotification({ title: "Create", text: null, priority: 2, visible: false });
+  const create = ajaxRequests.at(-1);
+  assert.equal(create.type, "POST");
+  assert.equal(create.url, "/api/regattas/7/notifications");
+  assert.deepEqual(JSON.parse(create.data), { title: "Create", text: null, priority: 2, visible: false });
+  assert.equal(closes, 0);
+  create.success();
+  assert.equal(closes, 1);
+  controller.updateNotification(9, { title: "Update", priority: "3", visible: true });
+  const update = ajaxRequests.at(-1);
+  assert.equal(update.type, "PUT");
+  assert.equal(update.url, "/api/notifications/9");
+  assert.deepEqual(JSON.parse(update.data), { title: "Update", priority: 3, visible: true });
+  update.success();
+  assert.equal(closes, 2);
+  controller.updateNotificationVisibility(9, false);
+  const visibility = ajaxRequests.at(-1);
+  assert.deepEqual(JSON.parse(visibility.data), { visible: false });
+  visibility.success();
+  assert.equal(closes, 2, "visibility updates do not close a dialog");
+  assert.equal(reloads, 3);
+  assert.deepEqual(
+    toastClasses.slice(beforeClasses).map(({ name }) => name),
+    ["sapMMessageToastSuccess", "sapMMessageToastSuccess", "sapMMessageToastSuccess"]
+  );
+  update.error(new Error("Rejected update"));
+  assert.equal(controller.errorToasts.at(-1), "notifications.error.updateFailed");
+  assert.equal(closes, 2);
+  assert.equal(reloads, 3);
+});
+
+test("athlete details initializes without the unused table lookup and retains club navigation", () => {
+  const controller = new (loadController("AthleteDetails"))();
+  controller.view.byId = () => {
+    throw new Error("AthleteDetails must not look up an unused table");
+  };
+  const navigations = [];
+  const router = controller.component.getRouter();
+  router.navTo = (name, parameters) => navigations.push({ name, parameters });
+  controller.component.getRouter = () => router;
+  controller.onInit();
+  assert.ok(controller.models.has("athlete"));
+  assert.ok(controller.models.has("entries"));
+  assert.ok(controller.routes.has(Routes.AthleteDetails));
+  assert.equal("table" in controller, false);
+  controller.models.get("athlete").getProperty = () => 7;
+  controller.onClubPress();
+  assert.equal(navigations[0].name, Routes.ClubDetails);
+  assert.equal(navigations[0].parameters.clubId, 7);
+});
+
+test("timekeeping uses BaseController directly without navigation subscriptions and retains growing reset", () => {
+  const Timekeeping = loadController("Timekeeping");
+  assert.equal(Object.getPrototypeOf(Timekeeping.prototype), BaseController.prototype);
+  const controller = new Timekeeping();
+  const bus = new FakeEventBus();
+  controller.component.getEventBus = () => bus;
+  const router = controller.component.getRouter();
+  const navigations = [];
+  router.navTo = (name) => navigations.push(name);
+  controller.component.getRouter = () => router;
+  const thresholds = [];
+  controller.control.setGrowingThreshold = (threshold) => thresholds.push(threshold);
+  controller.onInit();
+  assert.equal(bus.subscriptions.length, 0);
+  assert.equal(controller.table, controller.control, "the timestrip table reference is cached during initialization");
+  assert.equal(controller.onSelectionChange, undefined);
+  assert.equal(controller.onItemChanged, undefined);
+  bus.publish("timestamp", "next", {});
+  assert.equal(navigations.length, 0);
+  controller.byId = () => {
+    throw new Error("Back navigation must use the cached table reference");
+  };
+  controller.onNavBack();
+  assert.deepEqual(navigations, [Routes.StartPage]);
+  assert.deepEqual(thresholds, [30]);
+  for (const fragment of ["TimekeepingTimestrip", "TimekeepingAquarius"]) {
+    const source = readFileSync(new URL(`../webapp/view/${fragment}.fragment.xml`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /onSelectionChange/);
+  }
+});
+
 function timekeepingFixture() {
+  popupState.dialog = popupState.popover = popupState.toast = false;
   const controller = new (loadController("Timekeeping"))();
   const icons = [];
   controller.control.setIcon = (icon) => icons.push(icon);
+  controller.control.getSelectedItem = () => null;
   controller.onInit();
-  for (const name of ["timestrip", "aquariusHeats", "heats", "bibs"]) controller.models.get(name).setData([]);
+  const root = new FakeElement("div", {}, fakeBody);
+  controller.view.getDomRef = () => root;
+  for (const name of ["timestrip", "aquariusHeats", "heats"]) controller.models.get(name).setData([]);
   controller.routes.get(Routes.Timekeeping)({});
-  return { controller, icons };
+  return { controller, icons, root };
 }
 
 test("timekeeping reconnect invalidates and detaches the previous socket before closing it", () => {
@@ -1082,14 +1894,36 @@ test("hiding timekeeping closes its socket and makes previously queued callbacks
   assert.equal(socket.closeCalls, 1, "disconnect must be idempotent");
 });
 
-test("destroying timekeeping closes its socket and retains inherited cleanup", () => {
+test("destroying timekeeping closes its socket without requiring an abstract base onExit hook", () => {
   const { controller } = timekeepingFixture();
   const socket = controller.socket;
   assert.equal(controller.onExit(), undefined);
   assert.equal(controller.socket, undefined);
   assert.equal(socket.closeCalls, 1);
   for (const handler of ["onopen", "onclose", "onmessage", "onerror"]) assert.equal(socket[handler], null);
-  assert.equal(controller.baseExitCalled, true);
+});
+
+test("timekeeping destruction retains implemented BaseController cleanup after releasing its own resources", () => {
+  const { controller } = timekeepingFixture();
+  const socket = controller.socket;
+  controller.onBeforeShow();
+  const original = BaseController.prototype.onExit;
+  let baseCalls = 0;
+  BaseController.prototype.onExit = function () {
+    assert.equal(this.socket, undefined);
+    assert.equal(this.captureKeysDown.size, 0);
+    baseCalls++;
+  };
+  try {
+    controller.onExit();
+    assert.equal(baseCalls, 1);
+    assert.equal(socket.closeCalls, 1);
+    assert.equal(browserListeners.get("keydown").has(controller.keyListener), false);
+    assert.equal(browserListeners.get("keyup").has(controller.keyUpListener), false);
+  } finally {
+    if (original === undefined) delete BaseController.prototype.onExit;
+    else BaseController.prototype.onExit = original;
+  }
 });
 
 test("the active timekeeping socket still requests and updates data normally", () => {
@@ -1116,6 +1950,743 @@ test("the active timekeeping socket still requests and updates data normally", (
   socket.onclose({});
   assert.equal(controller.socket, undefined);
   assert.equal(icons.at(-1), "sap-icon://disconnected");
+});
+
+const storedTimestamp = {
+  time: "2026-05-23T10:00:00Z",
+  split: "Start",
+  heat_nr: 7,
+  bib: 12,
+  persisted: true
+};
+
+function connectedTimekeepingFixture() {
+  const fixture = timekeepingFixture();
+  const { controller } = fixture;
+  controller.socket.readyState = FakeWebSocket.OPEN;
+  controller.socket.onopen({});
+  controller.socket.sent.length = 0;
+  controller.models.get("timestrip").setData([{ ...storedTimestamp }]);
+  return fixture;
+}
+
+function timestampChangeEvent(controller, value) {
+  const timestamp = controller.models.get("timestrip").getData()[0];
+  const source = {
+    value,
+    selectedKey: value,
+    getBindingContext: () => ({ getObject: () => timestamp }),
+    setValue(value) {
+      this.value = value;
+    },
+    setSelectedKey(key) {
+      this.selectedKey = key;
+    }
+  };
+  return { getSource: () => source, getParameter: () => value };
+}
+
+function confirmTimestampDeletion(controller, action = "OK") {
+  const event = timestampChangeEvent(controller, "");
+  controller.onDeleteTimestamp(event);
+  const confirmation = confirmations.at(-1);
+  popupState.dialog = false;
+  confirmation.onClose(action);
+}
+
+test("offline start/finish captures remain visible and unconfirmed, with operator feedback and no send", () => {
+  for (const state of [undefined, 0, FakeWebSocket.CLOSED]) {
+    for (const [handler, split] of [
+      ["onStartButtonPress", "Start"],
+      ["onFinishButtonPress", "Finish"]
+    ]) {
+      const { controller } = timekeepingFixture();
+      const socket = controller.socket;
+      if (state === undefined) controller.disconnect();
+      else socket.readyState = state;
+      controller[handler]();
+      const capture = controller.models.get("timestrip").getData()[0];
+      assert.equal(capture.split, split);
+      assert.equal(capture.persisted, false);
+      assert.ok(Number.isFinite(Date.parse(capture.time)), "the original capture time remains available");
+      assert.equal(controller.unconfirmedCaptures.size, 1);
+      assert.equal(socket.sent.length, 0);
+      assert.deepEqual(controller.errorToasts, ["timekeeping.notConnected"]);
+      assert.deepEqual(controller.infoToasts, []);
+    }
+  }
+});
+
+test("a successful send is not persistence confirmation, and a server rejection preserves the capture", () => {
+  const { controller } = connectedTimekeepingFixture();
+  controller.onFinishButtonPress();
+  const capture = controller.models.get("timestrip").getData()[0];
+  assert.deepEqual(controller.socket.sent, [{ AddFinish: { time: capture.time } }]);
+  assert.equal(capture.persisted, false);
+  assert.deepEqual(controller.infoToasts, []);
+  controller.socket.onmessage({ data: JSON.stringify({ Error: { error: "Persistence rejected" } }) });
+  assert.deepEqual(controller.errorToasts, ["Persistence rejected"]);
+  assert.equal(controller.models.get("timestrip").getData()[0], capture);
+  assert.equal(controller.unconfirmedCaptures.size, 1);
+  assert.deepEqual(controller.infoToasts, []);
+});
+
+test("send exceptions are visible and retain the unconfirmed capture", () => {
+  const { controller } = connectedTimekeepingFixture();
+  controller.socket.send = () => {
+    throw new Error("Synthetic send failure");
+  };
+  assert.doesNotThrow(() => controller.onStartButtonPress());
+  assert.equal(controller.models.get("timestrip").getData()[0].persisted, false);
+  assert.equal(controller.unconfirmedCaptures.size, 1);
+  assert.deepEqual(controller.errorToasts, ["timekeeping.sendFailed"]);
+});
+
+test("reconnect snapshots retain unconfirmed captures without automatically replaying them", () => {
+  const { controller } = connectedTimekeepingFixture();
+  controller.onStartButtonPress();
+  const capture = controller.models.get("timestrip").getData()[0];
+  controller.onStatusButtonPress();
+  const socket = controller.socket;
+  socket.readyState = FakeWebSocket.OPEN;
+  socket.onopen({});
+  socket.onmessage({ data: JSON.stringify({ TimeStrip: { time_stamps: [storedTimestamp] } }) });
+  assert.equal(controller.models.get("timestrip").getData()[0], capture);
+  assert.equal(controller.models.get("timestrip").getData().length, 2);
+  assert.deepEqual(socket.sent, [{ GetTimestrip: null }]);
+  assert.equal(controller.unconfirmedCaptures.size, 1);
+});
+
+test("persisted timestamp acknowledgements replace captures rather than duplicate equivalent UTC times", () => {
+  const { controller } = connectedTimekeepingFixture();
+  // Include a zero-millisecond timestamp to exercise Rust's omission of .000 in serialized UTC values.
+  const capture = { ...storedTimestamp, time: "2026-05-23T11:00:00.000Z", persisted: false };
+  controller.unconfirmedCaptures.set(controller.timestampKey(capture.time), capture);
+  controller.updateTimestamp(capture);
+  const confirmed = { ...capture, time: "2026-05-23T11:00:00Z", persisted: true };
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: confirmed } }) });
+  const rows = controller.models.get("timestrip").getData();
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].persisted, true);
+  assert.equal(controller.unconfirmedCaptures.size, 0);
+  assert.deepEqual(controller.infoToasts, ["timekeeping.timestampConfirmed"]);
+});
+
+test("only persisted snapshots reconcile unconfirmed captures", () => {
+  for (const persisted of [false, true]) {
+    const { controller } = connectedTimekeepingFixture();
+    controller.onFinishButtonPress();
+    const capture = controller.models.get("timestrip").getData()[0];
+    controller.socket.onmessage({
+      data: JSON.stringify({ TimeStrip: { time_stamps: [{ ...capture, persisted }, storedTimestamp] } })
+    });
+    assert.equal(controller.models.get("timestrip").getData().length, 2);
+    assert.equal(controller.models.get("timestrip").getData()[0].persisted, persisted);
+    assert.equal(controller.unconfirmedCaptures.size, persisted ? 0 : 1);
+  }
+});
+
+test("offline and rejected deletions keep the persisted row; only the success acknowledgement removes it", () => {
+  for (const connected of [false, true]) {
+    const { controller } = connectedTimekeepingFixture();
+    if (!connected) controller.disconnect();
+    const timestamp = controller.models.get("timestrip").getData()[0];
+    const socket = controller.socket;
+    confirmTimestampDeletion(controller);
+    assert.equal(controller.models.get("timestrip").getData()[0], timestamp);
+    if (connected) {
+      assert.deepEqual(socket.sent, [{ DeleteTimestamp: { time: timestamp.time } }]);
+      socket.onmessage({ data: JSON.stringify({ Error: { error: "Delete rejected" } }) });
+      assert.equal(controller.models.get("timestrip").getData()[0], timestamp);
+      assert.deepEqual(controller.errorToasts, ["Delete rejected"]);
+      assert.deepEqual(controller.infoToasts, []);
+      socket.onmessage({ data: JSON.stringify({ TimestampDeleted: { time: "2026-05-23T10:00:00.000Z" } }) });
+      assert.equal(controller.models.get("timestrip").getData().length, 0);
+      assert.deepEqual(controller.infoToasts, ["timekeeping.timestampDeleted"]);
+    } else {
+      assert.deepEqual(controller.errorToasts, ["timekeeping.notConnected"]);
+    }
+  }
+});
+
+test("cancelling deletion leaves the timestrip and socket unchanged", () => {
+  const { controller } = connectedTimekeepingFixture();
+  confirmTimestampDeletion(controller, "CANCEL");
+  assert.equal(controller.models.get("timestrip").getData().length, 1);
+  assert.deepEqual(controller.socket.sent, []);
+});
+
+test("Delete and Mac Backspace confirm the selected row once, with no write before OK or removal before acknowledgement", () => {
+  for (const key of ["Delete", "Backspace"]) {
+    for (const action of ["OK", "CANCEL"]) {
+      const { controller, root } = connectedTimekeepingFixture();
+      const row = controller.models.get("timestrip").getData()[0];
+      controller.table.getSelectedItem = () => ({
+        getBindingContext: (name) => {
+          assert.equal(name, "timestrip");
+          return { getObject: () => row };
+        }
+      });
+      const before = confirmations.length;
+      const down = captureKeyEvent(root, { key, code: key });
+      controller.keyListener(down);
+      assert.equal(confirmations.length, before + 1);
+      assert.equal(confirmations.at(-1).title, "timekeeping.deleteTimestamp.title");
+      assert.equal(confirmations.at(-1).initialFocus, "CANCEL", "Enter initially activates Cancel, not OK");
+      assert.deepEqual(controller.socket.sent, [], "opening confirmation does not send a delete command");
+      assert.equal(controller.models.get("timestrip").getData()[0], row);
+      for (let index = 0; index < 4; index++) {
+        const repeat = captureKeyEvent(root, { key, code: key, repeat: true });
+        controller.keyListener(repeat);
+        assert.equal(repeat.prevented, 1);
+      }
+      assert.equal(confirmations.length, before + 1, "holding the key must not open multiple dialogs");
+      const up = captureKeyEvent(root, { key, code: key });
+      controller.keyUpListener(up);
+      assert.equal(up.prevented, 1);
+      popupState.dialog = false;
+      confirmations.at(-1).onClose(action);
+      assert.equal(controller.models.get("timestrip").getData()[0], row);
+      if (action === "OK") {
+        assert.deepEqual(controller.socket.sent, [{ DeleteTimestamp: { time: row.time } }]);
+        controller.socket.onmessage({ data: JSON.stringify({ TimestampDeleted: { time: row.time } }) });
+        assert.equal(controller.models.get("timestrip").getData().length, 0);
+      } else {
+        assert.deepEqual(controller.socket.sent, []);
+      }
+      assert.equal(controller.unconfirmedCaptures.size, 0, "Delete must not capture a start or finish");
+    }
+  }
+});
+
+test("keyboard deletion does nothing without a bound selection and protects unconfirmed captures", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  const before = confirmations.length;
+  for (const selection of [null, { getBindingContext: () => undefined }]) {
+    controller.table.getSelectedItem = () => selection;
+    controller.keyListener(captureKeyEvent(root, { key: "Delete", code: "Delete" }));
+    assert.equal(confirmations.length, before);
+  }
+  const unconfirmed = { ...storedTimestamp, persisted: false };
+  controller.models.get("timestrip").setData([unconfirmed]);
+  controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => unconfirmed }) });
+  controller.keyListener(captureKeyEvent(root, { key: "Delete", code: "Delete" }));
+  assert.equal(confirmations.length, before);
+  assert.deepEqual(controller.socket.sent, []);
+  assert.equal(controller.models.get("timestrip").getData()[0], unconfirmed);
+  assert.deepEqual(controller.errorToasts, ["timekeeping.deleteTimestamp.unconfirmed"]);
+});
+
+test("keyboard deletion leaves editors, modifiers, and open interactive popups alone", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => storedTimestamp }) });
+  const before = confirmations.length;
+  for (const key of ["Delete", "Backspace"]) {
+    for (const target of [
+      new FakeElement("input", {}, root),
+      new FakeElement("textarea", {}, root),
+      new FakeElement("div", { contenteditable: "true" }, root),
+      new FakeElement("span", {}, new FakeElement("div", { role: "combobox" }, root))
+    ]) {
+      const event = captureKeyEvent(target, { key, code: key });
+      controller.keyListener(event);
+      assert.equal(event.prevented, 0, "typing Delete/Backspace in an editor must retain normal editing");
+    }
+    for (const modifier of ["ctrlKey", "altKey", "metaKey", "shiftKey", "defaultPrevented", "isComposing"]) {
+      controller.keyListener(captureKeyEvent(root, { key, code: key, [modifier]: true }));
+    }
+    for (const popup of ["dialog", "popover"]) {
+      popupState[popup] = true;
+      controller.keyListener(captureKeyEvent(root, { key, code: key }));
+      popupState[popup] = false;
+    }
+  }
+  assert.equal(confirmations.length, before);
+  assert.deepEqual(controller.socket.sent, []);
+});
+
+test("keyboard deletion keeps the original confirmation target even if selection changes", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  const first = { ...storedTimestamp };
+  const second = { ...storedTimestamp, time: "2026-05-23T10:01:00Z" };
+  controller.models.get("timestrip").setData([first, second]);
+  let selected = first;
+  controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => selected }) });
+  popupState.toast = true;
+  controller.keyListener(captureKeyEvent(root, { key: "Delete", code: "Delete" }));
+  selected = second;
+  popupState.dialog = false;
+  confirmations.at(-1).onClose("OK");
+  assert.deepEqual(controller.socket.sent, [{ DeleteTimestamp: { time: first.time } }]);
+  controller.socket.onmessage({ data: JSON.stringify({ TimestampDeleted: { time: first.time } }) });
+  assert.equal(controller.models.get("timestrip").getData().length, 1);
+  assert.equal(controller.models.get("timestrip").getData()[0], second);
+});
+
+test("row buttons and keyboard confirmation show localized timestamp/split without UTC", () => {
+  const originalTimezone = process.env.TZ;
+  const time = "2026-05-23T10:00:00.123456789Z";
+  try {
+    process.env.TZ = "Europe/Berlin";
+    for (const locale of ["de", "en"]) {
+      for (const split of ["Start", "Finish"]) {
+        for (const trigger of ["button", "keyboard"]) {
+          const { controller, root } = connectedTimekeepingFixture();
+          const row = { ...storedTimestamp, time, split };
+          controller.models.get("timestrip").setData([row]);
+          controller.component.getResourceBundle = () => readBundle(locale);
+          controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => row }) });
+          const before = confirmations.length;
+          if (trigger === "button") controller.onDeleteTimestamp(timestampChangeEvent(controller, ""));
+          else controller.keyListener(captureKeyEvent(root, { key: "Delete", code: "Delete" }));
+          assert.equal(confirmations.length, before + 1);
+          const prompt =
+            locale === "de"
+              ? "Möchten Sie diesen Zeitstempel wirklich löschen?"
+              : "Are you sure you want to delete this timestamp?";
+          const timestampLabel = locale === "de" ? "Zeitstempel" : "Timestamp";
+          const splitLabel = locale === "de" && split === "Finish" ? "Ziel" : split;
+          const splitCaption = locale === "de" ? "Ereignis" : "Split";
+          assert.equal(
+            confirmations.at(-1).message,
+            `${prompt}\n\n${timestampLabel}: 23.05.2026 12:00:00.123\n${splitCaption}: ${splitLabel}`
+          );
+          assert.doesNotMatch(confirmations.at(-1).message, /UTC:/);
+          assert.deepEqual(controller.socket.sent, [], "displaying the row identity does not send a delete command");
+          popupState.dialog = false;
+          confirmations.at(-1).onClose("CANCEL");
+        }
+      }
+    }
+  } finally {
+    if (originalTimezone === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTimezone;
+  }
+});
+
+test("deletion uses the originally confirmed row time even if the row object changes", () => {
+  for (const trigger of ["button", "keyboard"]) {
+    const { controller, root } = connectedTimekeepingFixture();
+    const row = controller.models.get("timestrip").getData()[0];
+    const originalTime = row.time;
+    controller.component.getResourceBundle = () => readBundle("en");
+    controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => row }) });
+    if (trigger === "button") controller.onDeleteTimestamp(timestampChangeEvent(controller, ""));
+    else controller.keyListener(captureKeyEvent(root, { key: "Delete", code: "Delete" }));
+    const confirmation = confirmations.at(-1);
+    assert.ok(confirmation.message.includes(`Timestamp: ${controller.formatter.timestamp(originalTime)}`));
+    assert.ok(confirmation.message.includes("Split: Start"));
+    row.time = "2026-05-23T11:00:00Z";
+    row.split = "Finish";
+    popupState.dialog = false;
+    confirmation.onClose("OK");
+    assert.deepEqual(controller.socket.sent, [{ DeleteTimestamp: { time: originalTime } }]);
+  }
+});
+
+test("offline keyboard deletion still confirms but cannot remove the persisted row or imply a successful write", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  const row = controller.models.get("timestrip").getData()[0];
+  const socket = controller.socket;
+  controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => row }) });
+  controller.disconnect();
+  const before = confirmations.length;
+  controller.keyListener(captureKeyEvent(root, { key: "Delete", code: "Delete" }));
+  assert.equal(confirmations.length, before + 1);
+  popupState.dialog = false;
+  confirmations.at(-1).onClose("OK");
+  assert.deepEqual(socket.sent, []);
+  assert.equal(controller.models.get("timestrip").getData()[0], row);
+  assert.deepEqual(controller.errorToasts, ["timekeeping.notConnected"]);
+  assert.deepEqual(controller.infoToasts, []);
+});
+
+test("snapshots from a failed server strip cannot hide persisted rows; refresh reloads through a new socket", () => {
+  const { controller } = connectedTimekeepingFixture();
+  const socket = controller.socket;
+  const timestamp = controller.models.get("timestrip").getData()[0];
+  confirmTimestampDeletion(controller);
+  socket.onmessage({ data: JSON.stringify({ Error: { error: "Delete rejected" } }) });
+  // TimeStrip.delete removes its cached row before attempting SQL, so this is not authoritative.
+  socket.onmessage({ data: JSON.stringify({ TimeStrip: { time_stamps: [] } }) });
+  assert.equal(controller.models.get("timestrip").getData()[0], timestamp);
+  controller.onRefreshButtonPress({});
+  assert.notEqual(controller.socket, socket);
+  assert.equal(socket.closeCalls, 1);
+  const refreshed = controller.socket;
+  refreshed.readyState = FakeWebSocket.OPEN;
+  refreshed.onopen({});
+  refreshed.onmessage({ data: JSON.stringify({ TimeStrip: { time_stamps: [storedTimestamp] } }) });
+  assert.equal(controller.models.get("timestrip").getData()[0].persisted, true);
+  assert.deepEqual(refreshed.sent, [{ GetTimestrip: null }]);
+});
+
+test("a rejected heat assignment cannot overwrite the confirmed value through a mutated server snapshot", () => {
+  const { controller } = connectedTimekeepingFixture();
+  const event = timestampChangeEvent(controller, "12");
+  controller.onHeatChange(event);
+  controller.socket.onmessage({ data: JSON.stringify({ Error: { error: "Heat update rejected" } }) });
+  controller.socket.onmessage({
+    data: JSON.stringify({ TimeStrip: { time_stamps: [{ ...storedTimestamp, heat_nr: 12, persisted: false }] } })
+  });
+  assert.equal(controller.models.get("timestrip").getData()[0].heat_nr, 7);
+  assert.equal(controller.models.get("timestrip").getData()[0].persisted, true);
+});
+
+test("timestamp matching retains distinct sub-millisecond server times", () => {
+  const { controller } = connectedTimekeepingFixture();
+  const first = { ...storedTimestamp, time: "2026-05-23T10:00:00.123100Z" };
+  const second = { ...storedTimestamp, time: "2026-05-23T10:00:00.123200Z" };
+  controller.models.get("timestrip").setData([first, second]);
+  controller.socket.onmessage({
+    data: JSON.stringify({ Timestamp: { timestamp: { ...first, time: "2026-05-23T10:00:00.1231Z", heat_nr: 12 } } })
+  });
+  assert.equal(controller.models.get("timestrip").getData().length, 2);
+  assert.equal(controller.models.get("timestrip").getData()[1], second);
+  controller.socket.onmessage({ data: JSON.stringify({ TimestampDeleted: { time: "2026-05-23T10:00:00.1231Z" } }) });
+  assert.deepEqual(Array.from(controller.models.get("timestrip").getData()), [second]);
+});
+
+test("heat editing restores the confirmed value until acknowledged, including offline and rejected writes", () => {
+  for (const connected of [false, true]) {
+    const { controller } = connectedTimekeepingFixture();
+    if (!connected) controller.disconnect();
+    const event = timestampChangeEvent(controller, "12");
+    controller.onHeatChange(event);
+    assert.equal(event.getSource().value, "7");
+    assert.equal(event.getSource().selectedKey, "7");
+    const row = controller.models.get("timestrip").getData()[0];
+    assert.equal(row.heat_nr, 7);
+    assert.equal(row.persisted, true);
+    if (connected) {
+      assert.deepEqual(controller.socket.sent, [{ UpdateTimestamp: { time: row.time, heat_nr: 12 } }]);
+      controller.socket.onmessage({ data: JSON.stringify({ Error: { error: "Heat update rejected" } }) });
+      assert.equal(row.heat_nr, 7);
+      assert.deepEqual(controller.errorToasts, ["Heat update rejected"]);
+      controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: { ...row, heat_nr: 12 } } }) });
+      assert.equal(controller.models.get("timestrip").getData()[0].heat_nr, 12);
+    } else {
+      assert.deepEqual(controller.errorToasts, ["timekeeping.notConnected"]);
+    }
+  }
+});
+
+test("heat assignment rejects partial, fractional, empty, and out-of-range input without sending", () => {
+  for (const value of ["", " ", "12x", "12.5", "1e2", "-1", "0", "32768", "Infinity"]) {
+    const { controller } = connectedTimekeepingFixture();
+    const event = timestampChangeEvent(controller, value);
+    controller.onHeatChange(event);
+    assert.equal(event.getSource().value, "7", value);
+    assert.deepEqual(controller.socket.sent, [], value);
+    assert.deepEqual(controller.errorToasts, ["timekeeping.invalidHeat"], value);
+  }
+});
+
+test("heat assignment accepts whole-number bounds, leading zeros, and surrounding whitespace", () => {
+  for (const [value, heatNr] of [
+    ["1", 1],
+    ["32767", 32767],
+    ["0012", 12],
+    [" 12 ", 12]
+  ]) {
+    const { controller } = connectedTimekeepingFixture();
+    controller.onHeatChange(timestampChangeEvent(controller, value));
+    assert.deepEqual(controller.socket.sent, [{ UpdateTimestamp: { time: storedTimestamp.time, heat_nr: heatNr } }]);
+    assert.deepEqual(controller.errorToasts, []);
+  }
+});
+
+test("timestamp mutation handlers ignore missing binding contexts", () => {
+  const { controller } = connectedTimekeepingFixture();
+  const confirmationsBefore = confirmations.length;
+  const unbound = { getSource: () => ({ getBindingContext: () => undefined }), getParameter: () => "12" };
+  controller.onHeatChange(unbound);
+  controller.onDeleteTimestamp(unbound);
+  assert.equal(confirmations.length, confirmationsBefore);
+  assert.deepEqual(controller.socket.sent, []);
+});
+
+test("heat editing is one-way, unconfirmed rows stay marked, and bib values are read-only", () => {
+  const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
+  assert.match(source, /value="\{timestrip>heat_nr\}"/);
+  assert.doesNotMatch(source, /mode\s*:/);
+  const { controller } = timekeepingFixture();
+  assert.equal(controller.models.get("timestrip").bindingMode, "OneWay", "the model keeps heat editing one-way");
+  assert.match(source, /<Text text="\{timestrip>bib\}" tooltip="\{i18n>timekeeping\.bibUnsupported\}" \/>/);
+  assert.doesNotMatch(source, /onBibChange|onLoadBibs/);
+  assert.match(source, /<ObjectStatus[\s\S]*?timekeeping\.notConfirmed/);
+  assert.match(source, /press="\.onDeleteTimestamp"/);
+  assert.match(source, /enabled="\{timestrip>persisted\}"[\s\S]*?press="\.onDeleteTimestamp"/);
+});
+
+test("timekeeping row and nested heat-choice templates have explicit binding-owned lifetimes", () => {
+  const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
+  const bindings = Array.from(source.matchAll(/\bitems="\{([^"}]+)\}"/g), (match) =>
+    vm.runInNewContext(`({${match[1]}})`)
+  );
+  assert.deepEqual(
+    bindings.map((binding) => binding.path),
+    ["timestrip>/", "heats>/"]
+  );
+  assert.ok(bindings.every((binding) => binding.templateShareable === false));
+});
+
+function captureKeyEvent(target, overrides = {}) {
+  return {
+    key: " ",
+    target,
+    repeat: false,
+    defaultPrevented: false,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+    shiftKey: false,
+    isComposing: false,
+    prevented: 0,
+    stopped: 0,
+    preventDefault() {
+      this.prevented++;
+      this.defaultPrevented = true;
+    },
+    stopPropagation() {
+      this.stopped++;
+    },
+    ...overrides
+  };
+}
+
+function dispatchKeyboardEvent(type, event, onTarget = () => {}) {
+  const listeners = browserListeners.get(type) ?? [];
+  const captures = browserCaptureListeners.get(type) ?? new Set();
+  for (const listener of listeners) {
+    if (captures.has(listener)) listener(event);
+  }
+  if (!event.stopped) onTarget(event);
+  if (!event.stopped) {
+    for (const listener of listeners) {
+      if (!captures.has(listener)) listener(event);
+    }
+  }
+}
+
+test("Space cannot activate the focused Back button on keydown, auto-repeat, or keyup", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  const backButton = new FakeElement("button", {}, root);
+  let navigations = 0;
+  let pressedSpace = false;
+  controller.component.getRouter = () => ({ navTo: () => navigations++ });
+  controller.control.setGrowingThreshold = () => {};
+  // Model UI5 Button's Space keydown/keyup activation, including its preventDefault on keydown.
+  const onButtonKeyDown = (event) => {
+    if (event.key === " ") {
+      pressedSpace = true;
+      event.preventDefault();
+    }
+    if (event.key === "Enter") controller.onNavBack();
+  };
+  const onButtonKeyUp = (event) => {
+    if (event.key === " " && pressedSpace) {
+      pressedSpace = false;
+      controller.onNavBack();
+    }
+  };
+  controller.onBeforeShow();
+  try {
+    const down = captureKeyEvent(backButton, { code: "Space" });
+    dispatchKeyboardEvent("keydown", down, onButtonKeyDown);
+    for (let index = 0; index < 4; index++) {
+      dispatchKeyboardEvent("keydown", captureKeyEvent(backButton, { code: "Space", repeat: true }), onButtonKeyDown);
+    }
+    const up = captureKeyEvent(backButton, { code: "Space" });
+    dispatchKeyboardEvent("keyup", up, onButtonKeyUp);
+    assert.equal(navigations, 0, "capture must not invoke Back navigation");
+    assert.equal(pressedSpace, false, "UI5's target handler must not see capture keys");
+    assert.equal(controller.socket.sent.length, 1, "a held Space records exactly one finish");
+    assert.ok(controller.socket.sent[0].AddFinish);
+    assert.equal(down.prevented, 1);
+    assert.equal(up.prevented, 1);
+    dispatchKeyboardEvent("keydown", captureKeyEvent(backButton, { key: "Enter", code: "Enter" }), onButtonKeyDown);
+    assert.equal(navigations, 1, "explicit Enter activation of Back remains available");
+  } finally {
+    controller.onBeforeHide();
+  }
+});
+
+test("Space and plus capture once per deliberate press, ignoring key auto-repeat", () => {
+  for (const [key, command] of [
+    [" ", "AddFinish"],
+    ["+", "AddStart"]
+  ]) {
+    const { controller, root } = connectedTimekeepingFixture();
+    const first = captureKeyEvent(root, { key, shiftKey: key === "+" });
+    controller.keyListener(first);
+    for (let index = 0; index < 4; index++) controller.keyListener(captureKeyEvent(root, { key, repeat: true }));
+    assert.equal(controller.socket.sent.length, 1);
+    assert.ok(controller.socket.sent[0][command]);
+    assert.equal(first.prevented, 1);
+    assert.equal(first.stopped, 1);
+  }
+});
+
+test("capture keys override focused non-editable timekeeping controls without activating them", () => {
+  for (const key of ["+", " "]) {
+    const { controller, root } = connectedTimekeepingFixture();
+    root.attributes.tabindex = "0";
+    const targets = [
+      fakeBody,
+      root,
+      new FakeElement("span", {}, new FakeElement("button", {}, root)),
+      new FakeElement("a", {}, root),
+      new FakeElement("div", { tabindex: "0" }, root),
+      ...["button", "row", "listitem", "tab", "option", "checkbox", "radio", "switch", "menuitem"].map(
+        (role) => new FakeElement("span", {}, new FakeElement("div", { role }, root))
+      )
+    ];
+    for (const target of targets) {
+      for (const shiftKey of key === "+" ? [false, true] : [false]) {
+        const before = controller.socket.sent.length;
+        const event = captureKeyEvent(target, { key, shiftKey });
+        controller.keyListener(event);
+        assert.equal(controller.socket.sent.length, before + 1, "non-editable focus must not swallow capture keys");
+        assert.ok(controller.socket.sent.at(-1)[key === "+" ? "AddStart" : "AddFinish"]);
+        assert.equal(event.prevented, 1);
+        const up = captureKeyEvent(target, { key, shiftKey });
+        controller.keyUpListener(up);
+        assert.equal(up.prevented, 1, "release must not activate the focused control either");
+      }
+    }
+  }
+});
+
+test("both capture shortcuts leave text editing and its nested elements alone", () => {
+  for (const key of [" ", "+"]) {
+    const { controller, root } = connectedTimekeepingFixture();
+    const editors = [
+      ...["input", "textarea", "select"].map((tag) => new FakeElement(tag, {}, root)),
+      new FakeElement("div", { contenteditable: "true" }, root),
+      new FakeElement("div", { contenteditable: "" }, root),
+      ...["textbox", "combobox", "spinbutton", "dialog"].map((role) => new FakeElement("div", { role }, root))
+    ];
+    for (const editor of editors) {
+      const event = captureKeyEvent(new FakeElement("span", {}, editor), { key });
+      controller.keyListener(event);
+      assert.equal(event.prevented, 0);
+      assert.equal(event.stopped, 0);
+      const up = captureKeyEvent(event.target, { key });
+      controller.keyUpListener(up);
+      assert.equal(up.prevented, 0, "an editor's ordinary key release remains unhandled");
+    }
+    assert.deepEqual(controller.socket.sent, []);
+    assert.equal(controller.unconfirmedCaptures.size, 0);
+  }
+});
+
+test("open dialogs and popovers block capture even if a key event targets the page background", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  for (const popup of ["dialog", "popover"]) {
+    popupState[popup] = true;
+    for (const key of [" ", "+"]) {
+      const event = captureKeyEvent(root, { key });
+      controller.keyListener(event);
+      assert.equal(event.prevented, 0);
+    }
+    popupState[popup] = false;
+  }
+  assert.deepEqual(controller.socket.sent, []);
+});
+
+test("start and finish shortcuts remain active while a timestamp success toast is visible", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  controller.keyListener(captureKeyEvent(root, { key: "+" }));
+  const capture = controller.models.get("timestrip").getData()[0];
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: { ...capture, persisted: true } } }) });
+  assert.equal(popupState.toast, true, "UI5 registers the acknowledgement toast as a popup, not a Control");
+  for (const key of ["+", " ", "+", " "]) {
+    const before = controller.socket.sent.length;
+    controller.keyListener(captureKeyEvent(root, { key }));
+    assert.equal(controller.socket.sent.length, before + 1, "a visible toast must not swallow capture presses");
+    assert.ok(controller.socket.sent.at(-1)[key === "+" ? "AddStart" : "AddFinish"]);
+  }
+});
+
+test("error toasts do not block captures, but actual dialogs and popovers still do", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  controller.socket.onmessage({ data: JSON.stringify({ Error: { error: "Persistence rejected" } }) });
+  assert.equal(popupState.toast, true);
+  for (const key of ["+", " "]) {
+    const before = controller.socket.sent.length;
+    controller.keyListener(captureKeyEvent(root, { key }));
+    assert.equal(controller.socket.sent.length, before + 1);
+  }
+  const before = controller.socket.sent.length;
+  for (const popup of ["dialog", "popover"]) {
+    popupState[popup] = true;
+    for (const key of ["+", " "]) controller.keyListener(captureKeyEvent(root, { key }));
+    assert.equal(
+      controller.socket.sent.length,
+      before,
+      "toast exceptions must not bypass interactive popup protection"
+    );
+    popupState[popup] = false;
+  }
+});
+
+test("focused capture buttons retain Enter activation without an additional global shortcut capture", () => {
+  for (const handler of ["onStartButtonPress", "onFinishButtonPress"]) {
+    const { controller, root } = connectedTimekeepingFixture();
+    const button = new FakeElement("button", {}, root);
+    controller.keyListener(captureKeyEvent(button, { key: "Enter", code: "Enter" }));
+    assert.deepEqual(controller.socket.sent, [], "Enter remains a normal button activation key");
+    controller[handler](); // The button's normal press event remains the only capture source for Enter or a click.
+    assert.equal(controller.socket.sent.length, 1);
+  }
+});
+
+test("capture key release is consumed by physical key even if Shift or focus changes", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  controller.keyListener(captureKeyEvent(root, { key: "+", code: "Equal", shiftKey: true }));
+  const up = captureKeyEvent(new FakeElement("button", {}, root), { key: "=", code: "Equal" });
+  controller.keyUpListener(up);
+  assert.equal(up.prevented, 1);
+  assert.equal(up.stopped, 1);
+  assert.equal(controller.captureKeysDown.size, 0);
+  assert.equal(controller.socket.sent.length, 1, "releases do not capture another timestamp");
+});
+
+test("handled events, composition, modifiers, unrelated keys, and targets outside timekeeping do not capture", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  for (const overrides of [
+    { defaultPrevented: true },
+    { isComposing: true },
+    { ctrlKey: true },
+    { altKey: true },
+    { metaKey: true },
+    { shiftKey: true },
+    { key: "Enter" },
+    { key: "a" },
+    { target: new FakeElement("div", {}, fakeBody) }
+  ]) {
+    const event = captureKeyEvent(root, overrides);
+    controller.keyListener(event);
+    assert.equal(event.prevented, 0);
+  }
+  assert.deepEqual(controller.socket.sent, []);
+});
+
+test("shortcut listeners follow timekeeping visibility and remain detached after hiding", () => {
+  const { controller, root } = connectedTimekeepingFixture();
+  controller.onBeforeShow();
+  assert.ok(browserListeners.get("keydown").has(controller.keyListener));
+  assert.ok(browserCaptureListeners.get("keydown").has(controller.keyListener));
+  assert.ok(browserCaptureListeners.get("keyup").has(controller.keyUpListener));
+  controller.captureKeysDown.add("Space");
+  controller.onBeforeHide();
+  assert.equal(browserListeners.get("keydown").has(controller.keyListener), false);
+  assert.equal(browserListeners.get("keyup").has(controller.keyUpListener), false);
+  assert.equal(controller.captureKeysDown.size, 0);
+  const event = captureKeyEvent(root);
+  for (const listener of browserListeners.get("keydown")) listener(event);
+  assert.equal(controller.unconfirmedCaptures.size, 0);
 });
 
 function monitoringFixture() {
@@ -1312,18 +2883,17 @@ function loadComponent(options = {}) {
   class ResourceBundle {}
   const bundle = options.bundle ?? new ResourceBundle();
   class UIComponent {
+    models = new Map();
     init() {}
-    getModel() {
-      return { getResourceBundle: () => bundle };
+    getModel(name) {
+      return name === "i18n" ? { getResourceBundle: () => bundle } : this.models.get(name);
     }
-    setModel() {
+    setModel(model, name) {
+      this.models.set(name, model);
       return this;
     }
     getRouter() {
       return { initialize: () => options.onInitialize?.(this) };
-    }
-    isDestroyed() {
-      return false;
     }
     exit() {
       this.baseExitCalls = (this.baseExitCalls ?? 0) + 1;
@@ -1342,11 +2912,16 @@ function loadComponent(options = {}) {
       require: (id) => {
         if (id === "sap/ui/core/UIComponent") return UIComponent;
         if (id === "sap/base/i18n/ResourceBundle") return ResourceBundle;
-        if (id === "sap/ui/model/json/JSONModel") return JSONModel;
+        if (id === "sap/ui/model/json/JSONModel") {
+          return class extends JSONModel {
+            async loadData(url) {
+              this.setData(await options.loadData(url));
+            }
+          };
+        }
         if (id === "sap/ui/Device") return { support: { touch: false } };
         if (id === "sap/ui/core/IconPool") return { registerFont() {} };
-        if (id === "./controller/HeatsTable.controller") return { HEAT_MODEL: "heat", HEAT_NAV_MODEL: "heatNav" };
-        if (id === "./controller/RacesTable.controller") return { RACE_MODEL: "race", RACE_NAV_MODEL: "raceNav" };
+        if (id === "./model/ModelNames") return modelNamesModule;
         if (id === "./model/Formatter") return { init: (bundle) => options.onFormatterInit?.(bundle) };
         throw new Error(`Unmocked component dependency: ${id}`);
       },
@@ -1359,6 +2934,269 @@ function loadComponent(options = {}) {
   );
   return module.exports.default;
 }
+
+test("shared model names retain their values without component/detail imports of table controllers", () => {
+  assert.deepEqual(
+    { ...ModelNames },
+    {
+      Identity: "identity",
+      Device: "device",
+      Regatta: "regatta",
+      Filters: "filters",
+      Race: "race",
+      RaceNavigation: "raceNav",
+      Heat: "heat",
+      HeatNavigation: "heatNav"
+    }
+  );
+  for (const file of [
+    "Component.ts",
+    ...["RaceDetails", "HeatDetails", "AthleteDetails", "ClubDetails"].map((name) => `controller/${name}.controller.ts`)
+  ]) {
+    const source = readFileSync(new URL(`../webapp/${file}`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /import[^;]*(?:RacesTable|HeatsTable)\.controller/);
+  }
+  for (const [view, model, nav] of [
+    ["RaceDetails", "race", "raceNav"],
+    ["HeatDetails", "heat", "heatNav"]
+  ]) {
+    const source = readFileSync(new URL(`../webapp/view/${view}.view.xml`, import.meta.url), "utf8");
+    assert.ok(source.includes(`${model}>`));
+    assert.ok(source.includes(`${nav}>`));
+  }
+});
+
+test("component JSON model access accepts supported names and preserves its existing missing-model fallback", () => {
+  const controller = new BaseController();
+  const models = new Map(Object.values(ModelNames).map((name) => [name, new JSONModel({ name })]));
+  controller.component.getModel = (name) => models.get(name);
+  for (const name of Object.values(ModelNames)) assert.equal(controller.getComponentJSONModel(name), models.get(name));
+  models.delete(ModelNames.Filters);
+  const fallback = controller.getComponentJSONModel(ModelNames.Filters);
+  assert.ok(fallback instanceof JSONModel);
+  assert.deepEqual(fallback.getData(), {});
+  assert.equal(models.has(ModelNames.Filters), false, "the fallback remains unattached");
+});
+
+test("component model and channel signatures reject unsupported names and broad strings while view-local access stays unrestricted", () => {
+  const configPath = new URL("../tsconfig.json", import.meta.url).pathname;
+  const config = ts.readConfigFile(configPath, ts.sys.readFile);
+  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, new URL("../", import.meta.url).pathname);
+  const options = { ...parsed.options, noEmit: true, composite: false, incremental: false };
+  const fixturePath = new URL("../webapp/model/ComponentModelNames.type-test.ts", import.meta.url).pathname;
+  const fixture = `
+    import BaseController from "../controller/Base.controller";
+    import BaseTableController from "../controller/BaseTable.controller";
+    import type Table from "sap/m/Table";
+    import { ModelNames, type ComponentModelName } from "./ModelNames";
+    import { EventBusChannels, EventBusEvents, type EventBusChannel, type EventBusEventId } from "./EventBus";
+    import type { RaceRow, Regatta, Filters, Notification, NotificationDraft, AthleteRow, ClubRow, EntryRow } from "./Types";
+
+    const race: RaceRow = { id: 47, number: "115a", distance: 1500 };
+    // @ts-expect-error Backend race numbers are strings, not numbers.
+    const numericRace: RaceRow = { id: 47, number: 115 };
+    const regatta: Regatta = { id: 7, title: "Test", startDate: "2026-05-23" };
+    const filters: Filters = { boatClasses: [{ id: 1, caption: "Single", abbreviation: "1x" }], ageClasses: [{ id: 2, caption: "Senior", suffix: "A" }], distances: [1500], dates: ["2026-05-23"], lightweight: [false, true], rounds: [{ id: 4, code: "V" }], blocks: [{ begin: "2026-05-23T08:00:00Z", end: "2026-05-23T12:00:00Z", heats: 5 }] };
+    const notification: Notification = { id: 1, title: "Test", priority: 2, visible: true };
+    const draft: NotificationDraft = { title: "Test", priority: "2", text: null, visible: true };
+    const athlete: AthleteRow = { id: 1, firstName: "Ada", lastName: "Example", year: 2000, club: { shortName: "Club" } };
+    const club: ClubRow = { id: 1, shortName: "Club" };
+    const entry: EntryRow = { race, heats: [{ id: 2 }] };
+
+    const eventIds: EventBusEventId[] = Object.values(EventBusEvents);
+    // @ts-expect-error Unknown event IDs are rejected.
+    const typo: EventBusEventId = "itemChange";
+    // @ts-expect-error Channels are not event IDs.
+    const channelAsEvent: EventBusEventId = EventBusChannels.Race;
+
+    class ComponentProbe extends BaseController {
+      async payloads(): Promise<void> {
+        const regattaId: number = (await this.getActiveRegatta()).id;
+        const options: Filters = await this.getFilters();
+        // @ts-expect-error Regatta lookup returns a numeric ID.
+        const wrongId: string = (await this.getActiveRegatta()).id;
+      }
+      check(name: ComponentModelName, arbitrary: string): void {
+        this.getComponentJSONModel(name);
+        for (const supported of Object.values(ModelNames)) this.getComponentJSONModel(supported);
+        this.getComponentJSONModel("identity");
+        // @ts-expect-error View-local names are not component model names.
+        this.getComponentJSONModel("entries");
+        // @ts-expect-error i18n is a ResourceModel, not a JSONModel.
+        this.getComponentJSONModel("i18n");
+        // @ts-expect-error Typos are rejected.
+        this.getComponentJSONModel("raceNva");
+        // @ts-expect-error An unconstrained string is not a supported model name.
+        this.getComponentJSONModel(arbitrary);
+        this.getViewJSONModel(arbitrary);
+      }
+    }
+    class TableProbe extends BaseTableController {
+      protected onItemChanged(): void {}
+      check(table: Table, arbitrary: string, channel: EventBusChannel): void {
+        // @ts-expect-error Event IDs cannot be broad strings.
+        const broadEvent: EventBusEventId = arbitrary;
+        this.init(table, EventBusChannels.Race, ModelNames.RaceNavigation);
+        this.init(table, EventBusChannels.Heat, ModelNames.HeatNavigation);
+        this.init(table, channel);
+        this.init(table);
+        // @ts-expect-error Unsupported navigation model names are rejected.
+        this.init(table, "race", "racesNav");
+        // @ts-expect-error Navigation model names cannot be broad strings.
+        this.init(table, "race", arbitrary);
+        // @ts-expect-error Unsupported channels are rejected.
+        this.init(table, "races");
+        // @ts-expect-error A model name is not an event-bus channel.
+        this.init(table, ModelNames.Identity);
+        // @ts-expect-error Channels cannot be broad strings.
+        this.init(table, arbitrary);
+      }
+    }
+  `;
+  // Compile an in-memory fixture against the real signatures without writing files or emitting build assets.
+  const host = ts.createCompilerHost(options);
+  const getSourceFile = host.getSourceFile.bind(host);
+  host.getSourceFile = (fileName, languageVersion, onError, shouldCreateNewSourceFile) =>
+    fileName === fixturePath
+      ? ts.createSourceFile(fileName, fixture, languageVersion, true)
+      : getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
+  const program = ts.createProgram([...parsed.fileNames, fixturePath], options, host);
+  const diagnostics = [...parsed.errors, ...ts.getPreEmitDiagnostics(program)];
+  assert.equal(
+    diagnostics.length,
+    0,
+    ts.formatDiagnosticsWithColorAndContext(diagnostics, {
+      getCanonicalFileName: (fileName) => fileName,
+      getCurrentDirectory: () => new URL("../", import.meta.url).pathname,
+      getNewLine: () => "\n"
+    })
+  );
+});
+
+test("event-bus channels and event IDs retain their wire values and controllers use constants", () => {
+  assert.deepEqual({ ...EventBusChannels }, { Race: "race", Heat: "heat" });
+  assert.deepEqual(
+    { ...EventBusEvents },
+    { First: "first", Previous: "previous", Next: "next", Last: "last", ItemChanged: "itemChanged" }
+  );
+  for (const name of ["BaseTable", "RacesTable", "HeatsTable", "RaceDetails", "HeatDetails"]) {
+    const source = readFileSync(new URL(`../webapp/controller/${name}.controller.ts`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /(?:subscribe|unsubscribe|publish)\("(?:race|heat)"/);
+    assert.doesNotMatch(
+      source,
+      /(?:subscribe|unsubscribe|publish)\([^,]+,\s*"(?:first|previous|next|last|itemChanged)"/
+    );
+    assert.match(source, /from "\.\.\/model\/EventBus"/);
+  }
+});
+
+test("base-table navigation subscriptions preserve event IDs and cleanup only their own channel", () => {
+  const bus = new FakeEventBus();
+  const controllers = [EventBusChannels.Race, EventBusChannels.Heat].map((channel) => {
+    const controller = new (loadController("BaseTable"))();
+    controller.component.getEventBus = () => bus;
+    controller.init({ getBindingInfo: () => ({ model: `${channel}s` }) }, channel);
+    return controller;
+  });
+  const expectedEvents = ["first", "previous", "next", "last"];
+  assert.deepEqual(
+    bus.subscriptions.map(({ channel, event }) => ({ channel, event })),
+    ["race", "heat"].flatMap((channel) => expectedEvents.map((event) => ({ channel, event })))
+  );
+  controllers[0].onExit();
+  assert.deepEqual(
+    bus.subscriptions.map(({ channel, event }) => ({ channel, event })),
+    expectedEvents.map((event) => ({ channel: "heat", event }))
+  );
+  controllers[1].onExit();
+  assert.equal(bus.subscriptions.length, 0);
+});
+
+for (const [name, channel, load] of [
+  ["RaceDetails", EventBusChannels.Race, "loadRaceModel"],
+  ["HeatDetails", EventBusChannels.Heat, "loadHeatModel"]
+]) {
+  test(`${name} preserves channel commands and visibility-scoped item-change subscriptions`, async () => {
+    const controller = new (loadController(name))();
+    const bus = new FakeEventBus();
+    let loads = 0;
+    controller.component.getEventBus = () => bus;
+    controller[load] = async () => {
+      loads++;
+      return true;
+    };
+    controller.onBeforeShow();
+    assert.equal(bus.subscriptions.length, 1);
+    assert.equal(bus.subscriptions[0].channel, channel);
+    assert.equal(bus.subscriptions[0].event, "itemChanged");
+    for (const handler of ["onFirstPress", "onPreviousPress", "onNextPress", "onLastPress"]) controller[handler]();
+    assert.deepEqual(
+      bus.published,
+      ["first", "previous", "next", "last"].map((event) => ({ channel, event }))
+    );
+    bus.publish(channel === "race" ? "heat" : "race", "itemChanged", {});
+    assert.equal(loads, 0, "the other channel cannot reload these details");
+    bus.publish(channel, "itemChanged", {});
+    await setImmediate();
+    assert.equal(loads, 1);
+    controller.onBeforeHide();
+    assert.equal(bus.subscriptions.length, 0);
+    bus.publish(channel, "itemChanged", {});
+    await setImmediate();
+    assert.equal(loads, 1, "hidden details remain unsubscribed");
+  });
+}
+
+test("component registers separate selection and navigation models under the unchanged shared names", async () => {
+  const component = new (loadComponent())();
+  component.bootstrap = async () => {};
+  component.init();
+  try {
+    for (const name of ["race", "heat"]) assert.deepEqual({ ...component.getModel(name).getData() }, {});
+    const raceNav = component.getModel("raceNav").getData();
+    const heatNav = component.getModel("heatNav").getData();
+    assert.deepEqual({ ...raceNav }, { isFirst: false, isLast: false, disabled: false, back: undefined });
+    assert.deepEqual({ ...heatNav }, { ...raceNav });
+    assert.notEqual(raceNav, heatNav);
+    raceNav.isFirst = true;
+    assert.equal(heatNav.isFirst, false);
+    await setImmediate();
+  } finally {
+    component.exit();
+  }
+});
+
+test("entry navigation keeps race/heat selections and back targets in the shared component models", () => {
+  for (const [name, handler, data, target, back] of [
+    ["AthleteDetails", "onSelectionChange", { race: { id: 47 } }, "race", Routes.Athletes],
+    ["ClubDetails", "onSelectionChange", { race: { id: 47 } }, "race", Routes.ClubDetails],
+    ["RaceDetails", "onEntriesItemPress", { heats: [{ id: 47 }] }, "heat", Routes.RaceDetails]
+  ]) {
+    const controller = new (loadController(name))();
+    const models = new Map([target, `${target}Nav`].map((key) => [key, new JSONModel()]));
+    const navigations = [];
+    controller.component.getModel = (key) => models.get(key);
+    controller.component.getRouter = () => ({ navTo: (route, params) => navigations.push({ route, params }) });
+    controller[handler]({
+      getParameter: () => ({
+        getBindingContext: () => ({ getObject: () => data })
+      })
+    });
+    assert.equal(models.get(target).getData().id, 47);
+    assert.deepEqual(
+      { ...models.get(`${target}Nav`).getData() },
+      { isFirst: false, isLast: false, disabled: true, back }
+    );
+    assert.deepEqual(
+      navigations.map(({ route, params }) => ({ route, params: { ...params } })),
+      [
+        target === "race"
+          ? { route: Routes.RaceDetails, params: { raceId: 47 } }
+          : { route: Routes.HeatDetails, params: { heatId: 47 } }
+      ]
+    );
+  }
+});
 
 test("component destruction detaches its unload handler and preserves other live component instances", async () => {
   const Component = loadComponent();
@@ -1451,26 +3289,335 @@ test("a resource-bundle rejection is handled without starting untranslated route
   component.exit();
 });
 
-test("resource-bundle completion does not start routing after component destruction", async () => {
-  let resolve;
-  const bundle = new Promise((done) => {
-    resolve = done;
+test("bootstrap registers the regatta before filters settle, and a filter retry registers its model", async () => {
+  const requests = [];
+  let rejectFilters;
+  const pendingFilters = new Promise((_, reject) => {
+    rejectFilters = reject;
   });
-  const steps = [];
+  const regatta = { id: 7, title: "Test Regatta" };
+  const filters = { boatClasses: [] };
   const Component = loadComponent({
-    bundle,
-    onFormatterInit: () => steps.push("formatter"),
-    onInitialize: () => steps.push("router")
+    loadData: async (url) => {
+      requests.push(url);
+      if (url === "/api/active_regatta") return regatta;
+      assert.equal(url, "/api/regattas/7/filters");
+      return requests.length === 2 ? pendingFilters : filters;
+    }
   });
   const component = new Component();
-  component.bootstrap = async () => {};
-  component.init();
-  component.exit();
-  component.isDestroyed = () => true;
-  resolve({ getText: (key) => key });
+  const bootstrap = component.bootstrap();
   await setImmediate();
-  assert.deepEqual(steps, []);
+  assert.equal(component.getModel("regatta").getData(), regatta, "title data is bindable while filters are pending");
+  assert.equal(component.getModel("filters"), undefined);
+  rejectFilters(new Error("Synthetic filter failure"));
+  await bootstrap;
+  assert.equal(component.getModel("regatta").getData().title, "Test Regatta");
+  assert.equal(component.getModel("filters"), undefined);
+
+  const [first, concurrent] = await Promise.all([component.getFilters(), component.getFilters()]);
+  assert.equal(first, concurrent);
+  assert.equal(first, component.getModel("filters"), "a consumer retry must register the shared model too");
+  assert.equal(first.getData(), filters);
+  assert.equal(await component.getFilters(), first);
+  assert.equal(await component.getActiveRegatta(), component.getModel("regatta"));
+  assert.deepEqual(requests, ["/api/active_regatta", "/api/regattas/7/filters", "/api/regattas/7/filters"]);
 });
+
+test("a filter consumer recovers both registered models after bootstrap regatta lookup fails", async () => {
+  let regattaRequests = 0;
+  let filterRequests = 0;
+  const Component = loadComponent({
+    loadData: async (url) => {
+      if (url === "/api/active_regatta") {
+        if (++regattaRequests === 1) throw new Error("Synthetic regatta failure");
+        return { id: 7, title: "Recovered Regatta" };
+      }
+      assert.equal(url, "/api/regattas/7/filters");
+      filterRequests++;
+      return {};
+    }
+  });
+  const component = new Component();
+  await component.bootstrap();
+  assert.equal(component.getModel("regatta"), undefined);
+  assert.equal(component.getModel("filters"), undefined);
+  await component.getFilters();
+  assert.equal(component.getModel("regatta").getData().title, "Recovered Regatta");
+  assert.ok(component.getModel("filters"));
+  assert.equal(regattaRequests, 2, "concurrent bootstrap callers share the failed regatta request");
+  assert.equal(filterRequests, 1);
+});
+
+const filterOptions = {
+  dates: ["2026-05-23", "2026-05-24"],
+  blocks: [
+    { begin: "2026-05-23T08:00:00Z", end: "2026-05-23T12:00:00Z", heats: 5 },
+    { begin: "2026-05-24T08:00:00Z", end: "2026-05-24T12:00:00Z", heats: 6 }
+  ],
+  boatClasses: [
+    { id: 1, caption: "Single", abbreviation: "1x" },
+    { id: 2, caption: "Double", abbreviation: "2x" }
+  ],
+  ageClasses: [
+    { id: 3, caption: "Senior", suffix: "A" },
+    { id: 4, caption: "Junior", suffix: "B" }
+  ],
+  distances: [1000, 1500],
+  rounds: [{ code: "V" }, { code: "F" }],
+  lightweight: [false, true]
+};
+
+function filterFixture(name, { filtersLoader = () => filterOptions, fragmentLoader } = {}) {
+  const requests = [];
+  const Component = loadComponent({
+    loadData: async (url) => {
+      requests.push(url);
+      if (url === "/api/active_regatta") return { id: 7, title: "Test Regatta" };
+      assert.equal(url, "/api/regattas/7/filters");
+      return await filtersLoader();
+    }
+  });
+  const component = new Component();
+  const controller = new (loadController(name))();
+  const isHeat = name === "HeatsTable";
+  const modelName = isHeat ? "heats" : "races";
+  controller.component.getActiveRegatta = () => component.getActiveRegatta();
+  controller.component.getFilters = () => component.getFilters();
+  controller.component.getEventBus = () => undefined;
+  controller.control.getBindingInfo = () => ({ model: modelName });
+  controller.control.getColumns = () => [];
+  controller.control.getBinding = () => ({ sort() {} });
+  controller.view.getId = () => `${name}View`;
+  controller.view.addDependent = (dependent) => {
+    controller.dependent = dependent;
+  };
+  const staticItems = (isHeat ? ["gender", "state"] : ["gender", "cancelled", "seeded"]).map(
+    (key) => new FakeViewSettingsItem({ key })
+  );
+  const dialog = {
+    items: [...staticItems],
+    inserted: [],
+    insertionIndices: [],
+    opens: 0,
+    addStyleClass() {},
+    insertFilterItem(item, index) {
+      this.items.splice(index, 0, item);
+      this.inserted.push(item);
+      this.insertionIndices.push(index);
+    },
+    open() {
+      this.opens++;
+    }
+  };
+  let fragments = 0;
+  controller.loadFragment = async (options) => {
+    fragments++;
+    assert.equal(options.name, `de.regatta_hd.infoportal.view.${isHeat ? "Heats" : "Races"}FilterDialog`);
+    return fragmentLoader ? await fragmentLoader(dialog, fragments) : dialog;
+  };
+  controller.onInit();
+  const listRequests = [];
+  controller.models.get(modelName).loadData = async (url) => {
+    listRequests.push(url);
+    controller.models.get(modelName).setData([{ id: 10 }]);
+  };
+  const match = () => controller.routes.get(isHeat ? Routes.Heats : Routes.Races)({});
+  return { controller, component, dialog, requests, listRequests, staticItems, match, fragments: () => fragments };
+}
+
+function assertCompleteFilters({ controller, dialog, staticItems }) {
+  const isHeat = controller instanceof loadController("HeatsTable");
+  const prefix = isHeat ? "race/" : "";
+  const expected = {
+    boatClass: filterOptions.boatClasses.map(({ id }) => `${prefix}boatClass/id___EQ___${id}`),
+    ageClass: filterOptions.ageClasses.map(({ id }) => `${prefix}ageClass/id___EQ___${id}`),
+    distance: filterOptions.distances.map((distance) => `${prefix}distance___EQ___${distance}`),
+    lightweight: filterOptions.lightweight.map((value) => `${prefix}lightweight___EQ___${value}`)
+  };
+  if (isHeat) {
+    expected.day = filterOptions.dates.map((date) => `dateTime___Contains___${date}`);
+    expected.block = filterOptions.blocks.map(({ begin, end }) => `dateTime___BT___${begin}___${end}`);
+    expected.round = filterOptions.rounds.map(({ code }) => `roundCode___EQ___${code}`);
+  }
+  assert.equal(dialog.items.length, staticItems.length + Object.keys(expected).length);
+  assert.deepEqual(dialog.insertionIndices, isHeat ? [0, 1, 2, 3, 5, 6, 7] : [0, 1, 2, 5]);
+  assert.deepEqual(
+    dialog.items.map((item) => item.getKey()),
+    isHeat
+      ? ["day", "block", "boatClass", "ageClass", "gender", "distance", "round", "lightweight", "state"]
+      : ["boatClass", "ageClass", "distance", "gender", "cancelled", "lightweight", "seeded"]
+  );
+  assert.equal(new Set(dialog.items.map((item) => item.getKey())).size, dialog.items.length, "no duplicate categories");
+  for (const item of staticItems) assert.ok(dialog.items.includes(item), "static filters are preserved");
+  for (const [key, choices] of Object.entries(expected)) {
+    const category = dialog.items.find((item) => item.getKey() === key);
+    assert.ok(category, key);
+    assert.equal(category.settings.multiSelect, key !== "lightweight", `selection mode for ${key}`);
+    assert.equal(category.settings.text, key === "block" ? "Block" : `{i18n>common.${key}}`);
+    assert.deepEqual(
+      Array.from(category.items, (item) => item.getKey()),
+      choices,
+      key
+    );
+    const labels = {
+      boatClass: ["Single (1x)", "Double (2x)"],
+      ageClass: ["Senior A", "Junior B"],
+      distance: ["1000m", "1500m"],
+      lightweight: ["common.no", "common.yes"],
+      day: ["Sa, 23.05.2026", "So, 24.05.2026"],
+      block: ["Sa, 08:00 - Sa, 12:00: 5 {i18n>common.heats}", "So, 08:00 - So, 12:00: 6 {i18n>common.heats}"],
+      round: ["Vorlauf", "Finale"]
+    };
+    assert.deepEqual(
+      Array.from(category.items, (item) => item.settings.text),
+      labels[key],
+      `choice labels for ${key}`
+    );
+  }
+}
+
+for (const name of ["RacesTable", "HeatsTable"]) {
+  test(`${name} keeps selection and list-navigation state in the shared component models`, () => {
+    const { controller } = filterFixture(name);
+    const target = name === "RacesTable" ? "race" : "heat";
+    const models = new Map([target, `${target}Nav`].map((key) => [key, new JSONModel()]));
+    const bus = new FakeEventBus();
+    controller.component.getModel = (key) => models.get(key);
+    controller.component.getEventBus = () => bus;
+    assert.equal(controller.navModelName, `${target}Nav`);
+    assert.equal(controller.channelId, target);
+    const selection = { id: 47 };
+    controller.onItemChanged(selection);
+    controller.updateNavModel({ isFirst: true, isLast: false, disabled: false, back: undefined });
+    assert.equal(models.get(target).getData(), selection);
+    assert.deepEqual(
+      { ...models.get(`${target}Nav`).getData() },
+      { isFirst: true, isLast: false, disabled: false, back: undefined }
+    );
+    assert.deepEqual(bus.published, [{ channel: target, event: "itemChanged" }]);
+  });
+
+  test(`${name} restores complete filters on a later route visit after a shared bootstrap failure`, async () => {
+    let loads = 0;
+    const fixture = filterFixture(name, {
+      filtersLoader: () => {
+        if (++loads === 1) throw new Error("Synthetic filter failure");
+        return filterOptions;
+      }
+    });
+    const { component, controller, dialog, requests, listRequests, match } = fixture;
+    assert.equal(loads, 0, "category initialization belongs to route entry, not the one-time onInit");
+    const bootstrap = component.bootstrap();
+    assert.equal(match(), undefined, "route callbacks remain synchronous");
+    await bootstrap;
+    await setImmediate();
+    assert.equal(component.getModel("regatta").getData().title, "Test Regatta");
+    assert.equal(component.getModel("filters"), undefined);
+    assert.equal(loads, 1, "bootstrap and route initialization share the filter request");
+    assert.equal(listRequests.length, 1, "filter failure does not block list loading");
+    assert.equal(dialog.inserted.length, 0);
+    assert.deepEqual(controller.feedback, [false], "filter failure is reported visibly");
+
+    match();
+    await setImmediate();
+    assertCompleteFilters(fixture);
+    assert.ok(component.getModel("filters"));
+    const selected = dialog.inserted[0].items[0];
+    selected.selected = true;
+    match();
+    await controller.onFilterButtonPress({});
+    await setImmediate();
+    assertCompleteFilters(fixture);
+    assert.equal(dialog.inserted[0].items[0], selected, "successful retries are cached without replacing selections");
+    assert.equal(selected.selected, true);
+    assert.equal(dialog.opens, 1);
+    assert.equal(loads, 2);
+    assert.equal(requests.filter((url) => url === "/api/active_regatta").length, 1);
+    assert.equal(fixture.fragments(), 1);
+    assert.equal(listRequests.length, 3);
+  });
+
+  test(`${name} shares pending category initialization across route entries and the filter button`, async () => {
+    let resolve;
+    const pending = new Promise((done) => {
+      resolve = done;
+    });
+    const fixture = filterFixture(name, { filtersLoader: () => pending });
+    fixture.match();
+    fixture.match();
+    const press = fixture.controller.onFilterButtonPress({});
+    await setImmediate();
+    assert.equal(fixture.listRequests.length, 2);
+    assert.equal(fixture.dialog.opens, 0, "do not open an incomplete dialog while categories are pending");
+    assert.equal(fixture.dialog.inserted.length, 0);
+    resolve(filterOptions);
+    await press;
+    await setImmediate();
+    assertCompleteFilters(fixture);
+    assert.equal(fixture.dialog.opens, 1);
+    assert.equal(fixture.requests.length, 2, "one regatta request and one filter request");
+    assert.equal(fixture.fragments(), 1);
+  });
+
+  test(`${name} retries fragment initialization without refetching filters or duplicating categories`, async () => {
+    const fixture = filterFixture(name, {
+      fragmentLoader: (dialog, attempt) => {
+        if (attempt === 1) throw new Error("Synthetic fragment failure");
+        return dialog;
+      }
+    });
+    fixture.match();
+    await setImmediate();
+    assert.equal(fixture.dialog.inserted.length, 0);
+    assert.deepEqual(fixture.controller.feedback, [false]);
+    fixture.match();
+    await setImmediate();
+    assertCompleteFilters(fixture);
+    await fixture.controller.onFilterButtonPress({});
+    assertCompleteFilters(fixture);
+    assert.equal(fixture.fragments(), 2);
+    assert.equal(fixture.requests.length, 2);
+  });
+
+  test(`${name} filter button reports loading failure and can recover without another route match`, async () => {
+    let loads = 0;
+    const fixture = filterFixture(name, {
+      filtersLoader: () => {
+        if (++loads === 1) throw new Error("Synthetic filter failure");
+        return filterOptions;
+      }
+    });
+    await fixture.controller.onFilterButtonPress({});
+    assert.equal(fixture.dialog.opens, 0);
+    assert.deepEqual(fixture.controller.feedback, [false]);
+    await fixture.controller.onFilterButtonPress({});
+    assertCompleteFilters(fixture);
+    assert.equal(fixture.dialog.opens, 1);
+    assert.equal(loads, 2);
+    assert.equal(fixture.listRequests.length, 0);
+  });
+
+  test(`${name} does not repeatedly initialize absent or single-choice filter categories`, async () => {
+    for (const options of [
+      {},
+      Object.fromEntries(Object.keys(filterOptions).map((key) => [key, []])),
+      Object.fromEntries(Object.entries(filterOptions).map(([key, choices]) => [key, choices.slice(0, 1)]))
+    ]) {
+      const fixture = filterFixture(name, { filtersLoader: () => options });
+      fixture.match();
+      await setImmediate();
+      const initialized = fixture.controller.filterDialogPromise;
+      fixture.match();
+      await fixture.controller.onFilterButtonPress({});
+      assert.equal(fixture.controller.filterDialogPromise, initialized);
+      assert.equal(fixture.dialog.inserted.length, 0);
+      assert.deepEqual(fixture.dialog.items, fixture.staticItems);
+      assert.equal(fixture.requests.length, 2);
+      assert.equal(fixture.fragments(), 1);
+    }
+  });
+}
 
 test("heat route arguments are consumed synchronously, before a pooled event is cleared", async () => {
   const controller = new (loadController("HeatDetails"))();
@@ -1591,7 +3738,7 @@ test("ready-heat updates expose all choices without expanding the other timekeep
     assert.equal(model.getData().slice(0, model.iSizeLimit).length, count);
     assert.equal(model.iSizeLimit, Math.max(1, count));
     if (count) assert.equal(model.getData().slice(0, model.iSizeLimit).at(-1).number, count);
-    for (const name of ["timestrip", "aquariusHeats", "bibs"]) {
+    for (const name of ["timestrip", "aquariusHeats"]) {
       assert.equal(controller.models.get(name).iSizeLimit, 100, `${name} must keep its own limit`);
     }
   }
@@ -1842,6 +3989,8 @@ test("subclass helpers and table hooks are protected, while component APIs stay 
     "showDataUpdatedMessage",
     "showInfoMessageToast",
     "showErrorMessageToast",
+    "showSuccessMessageToast",
+    "refreshWithFeedback",
     "runAsync",
     "getContentDensityClass",
     "getEventBus",
@@ -1875,7 +4024,7 @@ test("subclass helpers and table hooks are protected, while component APIs stay 
   ]) {
     assert.equal(visibility(member(table, name)), "protected", name);
   }
-  for (const name of ["AthletesTable", "ClubsTable", "HeatsTable", "RacesTable", "Timekeeping"]) {
+  for (const name of ["AthletesTable", "ClubsTable", "HeatsTable", "RacesTable"]) {
     assert.equal(visibility(member(byModule.get(name), "onItemChanged")), "protected", name);
   }
   for (const name of ["getActiveRegatta", "getFilters", "getContentDensityClass", "getResourceBundle", "init"]) {

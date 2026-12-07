@@ -68,18 +68,7 @@ export default class Formatter {
    * @returns Local date/time text, or an empty string for missing input; malformed dates are not validated.
    */
   static dateTime(dateTime?: string): string {
-    if (!dateTime) {
-      return "";
-    }
-
-    const date = new Date(dateTime);
-    const day = date.getDate().toString().padStart(2, "0");
-    const month = (date.getMonth() + 1).toString().padStart(2, "0");
-    const year = date.getFullYear();
-    const hours = date.getHours().toString().padStart(2, "0");
-    const minutes = date.getMinutes().toString().padStart(2, "0");
-
-    return `${day}.${month}.${year} ${hours}:${minutes}`;
+    return dateTime ? Formatter.localDateTimeLabel(new Date(dateTime)) : "";
   }
 
   /**
@@ -95,15 +84,10 @@ export default class Formatter {
     }
 
     const date = new Date(timestamp);
-    const day = date.getDate().toString().padStart(2, "0");
-    const month = (date.getMonth() + 1).toString().padStart(2, "0");
-    const year = date.getFullYear();
-    const hours = date.getHours().toString().padStart(2, "0");
-    const minutes = date.getMinutes().toString().padStart(2, "0");
     const seconds = date.getSeconds().toString().padStart(2, "0");
     const milliseconds = date.getMilliseconds().toString().padStart(3, "0");
 
-    return `${day}.${month}.${year} ${hours}:${minutes}:${seconds}.${milliseconds}`;
+    return `${Formatter.localDateTimeLabel(date)}:${seconds}.${milliseconds}`;
   }
 
   // -----------------
@@ -580,6 +564,16 @@ export default class Formatter {
   // Private helper methods
   // -----------------
 
+  /** Formats shared local date/time components without parsing the input a second time. */
+  private static localDateTimeLabel(date: Date): string {
+    const day = date.getDate().toString().padStart(2, "0");
+    const month = (date.getMonth() + 1).toString().padStart(2, "0");
+    const year = date.getFullYear();
+    const hours = date.getHours().toString().padStart(2, "0");
+    const minutes = date.getMinutes().toString().padStart(2, "0");
+    return `${day}.${month}.${year} ${hours}:${minutes}`;
+  }
+
   /**
    * Maps a group value number to its corresponding label.
    *
@@ -587,32 +581,8 @@ export default class Formatter {
    * @returns The localized age-class prefix followed by the unchanged group code, or empty text for an unknown value.
    */
   private static groupValueLabel(groupValue: number): string {
-    const prefix: string = `${Formatter.i18n("common.ageClassAbbr")} `;
-
-    switch (groupValue) {
-      case GroupValue.A:
-        return `${prefix}A`;
-      case GroupValue.B:
-        return `${prefix}B`;
-      case GroupValue.C:
-        return `${prefix}C`;
-      case GroupValue.D:
-        return `${prefix}D`;
-      case GroupValue.E:
-        return `${prefix}E`;
-      case GroupValue.F:
-        return `${prefix}F`;
-      case GroupValue.G:
-        return `${prefix}G`;
-      case GroupValue.H:
-        return `${prefix}H`;
-      case GroupValue.I:
-        return `${prefix}I`;
-      case GroupValue.J:
-        return `${prefix}J`;
-      default:
-        return "";
-    }
+    const label = typeof groupValue === "number" ? GroupValue[groupValue] : undefined;
+    return label ? `${Formatter.i18n("common.ageClassAbbr")} ${label}` : "";
   }
 
   /**

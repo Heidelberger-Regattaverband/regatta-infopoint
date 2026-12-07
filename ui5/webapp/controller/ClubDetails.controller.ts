@@ -1,19 +1,17 @@
-import Button, { Button$PressEvent } from "sap/m/Button";
+import { Button$PressEvent } from "sap/m/Button";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
-import ListItemBase from "sap/m/ListItemBase";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Table from "sap/m/Table";
 import { Route$PatternMatchedEvent } from "sap/ui/core/routing/Route";
-import Context from "sap/ui/model/Context";
 import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import ListBinding from "sap/ui/model/ListBinding";
 import Formatter from "../model/Formatter";
+import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData } from "../model/Types";
+import { NavigationData, type EntryRow, type Regatta } from "../model/Types";
 import BaseController from "./Base.controller";
-import RacesTableController from "./RacesTable.controller";
 
 /**
  * Displays a club and its entries, with links to club athletes, location, and race details.
@@ -64,19 +62,17 @@ export default class ClubDetailsController extends BaseController {
    * @param oEvent - Selection event whose list item is bound to a club race entry.
    */
   onSelectionChange(oEvent: ListBase$SelectionChangeEvent): void {
-    const selectedItem: ListItemBase | undefined = oEvent.getParameter("listItem");
-    if (selectedItem) {
-      const bindingCtx: Context | null | undefined = selectedItem.getBindingContext(
-        ClubDetailsController.ENTRIES_MODEL
-      );
-      const entry: any = bindingCtx?.getModel().getProperty(bindingCtx.getPath());
-      super.getComponentJSONModel(RacesTableController.RACE_MODEL).setData(entry.race);
-
-      const navData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: Routes.ClubDetails };
-      super.getComponentJSONModel(RacesTableController.RACE_NAV_MODEL).setData(navData);
-
-      super.navToRaceDetails(entry.race.id);
+    const entry = oEvent
+      .getParameter("listItem")
+      ?.getBindingContext(ClubDetailsController.ENTRIES_MODEL)
+      ?.getObject() as EntryRow | undefined;
+    if (!entry?.race) {
+      return;
     }
+    super.getComponentJSONModel(ModelNames.Race).setData(entry.race);
+    const navData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: Routes.ClubDetails };
+    super.getComponentJSONModel(ModelNames.RaceNavigation).setData(navData);
+    super.navToRaceDetails(entry.race.id);
   }
 
   /**
@@ -86,17 +82,14 @@ export default class ClubDetailsController extends BaseController {
    * @returns A promise resolving after loading, feedback, and button restoration, including handled failures.
    */
   async onRefreshButtonPress(event: Button$PressEvent): Promise<void> {
-    const source: Button = event.getSource();
-    source.setEnabled(false);
-    try {
-      const succeeded: [boolean, boolean] = await this.loadData();
-      super.showDataUpdatedMessage(succeeded[0] && succeeded[1]);
-    } catch (error) {
-      console.error("Failed to refresh club details:", error);
-      super.showDataUpdatedMessage(false);
-    } finally {
-      source.setEnabled(true);
-    }
+    await super.refreshWithFeedback(
+      event.getSource(),
+      async () => {
+        const [entries, club] = await this.loadData();
+        return entries && club;
+      },
+      "Failed to refresh club details:"
+    );
   }
 
   /**
@@ -164,7 +157,7 @@ export default class ClubDetailsController extends BaseController {
    * @returns Update results in `[entries, club]` order.
    */
   private async loadData(): Promise<[boolean, boolean]> {
-    const regatta: any = await super.getActiveRegatta();
+    const regatta: Regatta = await super.getActiveRegatta();
 
     const clubUrl: string = `/api/regattas/${regatta.id}/clubs/${this.clubId}`;
     const entriesUrl: string = `/api/regattas/${regatta.id}/clubs/${this.clubId}/entries`;
