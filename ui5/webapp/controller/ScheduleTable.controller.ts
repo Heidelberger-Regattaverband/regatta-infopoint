@@ -5,10 +5,11 @@ import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
 import ListBinding from "sap/ui/model/ListBinding";
-import Button, { Button$PressEvent } from "sap/m/Button";
+import { Button$PressEvent } from "sap/m/Button";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
+import type { Regatta } from "../model/Types";
 
 /**
  * Active-regatta schedule table with race-label search and manual refresh.
@@ -56,16 +57,7 @@ export default class ScheduleTableController extends BaseController {
    * @param event - Press event providing the refresh button to disable during loading.
    */
   onRefreshButtonPress(event: Button$PressEvent): void {
-    const source: Button = event.getSource();
-    source.setEnabled(false);
-    super.runAsync(
-      this.loadScheduleModel()
-        .then((succeeded: boolean) => {
-          super.showDataUpdatedMessage(succeeded);
-        })
-        .finally(() => source.setEnabled(true)),
-      "Failed to refresh schedule:"
-    );
+    void super.refreshWithFeedback(event.getSource(), () => this.loadScheduleModel(), "Failed to refresh schedule:");
   }
 
   /**
@@ -92,7 +84,7 @@ export default class ScheduleTableController extends BaseController {
    * @returns Whether the schedule request succeeded; active-regatta loading failures still reject.
    */
   private async loadScheduleModel(): Promise<boolean> {
-    const regatta: any = await super.getActiveRegatta();
+    const regatta: Regatta = await super.getActiveRegatta();
     return await super.updateJSONModel(this.scheduleModel, `/api/regattas/${regatta.id}/schedule`);
   }
 }
