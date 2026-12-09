@@ -1212,7 +1212,7 @@ test("club title athletes button follows the map button and opens the current cl
   assert.match(buttons[0], /press="\.onCityPress"/);
   assert.match(buttons[1], /press="\.onAthletesPress"/);
   assert.match(buttons[1], /tooltip="\{i18n>common\.athletes\}"/);
-  assert.match(buttons[1], /icon="sap-icon:\/\/person-placeholder"/);
+  assert.match(buttons[1], /icon="sap-icon:\/\/group"/);
   assert.match(buttons[1], /type="Transparent"/);
 
   const controller = new (loadController("ClubDetails"))();
