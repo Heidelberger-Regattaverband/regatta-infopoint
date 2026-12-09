@@ -27,11 +27,11 @@
     "@ui5/cli": "^4.1.0",
     "@ui5/linter": "^1.23.10",
     "eslint": "^10.16.0",
-    "eslint-config-prettier": "^10.1.9",
+    "eslint-config-prettier": "^10.2.0",
     "globals": "^17.15.0",
     "prettier": "^3.10.2",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.74.0",
+    "typescript-eslint": "^8.75.0",
     "ui5-tooling-modules": "^3.43.2",
     "ui5-tooling-transpile": "^3.14.1",
     "watch": "^1.0.2"
