@@ -1204,6 +1204,30 @@ test("detail navigation tooltips bind localized texts without changing navigatio
   }
 });
 
+test("club title athletes button follows the map button and opens the current club's athletes", async () => {
+  const source = readFileSync(new URL("../webapp/view/ClubDetails.view.xml", import.meta.url), "utf8");
+  const actions = source.match(/<f:navigationActions>([\s\S]*?)<\/f:navigationActions>/)?.[1];
+  assert.ok(actions);
+  const buttons = Array.from(actions.matchAll(/<Button\b(?:[^>"']|"[^"]*"|'[^']*')*\/>/g), (match) => match[0]);
+  assert.match(buttons[0], /press="\.onCityPress"/);
+  assert.match(buttons[1], /press="\.onAthletesPress"/);
+  assert.match(buttons[1], /tooltip="\{i18n>common\.athletes\}"/);
+  assert.match(buttons[1], /icon="sap-icon:\/\/person-placeholder"/);
+  assert.match(buttons[1], /type="Transparent"/);
+
+  const controller = new (loadController("ClubDetails"))();
+  const navigations = [];
+  controller.component.getRouter = () => ({
+    navTo: (route, params) => navigations.push({ route, params: { ...params } })
+  });
+  controller.loadData = async () => [true, true];
+  for (const clubId of ["7", "47"]) {
+    await controller.onPatternMatched({ getParameter: () => ({ clubId }) });
+    controller.onAthletesPress();
+    assert.deepEqual(navigations.at(-1), { route: Routes.ClubAthletes, params: { clubId } });
+  }
+});
+
 test("notification-dialog labels target their controls and expose the title required state", () => {
   const source = readFileSync(new URL("../webapp/view/Notifications.view.xml", import.meta.url), "utf8");
   const tags = (name) =>

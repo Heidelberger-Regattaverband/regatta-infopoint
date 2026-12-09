@@ -26,6 +26,12 @@
               type="Transparent"
               visible="{=!!${club>/latitude}}"
             />
+            <Button
+              tooltip="{i18n>common.athletes}"
+              icon="sap-icon://group"
+              press=".onAthletesPress"
+              type="Transparent"
+            />
             <Button tooltip="" icon="sap-icon://decline" press=".onNavBack" type="Transparent" />
           </f:navigationActions>
         </f:DynamicPageTitle>
