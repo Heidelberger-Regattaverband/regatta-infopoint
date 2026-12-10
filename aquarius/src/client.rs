@@ -11,7 +11,8 @@ use crate::messages::ResponseListOpenHeats;
 use crate::messages::ResponseStartList;
 use crate::utils;
 use ::db::timekeeper::Timestamp;
-use ::std::io;
+use ::std::io::Error as IoError;
+use ::std::io::ErrorKind as IoErrorKind;
 use ::std::io::Result as IoResult;
 use ::std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use ::std::sync::Arc;
@@ -225,11 +226,18 @@ impl ConnectionState {
     }
 }
 
+/// Connects to a pair of sockets for event and command communication with Aquarius.
+/// # Arguments
+/// * `addresses` - An iterator over socket addresses to try connecting to.
+/// * `timeout` - The connection timeout in milliseconds.
+/// # Returns
+/// * `Ok((Connection, Connection, [TcpStream; 2]))` - If the connections are successfully established.
+/// * `Err(IoResult)` - If all connection attempts fail.
 fn connect_pair(
     addresses: impl IntoIterator<Item = SocketAddr>,
     timeout: u16,
 ) -> IoResult<(Connection, Connection, [TcpStream; 2])> {
-    let mut last_error = io::Error::new(io::ErrorKind::AddrNotAvailable, "Aquarius host has no socket addresses");
+    let mut last_error = IoError::new(IoErrorKind::AddrNotAvailable, "Aquarius host has no socket addresses");
     for address in addresses {
         let result = connect(&address, timeout, None).and_then(|event_connection| {
             connect(&address, timeout, Some(COMMAND_IO_TIMEOUT)).and_then(|command_connection| {
