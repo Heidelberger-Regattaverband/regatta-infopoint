@@ -124,7 +124,7 @@
                 <Text text="{athletes>year}" />
                 <Text text="{athletes>entriesCount}" />
                 <HBox alignItems="Center">
-                  <Image src="{athletes>club/flagUrl}" width="25px" class="sapUiTinyMarginEnd" />
+                  <Image src="{athletes>club/flagUrl}" width="25px" height="25px" class="clubFlag sapUiTinyMarginEnd" />
                   <Text text="{athletes>club/shortName}" />
                 </HBox>
               </cells>

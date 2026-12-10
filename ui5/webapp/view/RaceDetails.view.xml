@@ -184,7 +184,12 @@
                     </VBox>
 
                     <HBox alignItems="Center">
-                      <Image src="{raceEntries>club/flagUrl}" width="25px" class="sapUiTinyMarginEnd" />
+                      <Image
+                        src="{raceEntries>club/flagUrl}"
+                        width="25px"
+                        height="25px"
+                        class="clubFlag sapUiTinyMarginEnd"
+                      />
                       <Text text="{raceEntries>club/shortName}" />
                     </HBox>
                     <Text

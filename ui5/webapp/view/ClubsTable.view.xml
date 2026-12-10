@@ -110,7 +110,7 @@
               <cells>
                 <Text text="{clubs>city}" />
                 <HBox alignItems="Center">
-                  <Image src="{clubs>flagUrl}" width="25px" class="sapUiTinyMarginEnd" />
+                  <Image src="{clubs>flagUrl}" width="25px" height="25px" class="clubFlag sapUiTinyMarginEnd" />
                   <Text text="{=!${device>/system/phone}?${clubs>longName}:${clubs>shortName}}" />
                 </HBox>
                 <Text text="{clubs>abbreviation}" />

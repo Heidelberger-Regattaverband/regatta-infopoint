@@ -2,6 +2,10 @@
   font-weight: bold;
 }
 
+.clubFlag {
+  object-fit: contain;
+}
+
 .infoportal [data-cancelled="true"] .sapMText {
   text-decoration: line-through;
   text-decoration-thickness: 1px;

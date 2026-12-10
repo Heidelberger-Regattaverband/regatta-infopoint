@@ -78,7 +78,7 @@
                 <Text text="{scoring>rank}" />
                 <Text text="{path: 'scoring>points', type: 'Float', formatOptions: {minFractionDigits: 3} }" />
                 <HBox alignItems="Center">
-                  <Image src="{scoring>club/flagUrl}" width="25px" class="sapUiTinyMarginEnd" />
+                  <Image src="{scoring>club/flagUrl}" width="25px" height="25px" class="clubFlag sapUiTinyMarginEnd" />
                   <Text text="{scoring>club/longName}" />
                 </HBox>
                 <Text text="{scoring>club/abbreviation}" />

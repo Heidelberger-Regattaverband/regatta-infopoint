@@ -306,6 +306,7 @@ export default class MapController extends BaseController {
         if (club.flagUrl) {
           const iconClub = icon({
             iconUrl: club.flagUrl,
+            className: "clubFlag",
             iconSize: [25, 25] // size of the icon
           });
           mark.setIcon(iconClub);

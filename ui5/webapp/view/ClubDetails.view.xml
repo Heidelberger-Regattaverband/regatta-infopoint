@@ -14,7 +14,7 @@
         <f:DynamicPageTitle>
           <f:heading>
             <HBox>
-              <Image src="{club>/flagUrl}" height="30px" class="sapUiTinyMarginEnd" />
+              <Image src="{club>/flagUrl}" width="30px" height="30px" class="clubFlag sapUiTinyMarginEnd" />
               <Title text="{=!${device>/system/phone}?${club>/longName}:${club>/shortName}}" wrapping="true" />
             </HBox>
           </f:heading>
@@ -157,7 +157,12 @@
 
                 <HBox alignItems="Center">
                   <items>
-                    <Image src="{entries>club/flagUrl}" width="25px" class="sapUiTinyMarginEnd" />
+                    <Image
+                      src="{entries>club/flagUrl}"
+                      width="25px"
+                      height="25px"
+                      class="clubFlag sapUiTinyMarginEnd"
+                    />
                     <Text text="{entries>club/shortName}" />
                   </items>
                 </HBox>
