@@ -1,6 +1,5 @@
 use crate::utils;
 use ::encoding_rs::WINDOWS_1252;
-use ::std::io;
 use ::std::io::Error as IoError;
 use ::std::io::Result as IoResult;
 use ::std::io::{BufRead, BufReader, BufWriter, ErrorKind, Write};
@@ -35,7 +34,7 @@ impl Connection {
     }
 
     /// Creates a handle that can interrupt I/O without locking the buffered connection.
-    pub(super) fn shutdown_handle(&self) -> io::Result<TcpStream> {
+    pub(super) fn shutdown_handle(&self) -> IoResult<TcpStream> {
         self.stream.try_clone()
     }
 
