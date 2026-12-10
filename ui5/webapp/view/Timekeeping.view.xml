@@ -37,7 +37,7 @@
         />
       </headerContent>
       <content>
-        <IconTabBar>
+        <IconTabBar headerMode="Inline">
           <items>
             <IconTabFilter text="{i18n>common.timestrip}">
               <content>
@@ -46,7 +46,12 @@
                 </ScrollContainer>
               </content>
             </IconTabFilter>
-            <IconTabFilter text="Aquarius">
+            <IconTabFilter
+              text="Aquarius"
+              icon="{= %{aquariusStatus>/connected} === null ? 'sap-icon://question-mark' : %{aquariusStatus>/connected} ? 'sap-icon://connected' : 'sap-icon://disconnected' }"
+              iconColor="{= %{aquariusStatus>/connected} === null ? 'Neutral' : %{aquariusStatus>/connected} ? 'Positive' : 'Negative' }"
+              tooltip="{= %{aquariusStatus>/connected} === null ? ${i18n>timekeeping.aquarius.unknown} : %{aquariusStatus>/connected} ? ${i18n>timekeeping.aquarius.connected} : ${i18n>timekeeping.aquarius.disconnected} }"
+            >
               <content>
                 <ScrollContainer horizontal="false" vertical="true" height="100%" width="100%">
                   <core:Fragment fragmentName="de.regatta_hd.infoportal.view.TimekeepingAquarius" type="XML" />

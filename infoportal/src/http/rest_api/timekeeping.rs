@@ -3,10 +3,10 @@ use crate::http::rest_api::get_user_pool;
 use ::actix::Actor;
 use ::actix::ActorContext;
 use ::actix::ActorFutureExt;
-use ::actix::Addr;
 use ::actix::AsyncContext;
 use ::actix::Handler;
 use ::actix::Message as ActixMessage;
+use ::actix::Recipient;
 use ::actix::StreamHandler;
 use ::actix_identity::Identity;
 use ::actix_web::Error;
@@ -86,6 +86,8 @@ enum TimekeepingCommand {
 #[rtype(result = "()")]
 #[derive(Debug, Serialize)]
 enum ServerEvent {
+    /// Reports the server's connection to Aquarius independently of the WebSocket and heat list
+    AquariusConnectionStatus { connected: bool },
     /// Event to send the current heats open in Aquarius to the client
     AquariusHeats { heats: Vec<AquariusHeat> },
     /// Event to send the current timestrip data to the client
@@ -396,16 +398,20 @@ impl Actor for TimekeepingActor {
         trace!("Timekeeping websocket actor started");
         self.start_heart_beat(ctx);
 
+        // The client connects asynchronously and reports successful connections through AquariusEvent::Client.
+        ctx.address()
+            .do_send(ServerEvent::AquariusConnectionStatus { connected: false });
+
         if let Some(event_receiver) = self.event_receiver.take()
             && let Some(aquarius_client) = self.aquarius_client.clone()
         {
             let heats = self.heats.clone();
-            let address = ctx.address();
-            thread::spawn(move || receive_aquarius_events(event_receiver, aquarius_client, heats, address));
-            ctx.address().do_send(GetTimestrip);
+            let recipient = ctx.address().recipient();
+            thread::spawn(move || receive_aquarius_events(event_receiver, aquarius_client, heats, recipient));
         } else {
             error!("Failed to take event receiver for timekeeping websocket actor");
         }
+        ctx.address().do_send(GetTimestrip);
     }
 
     fn stopped(&mut self, _ctx: &mut Self::Context) {
@@ -435,7 +441,7 @@ fn receive_aquarius_events(
     receiver: Receiver<AquariusEvent>,
     aquarius_client: Arc<AquariusClient>,
     heats: Arc<RwLock<Vec<AquariusHeat>>>,
-    addr: Addr<TimekeepingActor>,
+    recipient: Recipient<ServerEvent>,
 ) {
     while let Ok(event) = receiver.recv() {
         match event {
@@ -450,6 +456,7 @@ fn receive_aquarius_events(
                 }
             }
             AquariusEvent::Client(connected) => {
+                recipient.do_send(ServerEvent::AquariusConnectionStatus { connected });
                 if connected {
                     if let Ok(open_heats) = aquarius_client.read_open_heats() {
                         let mut heats_lock = heats.write().unwrap();
@@ -463,17 +470,181 @@ fn receive_aquarius_events(
                 }
             }
         }
-        addr.do_send(ServerEvent::AquariusHeats {
+        recipient.do_send(ServerEvent::AquariusHeats {
             heats: heats.read().unwrap().clone(),
         });
     }
+    recipient.do_send(ServerEvent::AquariusConnectionStatus { connected: false });
+    recipient.do_send(ServerEvent::AquariusHeats { heats: Vec::new() });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ServerEvent, TimekeepingCommand};
+    use super::{ServerEvent, TimekeepingCommand, receive_aquarius_events};
+    use actix::{Actor, Context, Handler, Recipient};
+    use aquarius::client::AquariusClient;
     use chrono::{DateTime, Utc};
     use serde_json::json;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, RwLock, mpsc};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
+
+    struct EventCollector(mpsc::Sender<ServerEvent>);
+
+    impl Actor for EventCollector {
+        type Context = Context<Self>;
+    }
+
+    impl Handler<ServerEvent> for EventCollector {
+        type Result = ();
+
+        fn handle(&mut self, event: ServerEvent, _ctx: &mut Self::Context) {
+            let _ = self.0.send(event);
+        }
+    }
+
+    async fn with_event_collector(
+        check: impl FnOnce(Recipient<ServerEvent>, mpsc::Receiver<ServerEvent>) + Send + 'static,
+    ) {
+        let (events, updates) = mpsc::channel();
+        let recipient = EventCollector(events).start().recipient();
+        // Keep the Actix runtime available while the loopback test waits for TCP and channel events.
+        tokio::task::spawn_blocking(move || check(recipient, updates))
+            .await
+            .unwrap();
+    }
+
+    fn start_forwarder(
+        host: &str,
+        port: u16,
+        recipient: Recipient<ServerEvent>,
+    ) -> (Arc<AquariusClient>, thread::JoinHandle<()>) {
+        let (sender, receiver) = mpsc::channel();
+        let client = Arc::new(AquariusClient::new(host, port, 100, sender).unwrap());
+        let worker_client = client.clone();
+        let worker = thread::spawn(move || {
+            receive_aquarius_events(receiver, worker_client, Arc::new(RwLock::new(Vec::new())), recipient);
+        });
+        (client, worker)
+    }
+
+    fn next_connection_status(receiver: &mpsc::Receiver<ServerEvent>) -> Result<bool, mpsc::RecvTimeoutError> {
+        let deadline = Instant::now() + EVENT_TIMEOUT;
+        loop {
+            match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()))? {
+                ServerEvent::AquariusConnectionStatus { connected } => return Ok(connected),
+                _ => continue,
+            }
+        }
+    }
+
+    #[actix_web::test]
+    async fn late_aquarius_startup_updates_the_existing_receiver_for_a_multi_address_host() {
+        with_event_collector(|recipient, updates| {
+            let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = reserved.local_addr().unwrap();
+            drop(reserved);
+
+            // localhost resolves to IPv6 and IPv4, but this Aquarius server listens only on IPv4.
+            recipient.do_send(ServerEvent::AquariusConnectionStatus { connected: false });
+            let (client, worker) = start_forwarder("localhost", address.port(), recipient);
+            assert!(!next_connection_status(&updates).unwrap());
+            assert!(matches!(
+                updates.recv_timeout(Duration::from_millis(200)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ));
+
+            // Start Aquarius after the view's event receiver is already running, without replacing it.
+            let listener = TcpListener::bind(address).unwrap();
+            let status = next_connection_status(&updates);
+            if status == Ok(true) {
+                let (event_socket, _) = listener.accept().unwrap();
+                let (command_socket, _) = listener.accept().unwrap();
+                drop(event_socket);
+                drop(command_socket);
+            }
+            drop(listener);
+            client.shutdown();
+            worker.join().unwrap();
+            assert!(
+                status.unwrap(),
+                "late startup must connect using any reachable address of the host"
+            );
+        })
+        .await;
+    }
+
+    #[actix_web::test]
+    async fn stalled_heat_request_does_not_block_automatic_disconnection_status() {
+        with_event_collector(|recipient, updates| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let (client, worker) = start_forwarder("127.0.0.1", address.port(), recipient);
+            let (event_socket, _) = listener.accept().unwrap();
+            let (command_socket, _) = listener.accept().unwrap();
+            command_socket.set_read_timeout(Some(EVENT_TIMEOUT)).unwrap();
+            let mut command = BufReader::new(command_socket);
+            assert!(next_connection_status(&updates).unwrap());
+            let mut request = String::new();
+            command.read_line(&mut request).unwrap();
+            assert_eq!(request.trim(), "?OPEN");
+
+            // Aquarius closes the push connection but never completes the outstanding command response.
+            drop(event_socket);
+            drop(listener);
+            let status = next_connection_status(&updates);
+
+            // Release even a broken implementation before reporting the regression failure.
+            drop(command);
+            client.shutdown();
+            worker.join().unwrap();
+            assert!(!status.unwrap());
+        })
+        .await;
+    }
+
+    #[actix_web::test]
+    async fn connection_changes_are_forwarded_without_replacing_the_event_receiver() {
+        with_event_collector(|recipient, updates| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let (client, worker) = start_forwarder("127.0.0.1", address.port(), recipient);
+            for attempt in 0..2 {
+                let (event_socket, _) = listener.accept().unwrap();
+                let (command_socket, _) = listener.accept().unwrap();
+                command_socket.set_read_timeout(Some(EVENT_TIMEOUT)).unwrap();
+                let mut command = BufReader::new(command_socket);
+                assert!(next_connection_status(&updates).unwrap());
+                let mut request = String::new();
+                command.read_line(&mut request).unwrap();
+                assert_eq!(request.trim(), "?OPEN");
+                command.get_mut().write_all(b"\r\n").unwrap();
+                drop(event_socket);
+                drop(command);
+                if attempt == 0 {
+                    assert!(!next_connection_status(&updates).unwrap());
+                }
+            }
+            drop(listener);
+            client.shutdown();
+            worker.join().unwrap();
+        })
+        .await;
+    }
+
+    #[test]
+    fn aquarius_connection_status_matches_the_client_contract() {
+        for connected in [false, true] {
+            assert_eq!(
+                serde_json::to_value(ServerEvent::AquariusConnectionStatus { connected }).unwrap(),
+                json!({ "AquariusConnectionStatus": { "connected": connected } })
+            );
+        }
+    }
 
     #[test]
     fn deletion_acknowledgement_matches_the_client_contract() {

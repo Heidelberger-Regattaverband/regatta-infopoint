@@ -12,7 +12,7 @@ use crate::messages::ResponseStartList;
 use crate::utils;
 use ::db::timekeeper::Timestamp;
 use ::std::io;
-use ::std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
+use ::std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use ::std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering::Relaxed},
@@ -21,6 +21,9 @@ use ::std::sync::{
 use ::std::thread::{self, JoinHandle};
 use ::std::time::{Duration, Instant};
 use ::tracing::{debug, error, info, trace, warn};
+
+// Bound command responses without treating a quiet push connection as disconnected.
+const COMMAND_IO_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A client to connect to the Aquarius application.
 pub struct AquariusClient {
@@ -32,7 +35,7 @@ pub struct AquariusClient {
 }
 
 impl AquariusClient {
-    /// Creates a new `AquariusClient` and connects it to the Aquarius application.
+    /// Creates a new `AquariusClient` and connects asynchronously, retrying DNS and TCP failures.
     /// # Arguments
     /// * `host` - The host to connect to.
     /// * `port` - The port to connect to.
@@ -41,17 +44,13 @@ impl AquariusClient {
     /// # Returns
     /// A client to communicate with Aquarius application.
     /// # Errors
-    /// If the client could not be created.
+    /// If the reconnect watchdog thread could not be started.
     pub fn new(host: &str, port: u16, timeout: u16, sender: Sender<AquariusEvent>) -> Result<Self, AquariusErr> {
-        let mut addrs_iter = format!("{host}:{port}").to_socket_addrs()?;
-        let address = addrs_iter
-            .next()
-            .unwrap_or_else(|| SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port));
         let client = AquariusClient {
             connection: Arc::new(Mutex::new(None)),
             shutdown: Arc::new(AtomicBool::new(false)),
         };
-        client.start_watch_dog(address, timeout, sender);
+        client.start_watch_dog(host.to_owned(), port, timeout, sender)?;
         Ok(client)
     }
 
@@ -92,38 +91,42 @@ impl AquariusClient {
     /// Starts a thread to watch the thread that receives events from Aquarius.
     /// # Returns
     /// A handle to the thread that watches the thread that receives events from Aquarius.
-    fn start_watch_dog(&self, address: SocketAddr, timeout: u16, sender: Sender<AquariusEvent>) -> JoinHandle<()> {
+    fn start_watch_dog(
+        &self,
+        host: String,
+        port: u16,
+        timeout: u16,
+        sender: Sender<AquariusEvent>,
+    ) -> io::Result<JoinHandle<()>> {
         let connection_mutex = self.connection.clone();
         let shutdown = self.shutdown.clone();
 
         // Spawn a thread to watch the thread that receives events from Aquarius
-        let watch_dog: JoinHandle<()> = thread::spawn(move || {
+        thread::Builder::new().spawn(move || {
             // The interval to retry connecting to Aquarius in case of a failure
             let repeat_interval = Duration::from_millis(timeout as u64);
 
             // Loop until the client is shut down
             while !shutdown.load(Relaxed) {
                 let start = Instant::now();
-                // create a new connection to Aquarius
-                match connect(&address, timeout) {
-                    Ok(connection) => {
-                        // Spawn a thread to receive events from Aquarius
-                        let event_thread_handle = spawn_event_thread(shutdown.clone(), connection, sender.clone());
-                        match connect(&address, timeout) {
-                            Ok(connection) => {
-                                *connection_mutex.lock().unwrap() = Some(connection);
-                                send_connection_status(&sender, true);
-                                // Wait for the thread to finish
-                                let _ = event_thread_handle.join().is_ok();
-                            }
-                            Err(err) => warn!(%err, "Error connecting to Aquarius:"),
-                        }
+                // Resolve again on retries and try all addresses, not just a stale or unreachable first result.
+                match (host.as_str(), port)
+                    .to_socket_addrs()
+                    .and_then(|addresses| connect_pair(addresses, timeout))
+                {
+                    Ok((event_connection, command_connection)) => {
+                        *connection_mutex.lock().unwrap() = Some(command_connection);
+                        send_connection_status(&sender, true);
+                        // Start receiving only after both sockets are established; failed attempts own no threads.
+                        let event_thread_handle =
+                            spawn_event_thread(shutdown.clone(), event_connection, sender.clone());
+                        let _ = event_thread_handle.join();
                     }
                     Err(err) => trace!(%err, "Error connecting to Aquarius:"),
                 }
-                let mut previous_connection = connection_mutex.lock().unwrap();
+                let previous_connection = connection_mutex.lock().unwrap().take();
                 if previous_connection.is_some() {
-                    *previous_connection = None;
+                    drop(previous_connection);
                     send_connection_status(&sender, false);
                     info!("Disconnected from Aquarius");
                 }
@@ -134,9 +137,7 @@ impl AquariusClient {
                 }
             } // end while
             debug!("Stopped watch dog thread.");
-        });
-
-        watch_dog
+        })
     }
 
     /// Closes the connection to Aquarius and stops the watch dog thread.
@@ -172,10 +173,30 @@ impl AquariusClient {
     }
 }
 
-fn connect(addr: &SocketAddr, timeout: u16) -> io::Result<Connection> {
+fn connect_pair(addresses: impl IntoIterator<Item = SocketAddr>, timeout: u16) -> io::Result<(Connection, Connection)> {
+    let mut last_error = io::Error::new(io::ErrorKind::AddrNotAvailable, "Aquarius host has no socket addresses");
+    for address in addresses {
+        let result = connect(&address, timeout, None).and_then(|event_connection| {
+            connect(&address, timeout, Some(COMMAND_IO_TIMEOUT))
+                .map(|command_connection| (event_connection, command_connection))
+        });
+        match result {
+            Ok(connections) => return Ok(connections),
+            Err(err) => {
+                trace!(%address, %err, "Failed to connect to Aquarius address");
+                last_error = err;
+            }
+        }
+    }
+    Err(last_error)
+}
+
+fn connect(addr: &SocketAddr, timeout: u16, io_timeout: Option<Duration>) -> io::Result<Connection> {
     trace!(%addr, timeout, "Connecting to:");
     let stream = TcpStream::connect_timeout(addr, Duration::from_millis(timeout as u64))?;
     stream.set_nodelay(true)?;
+    stream.set_read_timeout(io_timeout)?;
+    stream.set_write_timeout(io_timeout)?;
     trace!(%addr, "Connected to:");
     Connection::new(stream)
 }
@@ -244,6 +265,68 @@ mod tests {
     const TEST_MESSAGE: &str = "Hello World!";
     const EXIT_COMMAND: &str = "exit";
     const MESSAGE_END: &str = "\r\n";
+
+    #[test]
+    fn connect_pair_tries_remaining_addresses_after_an_unreachable_address() {
+        let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
+        let unreachable = reserved.local_addr().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let reachable = listener.local_addr().unwrap();
+        drop(reserved);
+
+        let (event_connection, command_connection) = connect_pair([unreachable, reachable], 100).unwrap();
+        let (_event_socket, _) = listener.accept().unwrap();
+        let (_command_socket, _) = listener.accept().unwrap();
+        drop(event_connection);
+        drop(command_connection);
+    }
+
+    #[test]
+    fn watchdog_retries_after_an_initial_connection_failure() {
+        let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = reserved.local_addr().unwrap();
+        drop(reserved);
+
+        let client = AquariusClient {
+            connection: Arc::new(Mutex::new(None)),
+            shutdown: Arc::new(AtomicBool::new(false)),
+        };
+        let (sender, receiver) = mpsc::channel();
+        let watchdog = client
+            .start_watch_dog("localhost".to_owned(), address.port(), 100, sender)
+            .unwrap();
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_millis(200)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        let listener = TcpListener::bind(address).unwrap();
+        let event = receiver.recv_timeout(Duration::from_secs(5));
+        if matches!(event, Ok(AquariusEvent::Client(true))) {
+            let (event_socket, _) = listener.accept().unwrap();
+            let (command_socket, _) = listener.accept().unwrap();
+            drop(event_socket);
+            drop(command_socket);
+        }
+        drop(listener);
+        client.shutdown();
+        watchdog.join().unwrap();
+        assert!(matches!(event.unwrap(), AquariusEvent::Client(true)));
+    }
+
+    #[test]
+    fn dns_failure_does_not_prevent_client_creation_or_stop_the_watchdog() {
+        let (sender, receiver) = mpsc::channel();
+        let client = AquariusClient::new("invalid host", 2048, 100, sender).unwrap();
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_millis(200)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        client.shutdown();
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+    }
 
     fn init_client() -> (AquariusClient, Receiver<AquariusEvent>) {
         let _ = tracing_subscriber::fmt()
