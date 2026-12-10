@@ -26,22 +26,27 @@ use ::tracing::{debug, error, info, trace, warn};
 // Bound command responses without treating a quiet push connection as disconnected.
 const COMMAND_IO_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Shared command and cancellation state. Separate locks allow shutdown to interrupt command I/O.
+#[derive(Default)]
+struct ConnectionState {
+    /// The command connection used to send requests to Aquarius.
+    command: Mutex<Option<Connection>>,
+    /// The socket pair used for communication with Aquarius.
+    sockets: Mutex<Option<[TcpStream; 2]>>,
+    /// The flag indicating whether the client is shutting down.
+    shutdown: AtomicBool,
+}
+
 /// A client to connect to the Aquarius application. It manages the connection, handles events, and provides methods to interact with the application.
 /// This client provides methods to read open heats and send time stamps to the Aquarius application.
 /// It also handles reconnection logic and ensures that commands are sent and received reliably.
 /// It abstracts the low-level connection details and provides a high-level API for interacting with the Aquarius application.
 pub struct AquariusClient {
-    /// The connection to the Aquarius application.
-    connection: Arc<Mutex<Option<Connection>>>,
-
-    /// Independent handles for interrupting both sockets, even during a locked command read.
-    sockets: Arc<Mutex<Option<[TcpStream; 2]>>>,
+    /// Shared command connection, socket shutdown handles, and stop flag.
+    state: Arc<ConnectionState>,
 
     /// Owns the connection/event worker so shutdown can join it.
     watchdog: Mutex<Option<JoinHandle<()>>>,
-
-    /// A flag to indicate if the Aquarius client should shut down.
-    shutdown: Arc<AtomicBool>,
 }
 
 impl AquariusClient {
@@ -57,10 +62,8 @@ impl AquariusClient {
     /// If the reconnect watchdog thread could not be started.
     pub fn new(host: &str, port: u16, timeout: u16, sender: Sender<AquariusEvent>) -> Result<Self, AquariusErr> {
         let client = AquariusClient {
-            connection: Arc::new(Mutex::new(None)),
-            sockets: Arc::new(Mutex::new(None)),
+            state: Arc::new(ConnectionState::default()),
             watchdog: Mutex::new(None),
-            shutdown: Arc::new(AtomicBool::new(false)),
         };
         let watchdog = client.start_watch_dog(host.to_owned(), port, timeout, sender)?;
         *client.watchdog.lock().unwrap() = Some(watchdog);
@@ -105,7 +108,7 @@ impl AquariusClient {
     /// # Arguments
     /// * `host` - The host of the Aquarius server.
     /// * `port` - The port of the Aquarius server.
-    /// * `timeout` - The timeout for connecting to Aquarius.
+    /// * `connection_timeout` - The timeout for connecting to Aquarius.
     /// * `sender` - The channel sender to send Aquarius events to.
     /// # Returns
     /// A handle to the connection/event worker.
@@ -113,45 +116,43 @@ impl AquariusClient {
         &self,
         host: String,
         port: u16,
-        timeout: u16,
+        connection_timeout: u16,
         sender: Sender<AquariusEvent>,
     ) -> IoResult<JoinHandle<()>> {
-        let connection_mutex = self.connection.clone();
-        let shutdown_sockets = self.sockets.clone();
-        let shutdown = self.shutdown.clone();
+        let state = self.state.clone();
 
         thread::Builder::new().spawn(move || {
             // The interval to retry connecting to Aquarius in case of a failure
-            let repeat_interval = Duration::from_millis(timeout as u64);
+            let repeat_interval = Duration::from_millis(connection_timeout as u64);
 
             // Loop until the client is shut down
-            while !shutdown.load(Relaxed) {
+            while !state.shutdown.load(Relaxed) {
                 let start = Instant::now();
                 // Resolve again on retries and try all addresses, not just a stale or unreachable first result.
                 match (host.as_str(), port)
                     .to_socket_addrs()
-                    .and_then(|addresses| connect_pair(addresses, timeout))
+                    .and_then(|addresses| connect_pair(addresses, connection_timeout))
                 {
                     Ok((event_connection, command_connection, sockets)) => {
                         {
-                            let mut handles = shutdown_sockets.lock().unwrap();
+                            let mut handles = state.sockets.lock().unwrap();
                             // Shutdown may have been requested while DNS/TCP setup was in progress.
-                            if shutdown.load(Relaxed) {
+                            if state.shutdown.load(Relaxed) {
                                 break;
                             }
                             *handles = Some(sockets);
                         }
-                        *connection_mutex.lock().unwrap() = Some(command_connection);
+                        *state.command.lock().unwrap() = Some(command_connection);
                         send_connection_status(&sender, true);
-                        let result = receive_events(&shutdown, event_connection, &connection_mutex, &sender);
-                        close_sockets(&shutdown_sockets);
-                        drop(connection_mutex.lock().unwrap().take());
+                        let result = receive_events(event_connection, &state, &sender);
+                        state.close_sockets();
+                        drop(state.command.lock().unwrap().take());
                         send_connection_status(&sender, false);
                         info!("Disconnected from Aquarius");
                         match result {
                             // A dropped consumer cannot receive events from another connection either.
                             Err(AquariusErr::SendError(_)) => break,
-                            Err(err) if !shutdown.load(Relaxed) => warn!(%err, "Aquarius event reader stopped"),
+                            Err(err) if !state.shutdown.load(Relaxed) => warn!(%err, "Aquarius event reader stopped"),
                             _ => {}
                         }
                     }
@@ -169,8 +170,8 @@ impl AquariusClient {
 
     /// Interrupts both sockets and waits for the connection/event worker to stop.
     pub fn shutdown(&self) {
-        self.shutdown.store(true, Relaxed);
-        close_sockets(&self.sockets);
+        self.state.shutdown.store(true, Relaxed);
+        self.state.close_sockets();
         let watchdog = self.watchdog.lock().unwrap().take();
         if let Some(watchdog) = watchdog {
             watchdog.thread().unpark();
@@ -186,26 +187,40 @@ impl AquariusClient {
         Ok(())
     }
 
-    /// Helper method to execute a function with the connection to Aquarius. If the connection is not available, an error is returned.
+    /// Runs one command using this client's connection and socket handles.
     fn with_connection<F, T>(&self, func: F) -> Result<T, AquariusErr>
     where
-        F: Fn(&mut Connection) -> Result<T, AquariusErr>,
+        F: FnOnce(&mut Connection) -> Result<T, AquariusErr>,
     {
-        match self.connection.lock() {
-            Ok(mut guard) => match guard.as_mut() {
-                Some(connection) => func(connection),
-                None => Err(AquariusErr::NotConnectedError()),
-            },
-            Err(_) => Err(AquariusErr::MutexPoisonError()),
-        }
+        self.state.execute_command(func)
     }
 }
 
-fn close_sockets(sockets: &Mutex<Option<[TcpStream; 2]>>) {
-    let sockets = sockets.lock().unwrap().take();
-    if let Some(sockets) = sockets {
-        for socket in sockets {
-            let _ = socket.shutdown(Shutdown::Both);
+impl ConnectionState {
+    /// Runs one serialized command, retiring the socket pair on a transport failure.
+    fn execute_command<F, T>(&self, func: F) -> Result<T, AquariusErr>
+    where
+        F: FnOnce(&mut Connection) -> Result<T, AquariusErr>,
+    {
+        let mut guard = self.command.lock().map_err(|_| AquariusErr::MutexPoisonError())?;
+        let result = match guard.as_mut() {
+            Some(connection) => func(connection),
+            None => Err(AquariusErr::NotConnectedError()),
+        };
+        if matches!(&result, Err(AquariusErr::IoError(_))) {
+            // Retire while holding the command mutex so queued callers cannot use the old stream.
+            self.close_sockets();
+            drop(guard.take());
+        }
+        result
+    }
+
+    fn close_sockets(&self) {
+        let sockets = self.sockets.lock().unwrap().take();
+        if let Some(sockets) = sockets {
+            for socket in sockets {
+                let _ = socket.shutdown(Shutdown::Both);
+            }
         }
     }
 }
@@ -237,7 +252,7 @@ fn connect_pair(
 }
 
 /// Connects to the specified Aquarius address with a given timeout and optional I/O timeout.
-/// Returns a `Connection` if successful, or an `IoResult` error if the connection fails.   
+/// Returns a `Connection` if successful, or an `IoResult` error if the connection fails.
 ///
 /// # Arguments
 /// * `addr` - The socket address of the Aquarius server to connect to.
@@ -265,22 +280,19 @@ fn send_connection_status(sender: &Sender<AquariusEvent>, status: bool) {
 }
 
 fn receive_events(
-    shutdown: &AtomicBool,
-    mut connection: Connection,
-    commands: &Mutex<Option<Connection>>,
+    mut event_connection: Connection,
+    state: &ConnectionState,
     sender: &Sender<AquariusEvent>,
 ) -> Result<(), AquariusErr> {
     debug!("Receiving Aquarius events");
-    while !shutdown.load(Relaxed) {
-        let received = connection.receive_line()?;
+    while !state.shutdown.load(Relaxed) {
+        let received = event_connection.receive_line()?;
         if received.starts_with("!OPEN") {
             match received.parse::<EventHeatChanged>() {
                 Ok(mut event) => {
                     if event.opened {
                         // Keep the push socket event-only and serialize queries with callers' commands.
-                        let mut command = commands.lock().map_err(|_| AquariusErr::MutexPoisonError())?;
-                        let command = command.as_mut().ok_or(AquariusErr::NotConnectedError())?;
-                        AquariusClient::read_start_list(command, &mut event.heat)?;
+                        state.execute_command(|command| AquariusClient::read_start_list(command, &mut event.heat))?;
                     }
                     sender.send(AquariusEvent::HeatListChanged(event))?;
                 }

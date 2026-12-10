@@ -15,7 +15,7 @@ const SHUTDOWN_TEST_TIMEOUT: Duration = Duration::from_secs(2);
 struct ConnectedClient {
     client: Arc<AquariusClient>,
     receiver: Receiver<AquariusEvent>,
-    _listener: TcpListener,
+    listener: TcpListener,
     events: BufReader<TcpStream>,
     commands: BufReader<TcpStream>,
 }
@@ -47,7 +47,7 @@ impl ConnectedClient {
         Self {
             client,
             receiver,
-            _listener: listener,
+            listener,
             events: BufReader::new(events),
             commands: BufReader::new(commands),
         }
@@ -64,6 +64,192 @@ impl ConnectedClient {
         assert_eq!(event_read.unwrap(), 0, "push socket must close");
         assert!(closed, "all event senders must be released");
     }
+
+    fn command_timeout(&self, timeout: Duration) {
+        self.client.state.sockets.lock().unwrap().as_ref().unwrap()[1]
+            .set_read_timeout(Some(timeout))
+            .unwrap();
+    }
+
+    fn accept_reconnection(&self) -> (BufReader<TcpStream>, BufReader<TcpStream>) {
+        assert!(matches!(
+            self.receiver.recv_timeout(SHUTDOWN_TEST_TIMEOUT).unwrap(),
+            AquariusEvent::Client(false)
+        ));
+        assert!(matches!(
+            self.receiver.recv_timeout(SHUTDOWN_TEST_TIMEOUT).unwrap(),
+            AquariusEvent::Client(true)
+        ));
+        let (events, _) = self.listener.accept().unwrap();
+        let (commands, _) = self.listener.accept().unwrap();
+        events.set_read_timeout(Some(SHUTDOWN_TEST_TIMEOUT)).unwrap();
+        commands.set_read_timeout(Some(SHUTDOWN_TEST_TIMEOUT)).unwrap();
+        (BufReader::new(events), BufReader::new(commands))
+    }
+}
+
+fn assert_no_replayed_command(commands: &mut BufReader<TcpStream>) {
+    commands
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let mut request = String::new();
+    let result = commands.read_line(&mut request);
+    commands
+        .get_ref()
+        .set_read_timeout(Some(SHUTDOWN_TEST_TIMEOUT))
+        .unwrap();
+    assert!(request.is_empty(), "no command may be replayed on reconnect");
+    assert!(matches!(result, Err(err) if matches!(err.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)));
+}
+
+#[test]
+fn command_timeout_retires_complete_and_partial_late_replies_before_the_next_query() {
+    for partial in [false, true] {
+        let mut fixture = ConnectedClient::new();
+        fixture.command_timeout(Duration::from_millis(100));
+        let client = fixture.client.clone();
+        let first = thread::spawn(move || client.read_open_heats());
+        let mut request = String::new();
+        fixture.commands.read_line(&mut request).unwrap();
+        assert_eq!(request.trim(), "?OPEN");
+        if partial {
+            fixture.commands.get_mut().write_all(b"10 100 4\r\n").unwrap();
+        }
+        assert!(matches!(first.join().unwrap(), Err(AquariusErr::IoError(_))));
+        let (mut events, mut commands) = fixture.accept_reconnection();
+
+        assert_eq!(fixture.commands.read(&mut [0]).unwrap(), 0);
+        assert_eq!(fixture.events.read(&mut [0]).unwrap(), 0);
+        // A peer may still attempt to finish the old response, but it must never satisfy another query.
+        let _ = fixture.commands.get_mut().write_all(b"\r\n");
+        assert_no_replayed_command(&mut commands);
+
+        let client = fixture.client.clone();
+        let second = thread::spawn(move || client.read_open_heats());
+        request.clear();
+        commands.read_line(&mut request).unwrap();
+        assert_eq!(request.trim(), "?OPEN");
+        commands.get_mut().write_all(b"20 200 4\r\n\r\n").unwrap();
+        request.clear();
+        commands.read_line(&mut request).unwrap();
+        assert_eq!(request.trim(), "?STARTLIST id=200");
+        commands.get_mut().write_all(b"1 7 0 'Current Club'\r\n\r\n").unwrap();
+        let heats = second.join().unwrap().unwrap();
+        assert_eq!(heats.len(), 1);
+        assert_eq!(heats[0].id, 200);
+        assert_eq!(heats[0].boats.as_ref().unwrap()[0].bib, 7);
+        fixture.client.shutdown();
+        assert_eq!(events.read(&mut [0]).unwrap(), 0);
+        assert_eq!(commands.read(&mut [0]).unwrap(), 0);
+        // The late write can reset the retired socket; its closure was already verified above.
+        let closed = channel_closed(&fixture.receiver);
+        drop(fixture);
+        assert!(closed);
+    }
+}
+
+#[test]
+fn command_only_eof_reconnects_while_the_push_socket_is_idle() {
+    let mut fixture = ConnectedClient::new();
+    fixture.commands.get_ref().shutdown(Shutdown::Both).unwrap();
+    assert!(matches!(fixture.client.read_open_heats(), Err(AquariusErr::IoError(_))));
+    let (mut events, mut commands) = fixture.accept_reconnection();
+    assert_eq!(fixture.events.read(&mut [0]).unwrap(), 0);
+    assert_no_replayed_command(&mut commands);
+    let client = fixture.client.clone();
+    let query = thread::spawn(move || client.read_open_heats());
+    let mut request = String::new();
+    commands.read_line(&mut request).unwrap();
+    assert_eq!(request.trim(), "?OPEN");
+    commands.get_mut().write_all(b"\r\n").unwrap();
+    assert!(query.join().unwrap().unwrap().is_empty());
+    fixture.client.shutdown();
+    assert_eq!(events.read(&mut [0]).unwrap(), 0);
+    assert_eq!(commands.read(&mut [0]).unwrap(), 0);
+    fixture.assert_stopped();
+}
+
+#[test]
+fn a_queued_caller_cannot_send_on_the_connection_after_a_transport_failure() {
+    let fixture = ConnectedClient::new();
+    fixture.command_timeout(Duration::from_millis(300));
+    let ConnectedClient {
+        client,
+        receiver,
+        listener,
+        mut events,
+        mut commands,
+    } = fixture;
+    let first_client = client.clone();
+    let first = thread::spawn(move || first_client.read_open_heats());
+    let mut request = String::new();
+    commands.read_line(&mut request).unwrap();
+    assert_eq!(request.trim(), "?OPEN");
+    // Prevent a new connection from being published before the queued caller acquires the mutex.
+    drop(listener);
+    let queued_client = client.clone();
+    let queued = thread::spawn(move || queued_client.read_open_heats());
+    assert_no_replayed_command(&mut commands);
+    let first_result = first.join().unwrap();
+    let queued_result = queued.join().unwrap();
+    let command_read = commands.read(&mut [0]);
+    let event_read = events.read(&mut [0]);
+    client.shutdown();
+    assert!(matches!(first_result, Err(AquariusErr::IoError(_))));
+    assert!(matches!(queued_result, Err(AquariusErr::NotConnectedError())));
+    assert_eq!(command_read.unwrap(), 0);
+    assert_eq!(event_read.unwrap(), 0);
+    assert!(channel_closed(&receiver));
+}
+
+#[test]
+fn an_accepted_write_with_an_io_failure_is_not_replayed_on_reconnect() {
+    use std::sync::atomic::AtomicUsize;
+
+    let mut fixture = ConnectedClient::new();
+    let calls = AtomicUsize::new(0);
+    let result: Result<(), AquariusErr> = fixture.client.with_connection(|connection| {
+        calls.fetch_add(1, Relaxed);
+        connection.write("TIME time=10:00:00.000 comp=10 split=0\n")?;
+        // Simulate uncertain transport failure after the peer has accepted a timestamp command.
+        Err(io::Error::new(io::ErrorKind::TimedOut, "uncertain write outcome").into())
+    });
+    assert!(matches!(result, Err(AquariusErr::IoError(_))));
+    let mut request = String::new();
+    fixture.commands.read_line(&mut request).unwrap();
+    assert_eq!(request.trim(), "TIME time=10:00:00.000 comp=10 split=0");
+    let (mut events, mut commands) = fixture.accept_reconnection();
+    assert_no_replayed_command(&mut commands);
+    assert_eq!(calls.load(Relaxed), 1);
+    fixture.client.shutdown();
+    assert_eq!(events.read(&mut [0]).unwrap(), 0);
+    assert_eq!(commands.read(&mut [0]).unwrap(), 0);
+    fixture.assert_stopped();
+}
+
+#[test]
+fn a_parse_error_after_a_complete_reply_keeps_the_command_stream_usable() {
+    let mut fixture = ConnectedClient::new();
+    let client = fixture.client.clone();
+    let first = thread::spawn(move || client.read_open_heats());
+    let mut request = String::new();
+    fixture.commands.read_line(&mut request).unwrap();
+    fixture.commands.get_mut().write_all(b"invalid heat\r\n\r\n").unwrap();
+    assert!(matches!(first.join().unwrap(), Err(AquariusErr::InvalidMessage(_))));
+    assert!(matches!(
+        fixture.receiver.recv_timeout(Duration::from_millis(100)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    let client = fixture.client.clone();
+    let second = thread::spawn(move || client.read_open_heats());
+    request.clear();
+    fixture.commands.read_line(&mut request).unwrap();
+    assert_eq!(request.trim(), "?OPEN");
+    fixture.commands.get_mut().write_all(b"\r\n").unwrap();
+    assert!(second.join().unwrap().unwrap().is_empty());
+    fixture.client.shutdown();
+    fixture.assert_stopped();
 }
 
 fn channel_closed(receiver: &Receiver<AquariusEvent>) -> bool {
@@ -278,7 +464,7 @@ fn dropping_the_client_closes_both_sockets_and_the_event_channel() {
     let ConnectedClient {
         client,
         receiver,
-        _listener,
+        listener: _listener,
         mut events,
         mut commands,
     } = fixture;
@@ -301,6 +487,7 @@ fn shutdown_during_connection_setup_leaves_no_live_sockets() {
         loop {
             match listener.accept() {
                 Ok((mut socket, _)) => {
+                    socket.set_nonblocking(false).unwrap();
                     socket.set_read_timeout(Some(SHUTDOWN_TEST_TIMEOUT)).unwrap();
                     assert_eq!(socket.read(&mut [0]).unwrap(), 0);
                 }
@@ -316,7 +503,7 @@ fn closed_event_consumer_stops_the_worker_without_panicking() {
     let ConnectedClient {
         client,
         receiver,
-        _listener,
+        listener: _listener,
         mut events,
         mut commands,
     } = ConnectedClient::new();
@@ -426,14 +613,14 @@ fn start_test_server() -> SocketAddr {
 fn test_client_connection() {
     let (client, receiver) = init_client();
     receiver.recv().unwrap(); // wait until connected
-    assert!(client.connection.lock().unwrap().is_some());
+    assert!(client.state.command.lock().unwrap().is_some());
 }
 
 #[test]
 fn test_client_write() {
     let (client, receiver) = init_client();
     receiver.recv().unwrap(); // wait until connected
-    let mut binding = client.connection.lock().unwrap();
+    let mut binding = client.state.command.lock().unwrap();
     let connection = binding.as_mut().unwrap();
     let result = connection.write(TEST_MESSAGE);
     assert!(result.is_ok());
@@ -445,7 +632,7 @@ fn test_client_write() {
 fn test_client_receive_line() {
     let (client, receiver) = init_client();
     receiver.recv().unwrap(); // wait until connected
-    let mut binding = client.connection.lock().unwrap();
+    let mut binding = client.state.command.lock().unwrap();
     let connection = binding.as_mut().unwrap();
     connection.write(TEST_MESSAGE).unwrap();
     connection.write(MESSAGE_END).unwrap();
@@ -461,7 +648,7 @@ fn test_client_receive_line() {
 fn test_client_receive_all() {
     let (client, receiver) = init_client();
     receiver.recv().unwrap(); // wait until connected
-    let mut binding = client.connection.lock().unwrap();
+    let mut binding = client.state.command.lock().unwrap();
     let comm = binding.as_mut().unwrap();
     comm.write("Hello World!\n").unwrap();
     comm.write("This is a test.\n").unwrap();
