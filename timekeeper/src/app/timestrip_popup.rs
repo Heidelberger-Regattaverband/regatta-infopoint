@@ -1,14 +1,24 @@
-use ::aquarius::{client::AquariusClient, messages::Heat};
-use ::db::timekeeper::{TimeStrip, Timestamp};
-use ::ratatui::{
-    buffer::Buffer,
-    crossterm::event::{KeyCode, KeyEvent},
-    layout::{Constraint, Layout, Rect},
-    style::{Color, Style},
-    widgets::{Block, BorderType, Padding, Paragraph, Widget},
-};
-use ::ratatui_textarea::{Input, TextArea};
-use ::std::{cell::RefCell, rc::Rc};
+use ::aquarius::client::AquariusClient;
+use ::aquarius::messages::Heat;
+use ::db::timekeeper::TimeStrip;
+use ::db::timekeeper::Timestamp;
+use ::ratatui::buffer::Buffer;
+use ::ratatui::crossterm::event::KeyCode;
+use ::ratatui::crossterm::event::KeyEvent;
+use ::ratatui::layout::Constraint;
+use ::ratatui::layout::Layout;
+use ::ratatui::layout::Rect;
+use ::ratatui::style::Color;
+use ::ratatui::style::Style;
+use ::ratatui::widgets::Block;
+use ::ratatui::widgets::BorderType;
+use ::ratatui::widgets::Padding;
+use ::ratatui::widgets::Paragraph;
+use ::ratatui::widgets::Widget;
+use ::ratatui_textarea::Input;
+use ::ratatui_textarea::TextArea;
+use ::std::cell::RefCell;
+use ::std::rc::Rc;
 
 pub(crate) struct TimeStripTabPopup<'a> {
     input: TextArea<'a>,

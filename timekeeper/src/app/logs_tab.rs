@@ -1,11 +1,13 @@
-use ::ratatui::{
-    buffer::Buffer,
-    crossterm::event::{KeyCode, KeyEvent},
-    layout::Rect,
-    style::{Color, Style},
-    widgets::Widget,
-};
-use ::tui_logger::{TuiLoggerSmartWidget, TuiWidgetEvent, TuiWidgetState};
+use ::ratatui::buffer::Buffer;
+use ::ratatui::crossterm::event::KeyCode;
+use ::ratatui::crossterm::event::KeyEvent;
+use ::ratatui::layout::Rect;
+use ::ratatui::style::Color;
+use ::ratatui::style::Style;
+use ::ratatui::widgets::Widget;
+use ::tui_logger::TuiLoggerSmartWidget;
+use ::tui_logger::TuiWidgetEvent;
+use ::tui_logger::TuiWidgetState;
 
 #[derive(Default)]
 pub(crate) struct LogsTab {

@@ -480,16 +480,27 @@ fn receive_aquarius_events(
 
 #[cfg(test)]
 mod tests {
-    use super::{ServerEvent, TimekeepingCommand, receive_aquarius_events};
-    use ::actix::{Actor, Context, Handler, Recipient};
+    use super::ServerEvent;
+    use super::TimekeepingCommand;
+    use super::receive_aquarius_events;
+    use ::actix::Actor;
+    use ::actix::Context;
+    use ::actix::Handler;
+    use ::actix::Recipient;
     use ::aquarius::client::AquariusClient;
-    use ::chrono::{DateTime, Utc};
+    use ::chrono::DateTime;
+    use ::chrono::Utc;
     use ::serde_json::json;
-    use ::std::io::{BufRead, BufReader, Write};
+    use ::std::io::BufRead;
+    use ::std::io::BufReader;
+    use ::std::io::Write;
     use ::std::net::TcpListener;
-    use ::std::sync::{Arc, RwLock, mpsc};
+    use ::std::sync::Arc;
+    use ::std::sync::RwLock;
+    use ::std::sync::mpsc;
     use ::std::thread;
-    use ::std::time::{Duration, Instant};
+    use ::std::time::Duration;
+    use ::std::time::Instant;
 
     const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 

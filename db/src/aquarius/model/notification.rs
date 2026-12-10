@@ -290,7 +290,9 @@ impl From<&Row> for Notification {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ::serde_json::{Map, Value, json};
+    use ::serde_json::Map;
+    use ::serde_json::Value;
+    use ::serde_json::json;
     use ::tiberius::ColumnType;
 
     struct UpdateCase {

@@ -1,5 +1,7 @@
 use ::ratatui::text::Line;
-use ::strum_macros::{Display, EnumIter, FromRepr};
+use ::strum_macros::Display;
+use ::strum_macros::EnumIter;
+use ::strum_macros::FromRepr;
 
 #[derive(Default, Clone, Copy, Display, FromRepr, EnumIter)]
 pub(super) enum SelectedTab {

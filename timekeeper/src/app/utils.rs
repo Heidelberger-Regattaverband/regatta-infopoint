@@ -1,7 +1,6 @@
-use ::ratatui::{
-    symbols::border,
-    widgets::{Block, Padding},
-};
+use ::ratatui::symbols::border;
+use ::ratatui::widgets::Block;
+use ::ratatui::widgets::Padding;
 
 pub(crate) const HIGHLIGHT_SYMBOL: &str = ">>  ";
 

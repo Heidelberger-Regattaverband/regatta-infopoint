@@ -7,11 +7,11 @@ mod utils;
 
 use self::heats_tab::HeatsTab;
 use self::logs_tab::LogsTab;
+use crate::app::selected_tab::SelectedTab;
+use crate::app::timestrip_popup::TimeStripTabPopup;
+use crate::app::timestrip_tab::TimeStripTab;
+use crate::args::Args;
 use crate::error::TimekeeperErr;
-use crate::{
-    app::{selected_tab::SelectedTab, timestrip_popup::TimeStripTabPopup, timestrip_tab::TimeStripTab},
-    args::Args,
-};
 use ::aquarius::client::AquariusClient;
 use ::aquarius::error::AquariusErr;
 use ::aquarius::event::AquariusEvent;
@@ -20,28 +20,35 @@ use ::aquarius::messages::Heat;
 use ::clap::Parser;
 use ::db::aquarius::model::Regatta;
 use ::db::tiberius::TiberiusPool;
-use ::db::tiberius_client::{AuthMethod, Config, EncryptionLevel};
+use ::db::tiberius_client::AuthMethod;
+use ::db::tiberius_client::Config;
+use ::db::tiberius_client::EncryptionLevel;
 use ::db::timekeeper::TimeStrip;
-use ::ratatui::{
-    DefaultTerminal,
-    crossterm::event::{self, Event, KeyCode, KeyEventKind},
-    layout::{
-        Constraint::{self, Length, Min},
-        Flex, Layout, Rect,
-    },
-    style::Stylize,
-    text::Line,
-    widgets::{Clear, Tabs},
-};
+use ::ratatui::DefaultTerminal;
+use ::ratatui::crossterm::event;
+use ::ratatui::crossterm::event::Event;
+use ::ratatui::crossterm::event::KeyCode;
+use ::ratatui::crossterm::event::KeyEventKind;
+use ::ratatui::layout::Constraint;
+use ::ratatui::layout::Constraint::Length;
+use ::ratatui::layout::Constraint::Min;
+use ::ratatui::layout::Flex;
+use ::ratatui::layout::Layout;
+use ::ratatui::layout::Rect;
+use ::ratatui::style::Stylize;
+use ::ratatui::text::Line;
+use ::ratatui::widgets::Clear;
+use ::ratatui::widgets::Tabs;
+use ::std::cell::RefCell;
+use ::std::rc::Rc;
 use ::std::sync::Arc;
-use ::std::{
-    cell::RefCell,
-    rc::Rc,
-    sync::mpsc::{self, Receiver, Sender},
-    thread,
-};
+use ::std::sync::mpsc;
+use ::std::sync::mpsc::Receiver;
+use ::std::sync::mpsc::Sender;
+use ::std::thread;
 use ::strum::IntoEnumIterator;
-use ::tracing::{debug, warn};
+use ::tracing::debug;
+use ::tracing::warn;
 
 pub struct App<'a> {
     // application state

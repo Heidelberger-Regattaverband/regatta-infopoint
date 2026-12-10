@@ -14,15 +14,24 @@ use ::db::timekeeper::Timestamp;
 use ::std::io::Error as IoError;
 use ::std::io::ErrorKind as IoErrorKind;
 use ::std::io::Result as IoResult;
-use ::std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use ::std::net::Shutdown;
+use ::std::net::SocketAddr;
+use ::std::net::TcpStream;
+use ::std::net::ToSocketAddrs;
 use ::std::sync::Arc;
 use ::std::sync::Mutex;
 use ::std::sync::atomic::AtomicBool;
 use ::std::sync::atomic::Ordering::Relaxed;
 use ::std::sync::mpsc::Sender;
-use ::std::thread::{self, JoinHandle};
-use ::std::time::{Duration, Instant};
-use ::tracing::{debug, error, info, trace, warn};
+use ::std::thread;
+use ::std::thread::JoinHandle;
+use ::std::time::Duration;
+use ::std::time::Instant;
+use ::tracing::debug;
+use ::tracing::error;
+use ::tracing::info;
+use ::tracing::trace;
+use ::tracing::warn;
 
 // Bound command responses without treating a quiet push connection as disconnected.
 const COMMAND_IO_TIMEOUT: Duration = Duration::from_secs(5);

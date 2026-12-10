@@ -1,8 +1,12 @@
 use crate::utils;
 use ::encoding_rs::WINDOWS_1252;
+use ::std::io::BufRead;
+use ::std::io::BufReader;
+use ::std::io::BufWriter;
 use ::std::io::Error as IoError;
+use ::std::io::ErrorKind;
 use ::std::io::Result as IoResult;
-use ::std::io::{BufRead, BufReader, BufWriter, ErrorKind, Write};
+use ::std::io::Write;
 use ::std::net::Shutdown;
 use ::std::net::TcpStream;
 use ::tracing::trace;
@@ -130,7 +134,8 @@ impl Drop for Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ::std::io::{Read, Write};
+    use ::std::io::Read;
+    use ::std::io::Write;
     use ::std::net::TcpListener;
 
     /// Helper: start a TcpListener on a random port and return it together with
