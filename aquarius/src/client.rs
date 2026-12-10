@@ -12,12 +12,13 @@ use crate::messages::ResponseStartList;
 use crate::utils;
 use ::db::timekeeper::Timestamp;
 use ::std::io;
-use ::std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use ::std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering::Relaxed},
-    mpsc::Sender,
-};
+use ::std::io::Result as IoResult;
+use ::std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use ::std::sync::Arc;
+use ::std::sync::Mutex;
+use ::std::sync::atomic::AtomicBool;
+use ::std::sync::atomic::Ordering::Relaxed;
+use ::std::sync::mpsc::Sender;
 use ::std::thread::{self, JoinHandle};
 use ::std::time::{Duration, Instant};
 use ::tracing::{debug, error, info, trace, warn};
@@ -29,6 +30,12 @@ const COMMAND_IO_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct AquariusClient {
     /// The connection to the Aquarius application.
     connection: Arc<Mutex<Option<Connection>>>,
+
+    /// Independent handles for interrupting both sockets, even during a locked command read.
+    shutdown_sockets: Arc<Mutex<Option<[TcpStream; 2]>>>,
+
+    /// Owns the connection/event worker so shutdown can join it.
+    watchdog: Mutex<Option<JoinHandle<()>>>,
 
     /// A flag to indicate if the Aquarius client should shut down.
     shutdown: Arc<AtomicBool>,
@@ -48,9 +55,12 @@ impl AquariusClient {
     pub fn new(host: &str, port: u16, timeout: u16, sender: Sender<AquariusEvent>) -> Result<Self, AquariusErr> {
         let client = AquariusClient {
             connection: Arc::new(Mutex::new(None)),
+            shutdown_sockets: Arc::new(Mutex::new(None)),
+            watchdog: Mutex::new(None),
             shutdown: Arc::new(AtomicBool::new(false)),
         };
-        client.start_watch_dog(host.to_owned(), port, timeout, sender)?;
+        let watchdog = client.start_watch_dog(host.to_owned(), port, timeout, sender)?;
+        *client.watchdog.lock().unwrap() = Some(watchdog);
         Ok(client)
     }
 
@@ -88,20 +98,25 @@ impl AquariusClient {
         })
     }
 
-    /// Starts a thread to watch the thread that receives events from Aquarius.
+    /// Starts the worker that connects to Aquarius and receives its events.
+    /// # Arguments
+    /// * `host` - The host of the Aquarius server.
+    /// * `port` - The port of the Aquarius server.
+    /// * `timeout` - The timeout for connecting to Aquarius.
+    /// * `sender` - The channel sender to send Aquarius events to.
     /// # Returns
-    /// A handle to the thread that watches the thread that receives events from Aquarius.
+    /// A handle to the connection/event worker.
     fn start_watch_dog(
         &self,
         host: String,
         port: u16,
         timeout: u16,
         sender: Sender<AquariusEvent>,
-    ) -> io::Result<JoinHandle<()>> {
+    ) -> IoResult<JoinHandle<()>> {
         let connection_mutex = self.connection.clone();
+        let shutdown_sockets = self.shutdown_sockets.clone();
         let shutdown = self.shutdown.clone();
 
-        // Spawn a thread to watch the thread that receives events from Aquarius
         thread::Builder::new().spawn(move || {
             // The interval to retry connecting to Aquarius in case of a failure
             let repeat_interval = Duration::from_millis(timeout as u64);
@@ -114,40 +129,50 @@ impl AquariusClient {
                     .to_socket_addrs()
                     .and_then(|addresses| connect_pair(addresses, timeout))
                 {
-                    Ok((event_connection, command_connection)) => {
+                    Ok((event_connection, command_connection, sockets)) => {
+                        {
+                            let mut handles = shutdown_sockets.lock().unwrap();
+                            // Shutdown may have been requested while DNS/TCP setup was in progress.
+                            if shutdown.load(Relaxed) {
+                                break;
+                            }
+                            *handles = Some(sockets);
+                        }
                         *connection_mutex.lock().unwrap() = Some(command_connection);
                         send_connection_status(&sender, true);
-                        // Start receiving only after both sockets are established; failed attempts own no threads.
-                        let event_thread_handle =
-                            spawn_event_thread(shutdown.clone(), event_connection, sender.clone());
-                        let _ = event_thread_handle.join();
+                        let result = receive_events(&shutdown, event_connection, &sender);
+                        close_sockets(&shutdown_sockets);
+                        drop(connection_mutex.lock().unwrap().take());
+                        send_connection_status(&sender, false);
+                        info!("Disconnected from Aquarius");
+                        match result {
+                            // A dropped consumer cannot receive events from another connection either.
+                            Err(AquariusErr::SendError(_)) => break,
+                            Err(err) if !shutdown.load(Relaxed) => warn!(%err, "Aquarius event reader stopped"),
+                            _ => {}
+                        }
                     }
                     Err(err) => trace!(%err, "Error connecting to Aquarius:"),
-                }
-                let previous_connection = connection_mutex.lock().unwrap().take();
-                if previous_connection.is_some() {
-                    drop(previous_connection);
-                    send_connection_status(&sender, false);
-                    info!("Disconnected from Aquarius");
                 }
 
                 let elapsed = start.elapsed();
                 if elapsed < repeat_interval {
-                    thread::sleep(repeat_interval - elapsed);
+                    thread::park_timeout(repeat_interval - elapsed);
                 }
             } // end while
             debug!("Stopped watch dog thread.");
         })
     }
 
-    /// Closes the connection to Aquarius and stops the watch dog thread.
+    /// Interrupts both sockets and waits for the connection/event worker to stop.
     pub fn shutdown(&self) {
         self.shutdown.store(true, Relaxed);
-        self.with_connection(|connection| {
-            connection.disconnect();
-            Ok(())
-        })
-        .ok();
+        close_sockets(&self.shutdown_sockets);
+        let watchdog = self.watchdog.lock().unwrap().take();
+        if let Some(watchdog) = watchdog {
+            watchdog.thread().unpark();
+            let _ = watchdog.join();
+        }
     }
 
     fn read_start_list(comm: &mut Connection, heat: &mut Heat) -> Result<(), AquariusErr> {
@@ -173,12 +198,29 @@ impl AquariusClient {
     }
 }
 
-fn connect_pair(addresses: impl IntoIterator<Item = SocketAddr>, timeout: u16) -> io::Result<(Connection, Connection)> {
+fn close_sockets(sockets: &Mutex<Option<[TcpStream; 2]>>) {
+    let sockets = sockets.lock().unwrap().take();
+    if let Some(sockets) = sockets {
+        for socket in sockets {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+fn connect_pair(
+    addresses: impl IntoIterator<Item = SocketAddr>,
+    timeout: u16,
+) -> IoResult<(Connection, Connection, [TcpStream; 2])> {
     let mut last_error = io::Error::new(io::ErrorKind::AddrNotAvailable, "Aquarius host has no socket addresses");
     for address in addresses {
         let result = connect(&address, timeout, None).and_then(|event_connection| {
-            connect(&address, timeout, Some(COMMAND_IO_TIMEOUT))
-                .map(|command_connection| (event_connection, command_connection))
+            connect(&address, timeout, Some(COMMAND_IO_TIMEOUT)).and_then(|command_connection| {
+                let sockets = [
+                    event_connection.shutdown_handle()?,
+                    command_connection.shutdown_handle()?,
+                ];
+                Ok((event_connection, command_connection, sockets))
+            })
         });
         match result {
             Ok(connections) => return Ok(connections),
@@ -208,42 +250,29 @@ fn send_connection_status(sender: &Sender<AquariusEvent>, status: bool) {
     }
 }
 
-fn spawn_event_thread(
-    stop_watch_dog: Arc<AtomicBool>,
+fn receive_events(
+    shutdown: &AtomicBool,
     mut connection: Connection,
-    sender: Sender<AquariusEvent>,
-) -> JoinHandle<()> {
-    debug!("Starting thread to receive Aquarius events");
-    thread::spawn(move || {
-        while !stop_watch_dog.load(Relaxed) {
-            // Read a line from the server and blocks until a line is received.
-            match connection.receive_line() {
-                // successfully received a line
-                Ok(received) => {
-                    if !received.is_empty() && received.starts_with("!OPEN") {
-                        // Parse the received line and handle the event
-                        match received.parse::<EventHeatChanged>() {
-                            Ok(mut event) => {
-                                if event.opened {
-                                    AquariusClient::read_start_list(&mut connection, &mut event.heat).unwrap();
-                                }
-                                sender.send(AquariusEvent::HeatListChanged(event)).unwrap();
-                            }
-                            Err(err) => warn!(%err),
-                        }
-                    } else {
-                        debug!(line = utils::print_whitespaces(&received), "Ignoring:");
+    sender: &Sender<AquariusEvent>,
+) -> Result<(), AquariusErr> {
+    debug!("Receiving Aquarius events");
+    while !shutdown.load(Relaxed) {
+        let received = connection.receive_line()?;
+        if received.starts_with("!OPEN") {
+            match received.parse::<EventHeatChanged>() {
+                Ok(mut event) => {
+                    if event.opened {
+                        AquariusClient::read_start_list(&mut connection, &mut event.heat)?;
                     }
+                    sender.send(AquariusEvent::HeatListChanged(event))?;
                 }
-                // an error occurred while receiving a line
-                Err(err) => {
-                    warn!(%err);
-                    break;
-                }
+                Err(err) => warn!(%err),
             }
+        } else {
+            debug!(line = utils::print_whitespaces(&received), "Ignoring:");
         }
-        debug!("Stopped thread to receive Aquarius events");
-    })
+    }
+    Ok(())
 }
 
 impl Drop for AquariusClient {
@@ -253,162 +282,4 @@ impl Drop for AquariusClient {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::{
-        io::{BufRead, BufReader, Write},
-        net::{SocketAddr, TcpListener},
-        sync::mpsc::{self, Receiver},
-        thread,
-    };
-    use tracing::Level;
-    const TEST_MESSAGE: &str = "Hello World!";
-    const EXIT_COMMAND: &str = "exit";
-    const MESSAGE_END: &str = "\r\n";
-
-    #[test]
-    fn connect_pair_tries_remaining_addresses_after_an_unreachable_address() {
-        let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
-        let unreachable = reserved.local_addr().unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let reachable = listener.local_addr().unwrap();
-        drop(reserved);
-
-        let (event_connection, command_connection) = connect_pair([unreachable, reachable], 100).unwrap();
-        let (_event_socket, _) = listener.accept().unwrap();
-        let (_command_socket, _) = listener.accept().unwrap();
-        drop(event_connection);
-        drop(command_connection);
-    }
-
-    #[test]
-    fn watchdog_retries_after_an_initial_connection_failure() {
-        let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = reserved.local_addr().unwrap();
-        drop(reserved);
-
-        let client = AquariusClient {
-            connection: Arc::new(Mutex::new(None)),
-            shutdown: Arc::new(AtomicBool::new(false)),
-        };
-        let (sender, receiver) = mpsc::channel();
-        let watchdog = client
-            .start_watch_dog("localhost".to_owned(), address.port(), 100, sender)
-            .unwrap();
-        assert!(matches!(
-            receiver.recv_timeout(Duration::from_millis(200)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ));
-        let listener = TcpListener::bind(address).unwrap();
-        let event = receiver.recv_timeout(Duration::from_secs(5));
-        if matches!(event, Ok(AquariusEvent::Client(true))) {
-            let (event_socket, _) = listener.accept().unwrap();
-            let (command_socket, _) = listener.accept().unwrap();
-            drop(event_socket);
-            drop(command_socket);
-        }
-        drop(listener);
-        client.shutdown();
-        watchdog.join().unwrap();
-        assert!(matches!(event.unwrap(), AquariusEvent::Client(true)));
-    }
-
-    #[test]
-    fn dns_failure_does_not_prevent_client_creation_or_stop_the_watchdog() {
-        let (sender, receiver) = mpsc::channel();
-        let client = AquariusClient::new("invalid host", 2048, 100, sender).unwrap();
-        assert!(matches!(
-            receiver.recv_timeout(Duration::from_millis(200)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ));
-        client.shutdown();
-        assert!(matches!(
-            receiver.recv_timeout(Duration::from_secs(5)),
-            Err(mpsc::RecvTimeoutError::Disconnected)
-        ));
-    }
-
-    fn init_client() -> (AquariusClient, Receiver<AquariusEvent>) {
-        let _ = tracing_subscriber::fmt()
-            .with_max_level(Level::TRACE)
-            .with_test_writer()
-            .try_init();
-        let (sender, receiver) = mpsc::channel();
-        let addr = start_test_server();
-        let client = AquariusClient::new(&addr.ip().to_string(), addr.port(), 1, sender).unwrap();
-        (client, receiver)
-    }
-
-    fn start_test_server() -> SocketAddr {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        thread::spawn(move || {
-            for incoming in listener.incoming() {
-                let mut stream = incoming.unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut buffer = String::new();
-                while reader.read_line(&mut buffer).unwrap() > 0 {
-                    if buffer.trim() == EXIT_COMMAND {
-                        break;
-                    }
-                    stream.write_all(buffer.as_bytes()).unwrap();
-                    buffer.clear();
-                }
-            }
-            info!("Exiting test server.");
-        });
-        addr
-    }
-
-    #[test]
-    fn test_client_connection() {
-        let (client, receiver) = init_client();
-        receiver.recv().unwrap(); // wait until connected
-        assert!(client.connection.lock().unwrap().is_some());
-    }
-
-    #[test]
-    fn test_client_write() {
-        let (client, receiver) = init_client();
-        receiver.recv().unwrap(); // wait until connected
-        let mut binding = client.connection.lock().unwrap();
-        let connection = binding.as_mut().unwrap();
-        let result = connection.write(TEST_MESSAGE);
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap(), TEST_MESSAGE.len());
-    }
-
-    #[test]
-    #[ignore]
-    fn test_client_receive_line() {
-        let (client, receiver) = init_client();
-        receiver.recv().unwrap(); // wait until connected
-        let mut binding = client.connection.lock().unwrap();
-        let connection = binding.as_mut().unwrap();
-        connection.write(TEST_MESSAGE).unwrap();
-        connection.write(MESSAGE_END).unwrap();
-        let response = connection.receive_line();
-        assert!(response.is_ok());
-        assert_eq!(response.unwrap(), TEST_MESSAGE);
-
-        connection.write(EXIT_COMMAND).unwrap();
-    }
-
-    #[test]
-    #[ignore]
-    fn test_client_receive_all() {
-        let (client, receiver) = init_client();
-        receiver.recv().unwrap(); // wait until connected
-        let mut binding = client.connection.lock().unwrap();
-        let comm = binding.as_mut().unwrap();
-        comm.write("Hello World!\n").unwrap();
-        comm.write("This is a test.\n").unwrap();
-        comm.write(MESSAGE_END).unwrap();
-        let response = comm.receive_all();
-        assert!(response.is_ok());
-        assert_eq!(response.unwrap(), "Hello World!\nThis is a test.");
-
-        comm.write(EXIT_COMMAND).unwrap();
-    }
-}
+mod tests;

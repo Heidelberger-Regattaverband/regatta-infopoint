@@ -32,6 +32,11 @@ impl Connection {
         Ok(Connection { reader, writer, stream })
     }
 
+    /// Creates a handle that can interrupt I/O without locking the buffered connection.
+    pub(super) fn shutdown_handle(&self) -> io::Result<TcpStream> {
+        self.stream.try_clone()
+    }
+
     /// Closes the connection to Aquarius.
     /// # Returns
     /// An empty result or an error if the connection could not be closed.
