@@ -26,7 +26,10 @@ use ::tracing::{debug, error, info, trace, warn};
 // Bound command responses without treating a quiet push connection as disconnected.
 const COMMAND_IO_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// A client to connect to the Aquarius application.
+/// A client to connect to the Aquarius application. It manages the connection, handles events, and provides methods to interact with the application.
+/// This client provides methods to read open heats and send time stamps to the Aquarius application.
+/// It also handles reconnection logic and ensures that commands are sent and received reliably.
+/// It abstracts the low-level connection details and provides a high-level API for interacting with the Aquarius application.
 pub struct AquariusClient {
     /// The connection to the Aquarius application.
     connection: Arc<Mutex<Option<Connection>>>,
@@ -140,7 +143,7 @@ impl AquariusClient {
                         }
                         *connection_mutex.lock().unwrap() = Some(command_connection);
                         send_connection_status(&sender, true);
-                        let result = receive_events(&shutdown, event_connection, &sender);
+                        let result = receive_events(&shutdown, event_connection, &connection_mutex, &sender);
                         close_sockets(&shutdown_sockets);
                         drop(connection_mutex.lock().unwrap().take());
                         send_connection_status(&sender, false);
@@ -233,7 +236,7 @@ fn connect_pair(
     Err(last_error)
 }
 
-fn connect(addr: &SocketAddr, timeout: u16, io_timeout: Option<Duration>) -> io::Result<Connection> {
+fn connect(addr: &SocketAddr, timeout: u16, io_timeout: Option<Duration>) -> IoResult<Connection> {
     trace!(%addr, timeout, "Connecting to:");
     let stream = TcpStream::connect_timeout(addr, Duration::from_millis(timeout as u64))?;
     stream.set_nodelay(true)?;
@@ -253,6 +256,7 @@ fn send_connection_status(sender: &Sender<AquariusEvent>, status: bool) {
 fn receive_events(
     shutdown: &AtomicBool,
     mut connection: Connection,
+    commands: &Mutex<Option<Connection>>,
     sender: &Sender<AquariusEvent>,
 ) -> Result<(), AquariusErr> {
     debug!("Receiving Aquarius events");
@@ -262,7 +266,10 @@ fn receive_events(
             match received.parse::<EventHeatChanged>() {
                 Ok(mut event) => {
                     if event.opened {
-                        AquariusClient::read_start_list(&mut connection, &mut event.heat)?;
+                        // Keep the push socket event-only and serialize queries with callers' commands.
+                        let mut command = commands.lock().map_err(|_| AquariusErr::MutexPoisonError())?;
+                        let command = command.as_mut().ok_or(AquariusErr::NotConnectedError())?;
+                        AquariusClient::read_start_list(command, &mut event.heat)?;
                     }
                     sender.send(AquariusEvent::HeatListChanged(event))?;
                 }
