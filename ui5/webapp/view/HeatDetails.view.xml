@@ -138,7 +138,6 @@
               class="sapUiNoContentPadding"
               items="{path:'heatEntries>/entries/',sorter:[{path:'result/rankSort',descending:false},{path:'bib',descending:false}]}"
             >
-
               <columns>
                 <Column
                   hAlign="Center"
@@ -151,12 +150,12 @@
                     <Text text="{i18n>common.rankAbr}" wrapping="false" />
                   </header>
                 </Column>
-                <Column hAlign="Center" width="3rem" importance="Medium" popinDisplay="Inline">
+                <Column hAlign="Center" width="3rem" importance="High" popinDisplay="Inline">
                   <header>
                     <Text text="{i18n>common.bib}" wrapping="false" />
                   </header>
                 </Column>
-                <Column width="12rem" importance="High" popinDisplay="Inline">
+                <Column width="auto" importance="High" popinDisplay="Inline">
                   <header>
                     <Text text="{i18n>common.boat}" wrapping="false" />
                   </header>
