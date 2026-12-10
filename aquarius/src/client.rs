@@ -35,7 +35,7 @@ pub struct AquariusClient {
     connection: Arc<Mutex<Option<Connection>>>,
 
     /// Independent handles for interrupting both sockets, even during a locked command read.
-    shutdown_sockets: Arc<Mutex<Option<[TcpStream; 2]>>>,
+    sockets: Arc<Mutex<Option<[TcpStream; 2]>>>,
 
     /// Owns the connection/event worker so shutdown can join it.
     watchdog: Mutex<Option<JoinHandle<()>>>,
@@ -58,7 +58,7 @@ impl AquariusClient {
     pub fn new(host: &str, port: u16, timeout: u16, sender: Sender<AquariusEvent>) -> Result<Self, AquariusErr> {
         let client = AquariusClient {
             connection: Arc::new(Mutex::new(None)),
-            shutdown_sockets: Arc::new(Mutex::new(None)),
+            sockets: Arc::new(Mutex::new(None)),
             watchdog: Mutex::new(None),
             shutdown: Arc::new(AtomicBool::new(false)),
         };
@@ -117,7 +117,7 @@ impl AquariusClient {
         sender: Sender<AquariusEvent>,
     ) -> IoResult<JoinHandle<()>> {
         let connection_mutex = self.connection.clone();
-        let shutdown_sockets = self.shutdown_sockets.clone();
+        let shutdown_sockets = self.sockets.clone();
         let shutdown = self.shutdown.clone();
 
         thread::Builder::new().spawn(move || {
@@ -170,7 +170,7 @@ impl AquariusClient {
     /// Interrupts both sockets and waits for the connection/event worker to stop.
     pub fn shutdown(&self) {
         self.shutdown.store(true, Relaxed);
-        close_sockets(&self.shutdown_sockets);
+        close_sockets(&self.sockets);
         let watchdog = self.watchdog.lock().unwrap().take();
         if let Some(watchdog) = watchdog {
             watchdog.thread().unpark();
@@ -236,6 +236,17 @@ fn connect_pair(
     Err(last_error)
 }
 
+/// Connects to the specified Aquarius address with a given timeout and optional I/O timeout.
+/// Returns a `Connection` if successful, or an `IoResult` error if the connection fails.   
+///
+/// # Arguments
+/// * `addr` - The socket address of the Aquarius server to connect to.
+/// * `timeout` - The connection timeout in milliseconds.
+/// * `io_timeout` - Optional I/O timeout for read and write operations.
+///
+/// # Returns
+/// * `Ok(Connection)` - If the connection is successfully established.
+/// * `Err(IoResult)` - If the connection fails.
 fn connect(addr: &SocketAddr, timeout: u16, io_timeout: Option<Duration>) -> IoResult<Connection> {
     trace!(%addr, timeout, "Connecting to:");
     let stream = TcpStream::connect_timeout(addr, Duration::from_millis(timeout as u64))?;
