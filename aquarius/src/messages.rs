@@ -252,7 +252,7 @@ impl Display for Boat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tracing::Level;
+    use ::tracing::Level;
 
     fn init() {
         let _ = tracing_subscriber::fmt()

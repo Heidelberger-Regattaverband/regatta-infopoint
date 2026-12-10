@@ -1,11 +1,11 @@
 use super::*;
-use std::{
+use ::std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpListener},
     sync::mpsc::{self, Receiver},
     thread,
 };
-use tracing::Level;
+use ::tracing::Level;
 const TEST_MESSAGE: &str = "Hello World!";
 const EXIT_COMMAND: &str = "exit";
 const MESSAGE_END: &str = "\r\n";
@@ -205,7 +205,7 @@ fn a_queued_caller_cannot_send_on_the_connection_after_a_transport_failure() {
 
 #[test]
 fn an_accepted_write_with_an_io_failure_is_not_replayed_on_reconnect() {
-    use std::sync::atomic::AtomicUsize;
+    use ::std::sync::atomic::AtomicUsize;
 
     let mut fixture = ConnectedClient::new();
     let calls = AtomicUsize::new(0);

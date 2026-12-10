@@ -6,7 +6,7 @@ use ::ratatui::{
     layout::Rect,
     widgets::{HighlightSpacing, List, ListItem, ListState, StatefulWidget, Widget},
 };
-use std::{cell::RefCell, rc::Rc};
+use ::std::{cell::RefCell, rc::Rc};
 
 pub(crate) struct HeatsTab {
     state: ListState,
