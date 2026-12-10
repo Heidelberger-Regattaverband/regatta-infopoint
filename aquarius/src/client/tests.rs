@@ -167,7 +167,11 @@ fn command_only_eof_reconnects_while_the_push_socket_is_idle() {
     fixture.client.shutdown();
     assert_eq!(events.read(&mut [0]).unwrap(), 0);
     assert_eq!(commands.read(&mut [0]).unwrap(), 0);
-    fixture.assert_stopped();
+    // The deliberately shut-down old command socket can report ConnectionReset on Linux.
+    // Its failure was verified above; do not read it again as though it closed gracefully.
+    let closed = channel_closed(&fixture.receiver);
+    drop(fixture);
+    assert!(closed);
 }
 
 #[test]
