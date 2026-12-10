@@ -26,8 +26,8 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use crate::config::CONFIG;
+    use crate::http::rest_api;
     use crate::http::rest_api::PATH;
-    use crate::http::rest_api::{self};
     use crate::http::server::create_app_data;
     use ::actix_identity::IdentityMiddleware;
     use ::actix_web::App;

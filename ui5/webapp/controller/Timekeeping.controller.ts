@@ -36,6 +36,7 @@ type TimekeepingCommand =
 
 type TimekeepingServerEvent =
   | { Error: { error: string } }
+  | { AquariusConnectionStatus: { connected: boolean } }
   | { AquariusHeats: { heats: unknown[] } }
   | { Timestamp: { timestamp: TimekeepingTimestamp } }
   | { TimestampDeleted: { time: string } }
@@ -50,6 +51,7 @@ type TimekeepingServerEvent =
 export default class TimekeepingController extends BaseController {
   private static readonly TIMESTRIP_MODEL: string = "timestrip";
   private static readonly AQUARIUS_HEATS_MODEL: string = "aquariusHeats";
+  private static readonly AQUARIUS_STATUS_MODEL: string = "aquariusStatus";
   private static readonly HEATS_MODEL: string = "heats";
 
   readonly formatter: Formatter = Formatter;
@@ -76,6 +78,10 @@ export default class TimekeepingController extends BaseController {
       TimekeepingController.TIMESTRIP_MODEL
     );
     super.setViewModel(new JSONModel(), TimekeepingController.AQUARIUS_HEATS_MODEL);
+    super.setViewModel(
+      new JSONModel({ connected: null }).setDefaultBindingMode(BindingMode.OneWay),
+      TimekeepingController.AQUARIUS_STATUS_MODEL
+    );
     super.setViewModel(new JSONModel(), TimekeepingController.HEATS_MODEL);
     super
       .getRouter()
@@ -239,6 +245,7 @@ export default class TimekeepingController extends BaseController {
       }
       delete this.socket;
       this.statusButton?.setIcon("sap-icon://disconnected");
+      super.getViewJSONModel(TimekeepingController.AQUARIUS_STATUS_MODEL).setData({ connected: null });
       console.debug("Timekeeping WebSocket Disconnected");
     };
     socket.onmessage = (msgEvent: MessageEvent) => {
@@ -250,6 +257,8 @@ export default class TimekeepingController extends BaseController {
         this.timestripNeedsReload = true;
         console.error("Timekeeping WebSocket error:", data.Error.error);
         super.showErrorMessageToast(data.Error.error);
+      } else if ("AquariusConnectionStatus" in data) {
+        super.getViewJSONModel(TimekeepingController.AQUARIUS_STATUS_MODEL).setData(data.AquariusConnectionStatus);
       } else if ("AquariusHeats" in data) {
         super.getViewJSONModel(TimekeepingController.AQUARIUS_HEATS_MODEL).setData(data.AquariusHeats.heats);
       } else if ("Timestamp" in data) {
@@ -339,6 +348,8 @@ export default class TimekeepingController extends BaseController {
 
   /** Invalidates socket ownership and detaches callbacks before closing; safe to call more than once. */
   private disconnect() {
+    // Without the WebSocket, the server's Aquarius connection status is unknown.
+    super.getViewJSONModel(TimekeepingController.AQUARIUS_STATUS_MODEL).setData({ connected: null });
     const socket = this.socket;
     if (socket) {
       delete this.socket;

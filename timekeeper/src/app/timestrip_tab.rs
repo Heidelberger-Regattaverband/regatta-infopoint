@@ -1,15 +1,19 @@
-use crate::app::{
-    TimeStrip,
-    utils::{HIGHLIGHT_SYMBOL, block},
-};
+use crate::app::TimeStrip;
+use crate::app::utils::HIGHLIGHT_SYMBOL;
+use crate::app::utils::block;
 use ::db::timekeeper::Timestamp;
-use ::ratatui::{
-    buffer::Buffer,
-    crossterm::event::{KeyCode, KeyEvent},
-    layout::Rect,
-    widgets::{HighlightSpacing, List, ListItem, ListState, StatefulWidget, Widget},
-};
-use ::std::{cell::RefCell, rc::Rc};
+use ::ratatui::buffer::Buffer;
+use ::ratatui::crossterm::event::KeyCode;
+use ::ratatui::crossterm::event::KeyEvent;
+use ::ratatui::layout::Rect;
+use ::ratatui::widgets::HighlightSpacing;
+use ::ratatui::widgets::List;
+use ::ratatui::widgets::ListItem;
+use ::ratatui::widgets::ListState;
+use ::ratatui::widgets::StatefulWidget;
+use ::ratatui::widgets::Widget;
+use ::std::cell::RefCell;
+use ::std::rc::Rc;
 
 const DATE_FORMAT_STR: &str = "%H:%M:%S.%3f";
 

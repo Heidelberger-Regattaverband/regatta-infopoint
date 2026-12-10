@@ -1,9 +1,12 @@
 use crate::error::AquariusErr;
 use crate::utils;
-use ::chrono::{DateTime, Local};
+use ::chrono::DateTime;
+use ::chrono::Local;
 use ::db::timekeeper::Split;
 use ::serde::Serialize;
-use ::std::fmt::{Display, Formatter, Result as FmtResult};
+use ::std::fmt::Display;
+use ::std::fmt::Formatter;
+use ::std::fmt::Result as FmtResult;
 use ::std::str::FromStr;
 
 pub(super) type Bib = u8;
@@ -252,7 +255,7 @@ impl Display for Boat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tracing::Level;
+    use ::tracing::Level;
 
     fn init() {
         let _ = tracing_subscriber::fmt()

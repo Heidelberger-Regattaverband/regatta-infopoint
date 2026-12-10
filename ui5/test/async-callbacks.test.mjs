@@ -1862,6 +1862,87 @@ function connectedTimekeepingFixture() {
   return fixture;
 }
 
+test("Aquarius connection status is independent of the WebSocket and an empty heat list", () => {
+  const { controller, icons } = timekeepingFixture();
+  const status = controller.models.get("aquariusStatus");
+  assert.equal(status.getData().connected, null);
+  const socket = controller.socket;
+  socket.readyState = FakeWebSocket.OPEN;
+  socket.onopen({});
+  assert.equal(status.getData().connected, null, "WebSocket open does not establish the Aquarius connection");
+
+  for (const connected of [false, true, false, true]) {
+    socket.onmessage({ data: JSON.stringify({ AquariusConnectionStatus: { connected } }) });
+    assert.equal(status.getData().connected, connected);
+    socket.onmessage({ data: JSON.stringify({ AquariusHeats: { heats: [] } }) });
+    assert.equal(status.getData().connected, connected, "no open heats is not a connection-status signal");
+    assert.equal(icons.at(-1), "sap-icon://connected", "Aquarius status must not change the WebSocket indicator");
+  }
+  assert.deepEqual(controller.errorToasts, []);
+  assert.equal(controller.timestripNeedsReload, false);
+});
+
+test("Aquarius status resets to unknown on WebSocket loss, reconnect, hide, and destruction", () => {
+  for (const action of ["close", "reconnect", "hide", "exit"]) {
+    const { controller } = connectedTimekeepingFixture();
+    const socket = controller.socket;
+    const queuedMessage = socket.onmessage;
+    const status = controller.models.get("aquariusStatus");
+    socket.onmessage({ data: JSON.stringify({ AquariusConnectionStatus: { connected: true } }) });
+    assert.equal(status.getData().connected, true);
+
+    if (action === "close") {
+      socket.readyState = FakeWebSocket.CLOSED;
+      socket.onclose({});
+    } else if (action === "reconnect") {
+      controller.onStatusButtonPress();
+    } else if (action === "hide") {
+      controller.onBeforeHide();
+    } else {
+      controller.onExit();
+    }
+    assert.equal(status.getData().connected, null, action);
+    queuedMessage({ data: JSON.stringify({ AquariusConnectionStatus: { connected: true } }) });
+    assert.equal(status.getData().connected, null, "queued events from the old socket must not restore stale status");
+    if (action === "reconnect") {
+      controller.socket.onmessage({ data: JSON.stringify({ AquariusConnectionStatus: { connected: false } }) });
+      assert.equal(status.getData().connected, false, "only the new socket can report the current status");
+    }
+    controller.onExit();
+  }
+});
+
+test("Aquarius tab uses an inline text-sized status icon and localized tooltips for all connection states", () => {
+  const source = readFileSync(new URL("../webapp/view/Timekeeping.view.xml", import.meta.url), "utf8");
+  assert.match(source, /<IconTabBar\b[^>]*headerMode="Inline"/);
+  const tab = Array.from(source.matchAll(/<IconTabFilter\b(?:[^>"']|"[^"]*"|'[^']*')*>/g), (match) => match[0]).find(
+    (tag) => tag.includes('text="Aquarius"')
+  );
+  assert.ok(tab, "status belongs on the Aquarius tab header");
+  assert.doesNotMatch(tab, /design="Horizontal"/);
+  for (const locale of ["de", "en"]) {
+    const bundle = readBundle(locale);
+    for (const [connected, icon, color, key] of [
+      [null, "question-mark", "Neutral", "unknown"],
+      [false, "disconnected", "Negative", "disconnected"],
+      [true, "connected", "Positive", "connected"]
+    ]) {
+      const evaluate = (attribute) => {
+        const binding = tab.match(new RegExp(`\\b${attribute}="([^"]+)"`))?.[1];
+        assert.ok(binding?.startsWith("{="), attribute);
+        const expression = binding
+          .slice(2, -1)
+          .replaceAll("%{aquariusStatus>/connected}", "connected")
+          .replace(/\$\{i18n>([\w.-]+)\}/g, (_, key) => JSON.stringify(bundle.getText(key)));
+        return vm.runInNewContext(expression, { connected });
+      };
+      assert.equal(evaluate("icon"), `sap-icon://${icon}`);
+      assert.equal(evaluate("iconColor"), color);
+      assert.equal(evaluate("tooltip"), bundle.getText(`timekeeping.aquarius.${key}`));
+    }
+  }
+});
+
 function timestampChangeEvent(controller, value) {
   const timestamp = controller.models.get("timestrip").getData()[0];
   const source = {

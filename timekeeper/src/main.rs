@@ -2,7 +2,8 @@ mod app;
 mod args;
 mod error;
 
-use ::tui_logger::{init_logger, set_default_level};
+use ::tui_logger::init_logger;
+use ::tui_logger::set_default_level;
 use app::App;
 use error::TimekeeperErr;
 

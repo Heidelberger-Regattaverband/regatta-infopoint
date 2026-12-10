@@ -1,7 +1,12 @@
 use crate::utils;
 use ::encoding_rs::WINDOWS_1252;
-use ::std::io;
-use ::std::io::{BufRead, BufReader, BufWriter, ErrorKind, Write};
+use ::std::io::BufRead;
+use ::std::io::BufReader;
+use ::std::io::BufWriter;
+use ::std::io::Error as IoError;
+use ::std::io::ErrorKind;
+use ::std::io::Result as IoResult;
+use ::std::io::Write;
 use ::std::net::Shutdown;
 use ::std::net::TcpStream;
 use ::tracing::trace;
@@ -26,10 +31,15 @@ impl Connection {
     /// A new `Connection` struct.
     /// # Errors
     /// An error if the stream cannot be cloned.
-    pub(super) fn new(stream: TcpStream) -> io::Result<Self> {
+    pub(super) fn new(stream: TcpStream) -> IoResult<Self> {
         let reader = BufReader::new(stream.try_clone()?);
         let writer = BufWriter::new(stream.try_clone()?);
         Ok(Connection { reader, writer, stream })
+    }
+
+    /// Creates a handle that can interrupt I/O without locking the buffered connection.
+    pub(super) fn shutdown_handle(&self) -> IoResult<TcpStream> {
+        self.stream.try_clone()
     }
 
     /// Closes the connection to Aquarius.
@@ -48,7 +58,7 @@ impl Connection {
     /// * `cmd` - The command to write.
     /// # Returns
     /// The number of bytes written or an error if the command could not be written.
-    pub(super) fn write(&mut self, cmd: &str) -> io::Result<usize> {
+    pub(super) fn write(&mut self, cmd: &str) -> IoResult<usize> {
         trace!(cmd = utils::print_whitespaces(cmd), "Writing command:");
         let count = self.writer.write(cmd.as_bytes())?;
         self.writer.flush()?;
@@ -61,7 +71,7 @@ impl Connection {
     /// The line received from Aquarius or an error if the line could not be read.
     /// # Errors
     /// An error if the connection is closed or an error occurs while reading.
-    pub(super) fn receive_line(&mut self) -> io::Result<String> {
+    pub(super) fn receive_line(&mut self) -> IoResult<String> {
         let mut line = String::new();
 
         // Read a line from Aquarius and blocks until data is available.
@@ -69,7 +79,7 @@ impl Connection {
             Ok(count) => {
                 // If no data is read, the connection is closed.
                 if count == 0 {
-                    Err(io::Error::new(ErrorKind::UnexpectedEof, "Connection closed"))
+                    Err(IoError::new(ErrorKind::UnexpectedEof, "Connection closed"))
                 } else {
                     trace!(line = utils::print_whitespaces(&line), count, "Received line:");
                     Ok(line.trim_end().to_string())
@@ -84,7 +94,7 @@ impl Connection {
     /// The data received from Aquarius or an error if the data could not be read.
     /// # Errors
     /// An error if the connection is closed or an error occurs while reading.
-    pub(super) fn receive_all(&mut self) -> io::Result<String> {
+    pub(super) fn receive_all(&mut self) -> IoResult<String> {
         let mut result = String::new();
         let mut buf = Vec::new();
         loop {
@@ -92,7 +102,7 @@ impl Connection {
             let count = self.reader.read_until(b'\n', &mut buf)?;
             if count == 0 {
                 // If no data is read, the connection is closed.
-                return Err(io::Error::new(ErrorKind::UnexpectedEof, "Connection closed"));
+                return Err(IoError::new(ErrorKind::UnexpectedEof, "Connection closed"));
             } else {
                 // Decode the buffer to a string. Aquarius uses Windows-1252 encoding.
                 let line = WINDOWS_1252.decode(&buf).0;
@@ -124,8 +134,9 @@ impl Drop for Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use ::std::io::Read;
+    use ::std::io::Write;
+    use ::std::net::TcpListener;
 
     /// Helper: start a TcpListener on a random port and return it together with
     /// a `Connection` that is connected to it.
