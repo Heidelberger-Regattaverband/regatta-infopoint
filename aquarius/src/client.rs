@@ -100,8 +100,13 @@ impl AquariusClient {
     /// Sends a time stamp to Aquarius.
     /// # Arguments
     /// * `timestamp` - The time stamp to send to Aquarius.
-    /// * `bib` - The bib number of the boat to send the time stamp to.
+    /// * `bib` - The bib number of the boat (0–32767), or `None` to omit it.
+    /// # Errors
+    /// Negative bibs are rejected before any command is sent.
     pub fn send_time(&self, timestamp: &Timestamp, bib: Option<Bib>) -> Result<(), AquariusErr> {
+        if bib.is_some_and(|bib| bib < 0) {
+            return Err(AquariusErr::InvalidMessage("Bib must be non-negative".to_owned()));
+        }
         self.with_connection(|connection| {
             let request = RequestSetTime {
                 time: timestamp.time.into(),
@@ -270,12 +275,10 @@ fn connect_pair(
 
 /// Connects to the specified Aquarius address with a given timeout and optional I/O timeout.
 /// Returns a `Connection` if successful, or an `IoResult` error if the connection fails.
-///
 /// # Arguments
 /// * `addr` - The socket address of the Aquarius server to connect to.
 /// * `timeout` - The connection timeout in milliseconds.
 /// * `io_timeout` - Optional I/O timeout for read and write operations.
-///
 /// # Returns
 /// * `Ok(Connection)` - If the connection is successfully established.
 /// * `Err(IoResult)` - If the connection fails.
@@ -289,6 +292,11 @@ fn connect(addr: &SocketAddr, timeout: u16, io_timeout: Option<Duration>) -> IoR
     Connection::new(stream)
 }
 
+/// Sends the connection status to the application via the provided sender.
+///
+/// # Arguments
+/// * `sender` - The channel sender to communicate with the application.
+/// * `status` - The connection status to send. `true` indicates connected, `false` indicates disconnected.
 fn send_connection_status(sender: &Sender<AquariusEvent>, status: bool) {
     // Send a message to the application that the client is connected
     if let Err(err) = sender.send(AquariusEvent::Client(status)) {

@@ -32,7 +32,7 @@
       <Column hAlign="Center" width="11rem" importance="High" popinDisplay="Inline">
         <Text text="{i18n>common.time}" class="bold" />
       </Column>
-      <Column hAlign="Center" width="5rem" importance="High" popinDisplay="Inline">
+      <Column hAlign="Center" width="6rem" importance="High" popinDisplay="Inline">
         <Text text="{i18n>common.split}" class="bold" />
       </Column>
       <Column hAlign="Center" width="4rem" importance="Medium" popinDisplay="Inline">
@@ -53,7 +53,11 @@
       <ColumnListItem>
         <cells>
           <Text text="{path:'timestrip>time',formatter:'.formatter.timestamp'}" tooltip="{timestrip>time}" />
-          <Text text="{timestrip>split}" />
+          <ObjectStatus
+            text="{= %{timestrip>split} === 'Start' ? ${i18n>common.start} : ${i18n>common.finish} }"
+            icon="{= %{timestrip>split} === 'Start' ? 'sap-icon://media-play' : 'sap-icon://stop' }"
+            state="None"
+          />
           <ComboBox
             value="{timestrip>heat_nr}"
             enabled="{timestrip>persisted}"

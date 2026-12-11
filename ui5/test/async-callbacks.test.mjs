@@ -2392,6 +2392,68 @@ test("heat editing is one-way, unconfirmed rows stay marked, and bib values are 
   assert.match(source, /enabled="\{timestrip>persisted\}"[\s\S]*?press="\.onDeleteTimestamp"/);
 });
 
+test("timekeeping capture buttons stay directly available in the page footer while connection status stays in the header", () => {
+  const source = readFileSync(new URL("../webapp/view/Timekeeping.view.xml", import.meta.url), "utf8");
+  const header = source.match(/<headerContent>([\s\S]*?)<\/headerContent>/)?.[1];
+  const footer = source.match(/<footer>([\s\S]*?)<\/footer>/)?.[1];
+  assert.ok(footer, "capture actions belong to the fixed Page footer");
+  assert.match(footer, /<OverflowToolbar>/);
+  assert.match(header, /id="timekeepingStatusButton"/);
+  assert.doesNotMatch(header, /id="startButton"|id="finishButton"/);
+  assert.doesNotMatch(source, /showFooter="false"|floatingFooter="true"/);
+  const buttons = Array.from(
+    footer.matchAll(/<Button\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/Button>/g),
+    (match) => match[0]
+  );
+  assert.equal(buttons.length, 2);
+  for (const [index, id, key, icon, type, handler] of [
+    [0, "startButton", "common.start", "media-play", "Accept", "onStartButtonPress"],
+    [1, "finishButton", "common.finish", "stop", "Reject", "onFinishButtonPress"]
+  ]) {
+    const button = buttons[index];
+    assert.match(button, new RegExp(`id="${id}"`));
+    assert.match(button, new RegExp(`text="\\{i18n>${key.replaceAll(".", "\\.")}\\}"`));
+    assert.match(button, new RegExp(`icon="sap-icon://${icon}"`));
+    assert.match(button, new RegExp(`type="${type}"`));
+    assert.match(button, new RegExp(`press="\\.${handler}"`));
+    assert.match(button, /<OverflowToolbarLayoutData priority="NeverOverflow" \/>/);
+    assert.equal(source.match(new RegExp(`id="${id}"`, "g"))?.length, 1, "capture buttons are moved, not duplicated");
+  }
+});
+
+test("timestrip start and finish labels have neutral icons matching the capture buttons in both locales", () => {
+  const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
+  const view = readFileSync(new URL("../webapp/view/Timekeeping.view.xml", import.meta.url), "utf8");
+  const status = Array.from(
+    source.matchAll(/<ObjectStatus\b(?:[^>"']|"[^"]*"|'[^']*')*\/>/g),
+    (match) => match[0]
+  ).find((tag) => tag.includes("timestrip>split"));
+  assert.ok(status, "the split cell displays both the icon and label");
+  assert.match(status, /\bstate="None"/);
+  assert.doesNotMatch(status, /\bactive="true"|timestrip>persisted/);
+  assert.match(source, /width="6rem"[^>]*>\s*<Text text="\{i18n>common\.split\}"/);
+  for (const locale of ["de", "en"]) {
+    const bundle = readBundle(locale);
+    for (const [split, buttonId, icon, key] of [
+      ["Start", "startButton", "media-play", "common.start"],
+      ["Finish", "finishButton", "stop", "common.finish"]
+    ]) {
+      const evaluate = (attribute) => {
+        const binding = status.match(new RegExp(`\\b${attribute}="([^"]+)"`))?.[1];
+        assert.ok(binding?.startsWith("{="), attribute);
+        const expression = binding
+          .slice(2, -1)
+          .replaceAll("%{timestrip>split}", "split")
+          .replace(/\$\{i18n>([\w.-]+)\}/g, (_, key) => JSON.stringify(bundle.getText(key)));
+        return vm.runInNewContext(expression, { split });
+      };
+      assert.equal(evaluate("text"), bundle.getText(key));
+      assert.equal(evaluate("icon"), `sap-icon://${icon}`);
+      assert.match(view, new RegExp(`id="${buttonId}"\\s+text="[^"]+"\\s+icon="sap-icon://${icon}"`));
+    }
+  }
+});
+
 test("timekeeping row and nested heat-choice templates have explicit binding-owned lifetimes", () => {
   const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
   const bindings = Array.from(source.matchAll(/\bitems="\{([^"}]+)\}"/g), (match) =>

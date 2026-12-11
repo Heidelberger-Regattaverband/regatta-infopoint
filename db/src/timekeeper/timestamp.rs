@@ -29,8 +29,9 @@ pub struct Timestamp {
     /// The optional heat number.
     heat_nr: Option<i16>,
 
-    /// The optional bib number.
-    bib: Option<u8>,
+    /// The optional bib number in the non-negative SMALLINT range (0–32767).
+    #[schema(minimum = 0, maximum = 32767)]
+    bib: Option<i16>,
 
     /// Whether the time stamp is persisted in DB or not.
     persisted: bool,
@@ -64,12 +65,16 @@ impl Timestamp {
         self.heat_nr
     }
 
-    pub(crate) fn set_bib(&mut self, bib: u8) {
+    pub(crate) fn set_bib(&mut self, bib: i16) -> Result<(), DbError> {
+        if bib < 0 {
+            return Err(DbError::Custom("Bib must be non-negative".to_owned()));
+        }
         self.bib = Some(bib);
         self.persisted = false;
+        Ok(())
     }
 
-    pub fn bib(&self) -> Option<u8> {
+    pub fn bib(&self) -> Option<i16> {
         self.bib
     }
 
@@ -189,5 +194,71 @@ impl From<&Split> for u8 {
 impl From<&Split> for String {
     fn from(split: &Split) -> Self {
         split.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ::serde_json::json;
+    use ::tiberius::ColumnData;
+    use ::tiberius::ColumnType;
+    use ::tiberius::IntoSql;
+    use ::utoipa::PartialSchema;
+
+    fn timestamp_row(bib: Option<i16>) -> Row {
+        let time = DateTime::from_timestamp(0, 0).unwrap();
+        Row::builder()
+            .column(TIMESTAMP, ColumnType::Datetime2, time.naive_utc().into_sql())
+            .column(SPLIT_NR, ColumnType::Int1, SPLIT_START.into_sql())
+            .column(HEAT_NR, ColumnType::Int2, 10_i16.into_sql())
+            .column(BIB, ColumnType::Int2, ColumnData::I16(bib))
+            .build()
+    }
+
+    #[test]
+    fn smallint_bibs_decode_and_serialize_without_truncation() {
+        for bib in [0, 255, 256, i16::MAX] {
+            let timestamp = Timestamp::from(&timestamp_row(Some(bib)));
+            assert_eq!(timestamp.bib(), Some(bib));
+            assert!(timestamp.is_persisted());
+            assert_eq!(::serde_json::to_value(timestamp).unwrap()[BIB], json!(bib));
+        }
+    }
+
+    #[test]
+    fn null_bib_stays_null_in_the_timestamp_payload() {
+        let timestamp = Timestamp::from(&timestamp_row(None));
+        assert_eq!(timestamp.bib(), None);
+        assert!(::serde_json::to_value(timestamp).unwrap()[BIB].is_null());
+    }
+
+    #[test]
+    fn assigned_bibs_use_smallint_bindings_and_require_persistence() {
+        for bib in [0, 255, 256, i16::MAX] {
+            let mut timestamp = Timestamp::from(&timestamp_row(Some(0)));
+            timestamp.set_bib(bib).unwrap();
+            assert_eq!(timestamp.bib(), Some(bib));
+            assert!(!timestamp.is_persisted());
+            assert_eq!(timestamp.bib().into_sql(), ColumnData::I16(Some(bib)));
+        }
+    }
+
+    #[test]
+    fn negative_bibs_are_rejected_without_mutating_the_timestamp() {
+        let mut timestamp = Timestamp::from(&timestamp_row(Some(256)));
+        for bib in [-1, i16::MIN] {
+            assert!(timestamp.set_bib(bib).is_err());
+            assert_eq!(timestamp.bib(), Some(256));
+            assert!(timestamp.is_persisted());
+        }
+    }
+
+    #[test]
+    fn timestamp_schema_exposes_non_negative_smallint_bib_bounds() {
+        let schema = ::serde_json::to_value(<Timestamp as PartialSchema>::schema()).unwrap();
+        let bib = &schema["properties"][BIB];
+        assert_eq!(bib["minimum"].as_f64(), Some(0.0));
+        assert_eq!(bib["maximum"].as_f64(), Some(f64::from(i16::MAX)));
     }
 }

@@ -138,7 +138,7 @@ impl TimeStrip {
     /// validate whether the bib belongs to the assigned heat.
     /// # Arguments
     /// * `timestamp` - The timestamp whose time identifies the first local match.
-    /// * `bib` - The bib number to assign.
+    /// * `bib` - The bib number to assign (0–32767).
     /// # Returns
     /// A clone of the updated, persisted timestamp.
     /// # Errors
@@ -146,9 +146,10 @@ impl TimeStrip {
     /// [`DbError::NotFound`] if no database row is updated. Connection and SQL
     /// errors are propagated. Persistence errors leave the local assignment
     /// changed; see [`TimeStrip`]'s persistence-failure notes.
-    pub async fn set_bib(&mut self, timestamp: &Timestamp, bib: u8) -> Result<Timestamp, DbError> {
+    /// Negative bibs are rejected without changing the local assignment.
+    pub async fn set_bib(&mut self, timestamp: &Timestamp, bib: i16) -> Result<Timestamp, DbError> {
         if let Some(timestamp) = self.time_stamps.iter_mut().find(|ts| ts.time == timestamp.time) {
-            timestamp.set_bib(bib);
+            timestamp.set_bib(bib)?;
             let mut client = self.pool.get().await?;
             timestamp.update(&mut client).await?;
             return Ok(timestamp.clone());

@@ -1,4 +1,9 @@
 use super::*;
+use ::chrono::DateTime;
+use ::chrono::Local;
+use ::db::tiberius_client::ColumnType;
+use ::db::tiberius_client::IntoSql;
+use ::db::tiberius_client::Row;
 use ::std::io;
 use ::std::io::BufRead;
 use ::std::io::BufReader;
@@ -10,6 +15,7 @@ use ::std::sync::mpsc;
 use ::std::sync::mpsc::Receiver;
 use ::std::thread;
 use ::tracing::Level;
+
 const TEST_MESSAGE: &str = "Hello World!";
 const EXIT_COMMAND: &str = "exit";
 const MESSAGE_END: &str = "\r\n";
@@ -319,7 +325,11 @@ fn start_list_queries_use_the_command_socket_and_preserve_interleaved_events() {
     assert_eq!(request.trim(), "?STARTLIST id=100");
 
     // Queue further push events while the start-list reply is incomplete.
-    fixture.commands.get_mut().write_all(b"1 7 0 'First Club'\r\n").unwrap();
+    fixture
+        .commands
+        .get_mut()
+        .write_all(b"1 256 0 'First Club'\r\n")
+        .unwrap();
     fixture
         .events
         .get_mut()
@@ -337,7 +347,7 @@ fn start_list_queries_use_the_command_socket_and_preserve_interleaved_events() {
         if opened {
             let boats = event.heat.boats.unwrap();
             assert_eq!(boats.len(), 1);
-            assert_eq!(boats[0].bib, 7);
+            assert_eq!(boats[0].bib, 256);
             assert_eq!(boats[0].club, "First Club");
         }
     }
@@ -348,7 +358,7 @@ fn start_list_queries_use_the_command_socket_and_preserve_interleaved_events() {
     fixture
         .commands
         .get_mut()
-        .write_all(b"2 8 0 'Second Club'\r\n\r\n")
+        .write_all(b"2 32767 0 'Second Club'\r\n\r\n")
         .unwrap();
     for (id, opened) in [(300, true), (100, false)] {
         let event = fixture.receiver.recv_timeout(SHUTDOWN_TEST_TIMEOUT).unwrap();
@@ -360,7 +370,7 @@ fn start_list_queries_use_the_command_socket_and_preserve_interleaved_events() {
         if opened {
             let boats = event.heat.boats.unwrap();
             assert_eq!(boats.len(), 1);
-            assert_eq!(boats[0].bib, 8);
+            assert_eq!(boats[0].bib, i16::MAX);
         }
     }
     fixture
@@ -375,6 +385,71 @@ fn start_list_queries_use_the_command_socket_and_preserve_interleaved_events() {
         matches!(push_read, Err(err) if matches!(err.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)),
         "the push socket must receive no queries"
     );
+}
+
+#[test]
+fn open_heat_snapshots_preserve_all_boats_with_large_bibs() {
+    let mut fixture = ConnectedClient::new();
+    let client = fixture.client.clone();
+    let query = thread::spawn(move || client.read_open_heats());
+    let mut request = String::new();
+    fixture.commands.read_line(&mut request).unwrap();
+    assert_eq!(request.trim(), "?OPEN");
+    fixture.commands.get_mut().write_all(b"10 100 4\r\n\r\n").unwrap();
+    request.clear();
+    fixture.commands.read_line(&mut request).unwrap();
+    assert_eq!(request.trim(), "?STARTLIST id=100");
+    fixture
+        .commands
+        .get_mut()
+        .write_all(b"1 255 0 'First'\r\n2 256 0 'Second'\r\n3 32767 0 'Third'\r\n\r\n")
+        .unwrap();
+    let heats = query.join().unwrap().unwrap();
+    assert_eq!(heats.len(), 1);
+    let boats = heats[0].boats.as_ref().unwrap();
+    let bibs: Vec<i16> = boats.iter().map(|boat| boat.bib).collect();
+    assert_eq!(bibs, [255, 256, i16::MAX]);
+    fixture.client.shutdown();
+    fixture.assert_stopped();
+}
+
+#[test]
+fn timestamp_commands_send_large_bibs_and_reject_negative_values_before_io() {
+    let mut fixture = ConnectedClient::new();
+    let time = DateTime::from_timestamp(0, 0).unwrap();
+    let row = Row::builder()
+        .column("timestamp", ColumnType::Datetime2, time.naive_utc().into_sql())
+        .column("splitNr", ColumnType::Int1, 0_u8.into_sql())
+        .column("heatNr", ColumnType::Int2, 10_i16.into_sql())
+        .column("bib", ColumnType::Int2, 256_i16.into_sql())
+        .build();
+    let timestamp = Timestamp::from(&row);
+    assert_eq!(timestamp.bib(), Some(256));
+    let time = timestamp.time.with_timezone(&Local).format("%H:%M:%S%.3f").to_string();
+    let mut request = String::new();
+    for bib in [0, 255, 256, i16::MAX] {
+        fixture.client.send_time(&timestamp, Some(bib)).unwrap();
+        request.clear();
+        fixture.commands.read_line(&mut request).unwrap();
+        assert_eq!(request, format!("TIME time={time} comp=10 split=0 bib={bib}\n"));
+    }
+    fixture.client.send_time(&timestamp, None).unwrap();
+    request.clear();
+    fixture.commands.read_line(&mut request).unwrap();
+    assert_eq!(request, format!("TIME time={time} comp=10 split=0\n"));
+    for bib in [-1, i16::MIN] {
+        assert!(matches!(
+            fixture.client.send_time(&timestamp, Some(bib)),
+            Err(AquariusErr::InvalidMessage(_))
+        ));
+    }
+    assert_no_replayed_command(&mut fixture.commands);
+    fixture.client.shutdown();
+    assert!(matches!(
+        fixture.client.send_time(&timestamp, Some(-1)),
+        Err(AquariusErr::InvalidMessage(_))
+    ));
+    fixture.assert_stopped();
 }
 
 #[test]

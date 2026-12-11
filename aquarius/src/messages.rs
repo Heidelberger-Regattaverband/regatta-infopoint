@@ -9,7 +9,8 @@ use ::std::fmt::Formatter;
 use ::std::fmt::Result as FmtResult;
 use ::std::str::FromStr;
 
-pub(super) type Bib = u8;
+// Non-negative SMALLINT range, matching Entry_Bib and HRV_Timestamp.bib.
+pub(super) type Bib = i16;
 type Lane = u8;
 pub(super) type HeatNr = i16;
 
@@ -236,7 +237,10 @@ impl FromStr for Boat {
         let parts: Vec<&str> = s.splitn(4, ' ').collect();
         if parts.len() == 4 {
             let lane = parts[0].parse()?;
-            let bib: u8 = parts[1].parse()?;
+            let bib: Bib = parts[1].parse()?;
+            if bib < 0 {
+                return Err(AquariusErr::InvalidMessage(format!("Invalid bib: {bib}")));
+            }
             let state: u8 = parts[2].parse()?;
             let club = parts[3].to_owned();
             Ok(Boat::new(lane, bib, club, state))
@@ -255,6 +259,7 @@ impl Display for Boat {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ::chrono::TimeZone;
     use ::tracing::Level;
 
     fn init() {
@@ -360,6 +365,57 @@ mod tests {
         assert_eq!(boat.state, 0);
 
         assert!("1 12".parse::<Boat>().is_err());
+    }
+
+    #[test]
+    fn boat_parser_preserves_bibs_across_the_non_negative_smallint_range() {
+        for bib in ["0", "255", "256", "32767"] {
+            let boat = format!("1 {bib} 0 'Club'").parse::<Boat>().unwrap();
+            assert_eq!(boat.bib.to_string(), bib);
+        }
+    }
+
+    #[test]
+    fn boat_parser_rejects_negative_and_out_of_range_bibs() {
+        for bib in ["-1", "-32768", "32768", "65535", "65536", "invalid"] {
+            assert!(
+                format!("1 {bib} 0 'Club'").parse::<Boat>().is_err(),
+                "invalid bib {bib}"
+            );
+        }
+    }
+
+    #[test]
+    fn start_list_preserves_rows_with_bibs_above_255() {
+        let list = "1 255 0 'First'\n2 256 0 'Second'\n3 32767 0 'Third'"
+            .parse::<ResponseStartList>()
+            .unwrap();
+        let bibs: Vec<String> = list.boats.iter().map(|boat| boat.bib.to_string()).collect();
+        assert_eq!(bibs, ["255", "256", "32767"]);
+    }
+
+    #[test]
+    fn time_commands_preserve_smallint_bibs_and_optional_omission() {
+        let time = Local.with_ymd_and_hms(2026, 12, 11, 10, 20, 30).single().unwrap();
+        for bib in [0, 255, 256, i16::MAX] {
+            let request = RequestSetTime {
+                time,
+                split: Split::Start,
+                heat_nr: 10,
+                bib: Some(bib),
+            };
+            assert_eq!(
+                request.to_string(),
+                format!("TIME time=10:20:30.000 comp=10 split=0 bib={bib}\n")
+            );
+        }
+        let request = RequestSetTime {
+            time,
+            split: Split::Start,
+            heat_nr: 10,
+            bib: None,
+        };
+        assert_eq!(request.to_string(), "TIME time=10:20:30.000 comp=10 split=0\n");
     }
 
     #[test]
