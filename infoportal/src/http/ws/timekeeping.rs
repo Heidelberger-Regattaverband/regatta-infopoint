@@ -31,7 +31,7 @@ use ::db::tiberius::TiberiusPool;
 use ::db::tiberius::user_pool::UserPoolManager;
 use ::db::timekeeper::Split;
 use ::db::timekeeper::TimeStripPage;
-use ::db::timekeeper::TimeStripStore;
+use ::db::timekeeper::TimeStrip;
 use ::db::timekeeper::Timestamp;
 use ::serde::Deserialize;
 use ::serde::Serialize;
@@ -193,7 +193,7 @@ struct TimekeepingActor {
     aquarius_db: Data<Aquarius>,
     heats: Arc<RwLock<Vec<AquariusHeat>>>,
     event_receiver: Option<Receiver<AquariusEvent>>,
-    time_strip: Arc<TimeStripStore>,
+    time_strip: Arc<TimeStrip>,
 }
 
 impl TimekeepingActor {
@@ -215,7 +215,7 @@ impl TimekeepingActor {
             aquarius_client,
             heats: Arc::new(RwLock::new(Vec::new())),
             event_receiver: Some(event_receiver),
-            time_strip: Arc::new(TimeStripStore::new(aquarius_db.active_regatta_id(), pool)),
+            time_strip: Arc::new(TimeStrip::new(aquarius_db.active_regatta_id(), pool)),
             aquarius_db,
         }
     }
@@ -304,11 +304,11 @@ impl Handler<AddTimestamp> for TimekeepingActor {
         ctx.wait(
             actix::fut::wrap_future(async move {
                 let timestamp = match split {
-                    0 => time_strip.add_start(msg.time).await.map_err(|err| {
+                    0 => time_strip.persist_start(msg.time).await.map_err(|err| {
                         error!(?err, "Failed to add start timestamp");
                         "Failed to add start timestamp".to_string()
                     })?,
-                    64 => time_strip.add_finish(msg.time).await.map_err(|err| {
+                    64 => time_strip.persist_finish(msg.time).await.map_err(|err| {
                         error!(?err, "Failed to add finish timestamp");
                         "Failed to add finish timestamp".to_string()
                     })?,
@@ -337,7 +337,7 @@ impl Handler<RetryTimestamp> for TimekeepingActor {
     fn handle(&mut self, msg: RetryTimestamp, ctx: &mut Self::Context) -> Self::Result {
         let time_strip = self.time_strip.clone();
         ctx.wait(
-            actix::fut::wrap_future(async move { time_strip.retry_timestamp(msg.time, msg.split).await }).map(
+            actix::fut::wrap_future(async move { time_strip.retry_persist(msg.time, msg.split).await }).map(
                 |result: Result<Timestamp, DbError>, _actor, ctx: &mut WebsocketContext<TimekeepingActor>| {
                     let event = match result {
                         Ok(timestamp) => ServerEvent::Timestamp { timestamp },
@@ -363,7 +363,7 @@ impl Handler<DeleteTimestamp> for TimekeepingActor {
 
         ctx.wait(
             actix::fut::wrap_future(async move {
-                let timestamp = time_strip.delete(&msg.time).await.map_err(|err| {
+                let timestamp = time_strip.delete_persisted(&msg.time).await.map_err(|err| {
                     error!(?err, "Failed to delete timestamp");
                     "Failed to delete timestamp".to_string()
                 })?;
@@ -389,7 +389,7 @@ impl Handler<UpdateTimestamp> for TimekeepingActor {
         let time_strip = self.time_strip.clone();
         ctx.wait(
             actix::fut::wrap_future(async move {
-                time_strip.set_heat_nr(&msg.time, msg.heat_nr).await.map_err(|err| {
+                time_strip.update_heat(&msg.time, msg.heat_nr).await.map_err(|err| {
                     error!(?err, "Failed to update timestamp heat number");
                     "Failed to update timestamp heat number".to_string()
                 })

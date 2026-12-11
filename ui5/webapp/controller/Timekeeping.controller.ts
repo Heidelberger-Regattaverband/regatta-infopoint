@@ -281,7 +281,7 @@ export default class TimekeepingController extends BaseController {
 
   private applyTimestripPage(page: TimestripPage): void {
     const request = this.pageRequest;
-    if (!request || request.id !== page.request_id) {
+    if (request?.id !== page.request_id) {
       return;
     }
     let rows =

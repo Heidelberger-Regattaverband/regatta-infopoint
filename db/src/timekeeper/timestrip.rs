@@ -4,24 +4,23 @@ use crate::timekeeper::Timestamp;
 use crate::timekeeper::timestamp::Split;
 use ::chrono::DateTime;
 use ::chrono::Utc;
+use ::serde::Serialize;
 use ::std::collections::VecDeque;
 use ::std::collections::vec_deque;
 use ::std::sync::Arc;
 use ::std::time::Instant;
 use ::tracing::info;
 
-/// An in-memory snapshot of start and finish timestamps for a single regatta.
-/// Loading retrieves the 30 most recent persisted timestamps, newest first.
-/// Newly added timestamps are inserted at the front without re-sorting, even
-/// when their supplied times are older than existing entries. Changes made by
-/// other clients are not automatically reflected in this snapshot.
-/// # Persistence failures
-/// Add, assignment, and delete methods change the local snapshot before acquiring
-/// a connection or executing SQL. An error therefore does not leave it unchanged:
-/// failed additions or assignments remain locally, and failed deletions have
-/// already removed their entries. Reload the strip to reconcile it with the
-/// database after a persistence failure. Manual retries reconcile the snapshot
-/// only after database confirmation.
+const PAGE_SIZE: usize = 50;
+
+/// Start/finish timestamp access for one regatta. Immutable database operations
+/// never populate the local snapshot, so WebSocket clients can share an empty
+/// instance without retaining race history or adding a lock around the strip.
+/// The terminal uses `load` and the mutable snapshot helpers instead. Loading
+/// retrieves the 30 most recent persisted timestamps, newest first; new captures
+/// are inserted at the front without re-sorting. Snapshot helpers change the
+/// deque only after database confirmation. Errors leave it unchanged, although
+/// an uncertain database write can still require reloading to reconcile.
 pub struct TimeStrip {
     /// The ID of the regatta this time strip belongs to.
     regatta_id: i32,
@@ -34,6 +33,53 @@ pub struct TimeStrip {
 }
 
 impl TimeStrip {
+    /// Create database access without loading or accumulating a snapshot.
+    pub fn new(regatta_id: i32, pool: Arc<TiberiusPool>) -> Self {
+        Self { regatta_id, time_stamps: VecDeque::new(), pool }
+    }
+
+    /// Read a fresh, bounded database page with an exclusive timestamp cursor.
+    pub async fn page(&self, before: Option<DateTime<Utc>>) -> Result<TimeStripPage, DbError> {
+        let mut client = self.pool.get().await?;
+        let timestamps = Timestamp::query_page(self.regatta_id, before, (PAGE_SIZE + 1) as i32, &mut client).await?;
+        Ok(TimeStripPage::from_timestamps(timestamps))
+    }
+
+    /// Persist a start capture without changing the local snapshot.
+    pub async fn persist_start(&self, time: Option<DateTime<Utc>>) -> Result<Timestamp, DbError> {
+        self.persist_timestamp(Split::Start, time).await
+    }
+
+    /// Persist a finish capture without changing the local snapshot.
+    pub async fn persist_finish(&self, time: Option<DateTime<Utc>>) -> Result<Timestamp, DbError> {
+        self.persist_timestamp(Split::Finish, time).await
+    }
+
+    async fn persist_timestamp(&self, split: Split, time: Option<DateTime<Utc>>) -> Result<Timestamp, DbError> {
+        let mut timestamp = Timestamp::from_time(time.unwrap_or_else(Utc::now), split);
+        let mut client = self.pool.get().await?;
+        timestamp.persist(self.regatta_id, &mut client).await?;
+        Ok(timestamp)
+    }
+
+    /// Retry an original capture without populating the local snapshot.
+    pub async fn retry_persist(&self, time: DateTime<Utc>, split: Split) -> Result<Timestamp, DbError> {
+        let mut client = self.pool.get().await?;
+        Timestamp::retry_persist(time, split, self.regatta_id, &mut client).await
+    }
+
+    /// Update only the persisted heat assignment, including rows outside the snapshot.
+    pub async fn update_heat(&self, time: &DateTime<Utc>, heat_nr: i16) -> Result<Timestamp, DbError> {
+        let mut client = self.pool.get().await?;
+        Timestamp::update_heat_by_time(self.regatta_id, *time, heat_nr, &mut client).await
+    }
+
+    /// Delete a persisted row by timestamp and regatta without changing the snapshot.
+    pub async fn delete_persisted(&self, time: &DateTime<Utc>) -> Result<Timestamp, DbError> {
+        let mut client = self.pool.get().await?;
+        Timestamp::delete_by_time(self.regatta_id, *time, &mut client).await
+    }
+
     /// Loads timestamps for the explicitly selected regatta and uses it for new timestamps.
     /// # Arguments
     /// * `regatta_id` - The selected regatta ID; the active regatta is not resolved here.
@@ -69,8 +115,7 @@ impl TimeStrip {
     /// A clone of the newly added, persisted [`Timestamp`] with [`Split::Start`].
     /// # Errors
     /// Returns a [`DbError`] if connection acquisition or insertion fails. The
-    /// new timestamp remains in the local snapshot; see [`TimeStrip`]'s
-    /// persistence-failure notes.
+    /// local snapshot is left unchanged.
     pub async fn add_start(&mut self, time: Option<DateTime<Utc>>) -> Result<Timestamp, DbError> {
         self.add_timestamp(Split::Start, time).await
     }
@@ -82,31 +127,24 @@ impl TimeStrip {
     /// A clone of the newly added, persisted [`Timestamp`] with [`Split::Finish`].
     /// # Errors
     /// Returns a [`DbError`] if connection acquisition or insertion fails. The
-    /// new timestamp remains in the local snapshot; see [`TimeStrip`]'s
-    /// persistence-failure notes.
+    /// local snapshot is left unchanged.
     pub async fn add_finish(&mut self, time: Option<DateTime<Utc>>) -> Result<Timestamp, DbError> {
         self.add_timestamp(Split::Finish, time).await
     }
 
-    /// Creates a timestamp, inserts it at the front, and persists it for this regatta.
+    /// Persists a capture, then adds it to the local snapshot.
     /// # Arguments
     /// * `split` - Whether the timestamp records a start or finish.
     /// * `time` - The UTC event time, or `None` to use [`Utc::now`].
     /// # Returns
     /// A clone of the newly persisted timestamp.
     /// # Errors
-    /// Returns a [`DbError`] if connection acquisition or insertion fails after
-    /// the timestamp has been added to the local snapshot.
+    /// Returns a [`DbError`] if connection acquisition or insertion fails.
+    /// The local snapshot is left unchanged on failure.
     async fn add_timestamp(&mut self, split: Split, time: Option<DateTime<Utc>>) -> Result<Timestamp, DbError> {
-        let timestamp = Timestamp::from_time(time.unwrap_or_else(Utc::now), split);
-        self.time_stamps.push_front(timestamp.clone());
-        if let Some(timestamp) = self.time_stamps.front_mut() {
-            let mut client = self.pool.get().await?;
-            timestamp.persist(self.regatta_id, &mut client).await?;
-            Ok(timestamp.clone())
-        } else {
-            Ok(timestamp)
-        }
+        let timestamp = self.persist_timestamp(split, time).await?;
+        Self::remember_snapshot(&mut self.time_stamps, &timestamp);
+        Ok(timestamp)
     }
 
     /// Manually retries an original capture, returning the persisted row even
@@ -114,19 +152,14 @@ impl TimeStrip {
     /// preserved. A conflicting regatta/split returns an error, not an overwrite.
     /// The local snapshot is changed only after database confirmation.
     pub async fn retry_timestamp(&mut self, time: DateTime<Utc>, split: Split) -> Result<Timestamp, DbError> {
-        let mut client = self.pool.get().await?;
-        let timestamp = Timestamp::retry_persist(time, split, self.regatta_id, &mut client).await?;
-        if let Some(index) = self.get_index(&timestamp.time) {
-            self.time_stamps[index] = timestamp.clone();
-        } else {
-            self.time_stamps.push_front(timestamp.clone());
-        }
+        let timestamp = self.retry_persist(time, split).await?;
+        Self::remember_snapshot(&mut self.time_stamps, &timestamp);
         Ok(timestamp)
     }
 
     /// Assigns a heat number to a local timestamp and persists its assignments.
     /// The timestamp is identified by its time, not object identity. The database
-    /// update writes both the stored heat number and bib; this method does not
+    /// update changes only the heat number, preserving the current bib; it does not
     /// validate whether the selected heat is open or belongs to this regatta.
     /// # Arguments
     /// * `timestamp` - The timestamp whose time identifies the first local match.
@@ -134,23 +167,17 @@ impl TimeStrip {
     /// # Returns
     /// A clone of the updated, persisted timestamp.
     /// # Errors
-    /// Returns [`DbError::Custom`] if no local timestamp matches, or
-    /// [`DbError::NotFound`] if no database row is updated. Connection and SQL
-    /// errors are propagated. Persistence errors leave the local assignment
-    /// changed; see [`TimeStrip`]'s persistence-failure notes.
+    /// Returns [`DbError::NotFound`] if no matching database row is updated.
+    /// Connection and SQL errors are propagated without changing the snapshot.
     pub async fn set_heat_nr(&mut self, timestamp: &Timestamp, heat_nr: i16) -> Result<Timestamp, DbError> {
-        if let Some(timestamp) = self.time_stamps.iter_mut().find(|ts| ts.time == timestamp.time) {
-            timestamp.set_heat_nr(heat_nr);
-            let mut client = self.pool.get().await?;
-            timestamp.update(&mut client).await?;
-            return Ok(timestamp.clone());
-        }
-        Err(DbError::Custom(format!("Timestamp not found: {:?}", timestamp.time)))
+        let timestamp = self.update_heat(&timestamp.time, heat_nr).await?;
+        Self::remember_snapshot(&mut self.time_stamps, &timestamp);
+        Ok(timestamp)
     }
 
     /// Assigns a bib to a local timestamp and persists its assignments.
     /// The timestamp is identified by its time, not object identity. The database
-    /// update writes both the stored heat number and bib; this method does not
+    /// update changes only the bib, preserving the current heat number; it does not
     /// validate whether the bib belongs to the assigned heat.
     /// # Arguments
     /// * `timestamp` - The timestamp whose time identifies the first local match.
@@ -158,41 +185,31 @@ impl TimeStrip {
     /// # Returns
     /// A clone of the updated, persisted timestamp.
     /// # Errors
-    /// Returns [`DbError::Custom`] if no local timestamp matches, or
-    /// [`DbError::NotFound`] if no database row is updated. Connection and SQL
-    /// errors are propagated. Persistence errors leave the local assignment
-    /// changed; see [`TimeStrip`]'s persistence-failure notes.
+    /// Returns [`DbError::Custom`] for negative bibs, or [`DbError::NotFound`] if
+    /// no matching database row is updated. Connection and SQL errors are
+    /// propagated without changing the snapshot.
     /// Negative bibs are rejected without changing the local assignment.
     pub async fn set_bib(&mut self, timestamp: &Timestamp, bib: i16) -> Result<Timestamp, DbError> {
-        if let Some(timestamp) = self.time_stamps.iter_mut().find(|ts| ts.time == timestamp.time) {
-            timestamp.set_bib(bib)?;
-            let mut client = self.pool.get().await?;
-            timestamp.update(&mut client).await?;
-            return Ok(timestamp.clone());
-        }
-        Err(DbError::Custom(format!("Timestamp not found: {:?}", timestamp.time)))
+        let mut candidate = timestamp.clone();
+        candidate.set_bib(bib)?;
+        let mut client = self.pool.get().await?;
+        let timestamp = candidate.update_bib(self.regatta_id, &mut client).await?;
+        Self::remember_snapshot(&mut self.time_stamps, &timestamp);
+        Ok(timestamp)
     }
 
-    /// Removes the first local timestamp with the given time and deletes it from the database.
-    /// The database deletion matches the timestamp value alone.
+    /// Deletes the row for this regatta, then removes it from the local snapshot.
     /// # Arguments
     /// * `time` - The exact UTC time used to identify the timestamp.
     /// # Returns
     /// The timestamp removed from the local snapshot.
     /// # Errors
-    /// Returns [`DbError::Custom`] if no local timestamp matches, or
-    /// [`DbError::NotFound`] if no database row is deleted. Connection and SQL
-    /// errors are propagated. Persistence errors occur after local removal;
-    /// see [`TimeStrip`]'s persistence-failure notes.
+    /// Returns [`DbError::NotFound`] if no matching database row is deleted.
+    /// Connection and SQL errors are propagated without changing the snapshot.
     pub async fn delete(&mut self, time: &DateTime<Utc>) -> Result<Timestamp, DbError> {
-        if let Some(pos) = self.get_index(time)
-            && let Some(timestamp) = self.time_stamps.remove(pos)
-        {
-            let mut client = self.pool.get().await?;
-            timestamp.delete(&mut client).await?;
-            return Ok(timestamp);
-        }
-        Err(DbError::Custom("Timestamp not found".to_string()))
+        let timestamp = self.delete_persisted(time).await?;
+        self.time_stamps.retain(|entry| entry.time != *time);
+        Ok(timestamp)
     }
 
     /// Returns a borrowed iterator over the timestamps in stored order.
@@ -239,12 +256,89 @@ impl TimeStrip {
         self.time_stamps.clone().into()
     }
 
-    /// Finds the index of the first local timestamp with exactly the given time.
-    /// # Arguments
-    /// * `time` - The UTC time to match.
-    /// # Returns
-    /// The zero-based index in stored order, or `None` if no local entry matches.
-    fn get_index(&self, time: &DateTime<Utc>) -> Option<usize> {
-        self.time_stamps.iter().position(|timestamp| timestamp.time == *time)
+    fn remember_snapshot(time_stamps: &mut VecDeque<Timestamp>, timestamp: &Timestamp) {
+        if let Some(existing) = time_stamps.iter_mut().find(|entry| entry.time == timestamp.time) {
+            *existing = timestamp.clone();
+        } else {
+            time_stamps.push_front(timestamp.clone());
+        }
+    }
+}
+
+/// A bounded database page with the same WebSocket response contract.
+#[derive(Debug, Serialize)]
+pub struct TimeStripPage {
+    pub time_stamps: Vec<Timestamp>,
+    pub has_more: bool,
+    pub next_before: Option<DateTime<Utc>>,
+}
+
+impl TimeStripPage {
+    fn from_timestamps(mut time_stamps: Vec<Timestamp>) -> Self {
+        let has_more = time_stamps.len() > PAGE_SIZE;
+        time_stamps.truncate(PAGE_SIZE);
+        let next_before = if has_more { time_stamps.last().map(|timestamp| timestamp.time) } else { None };
+        Self { time_stamps, has_more, next_before }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ::tiberius::ColumnType;
+    use ::tiberius::IntoSql;
+    use ::tiberius::Row;
+
+    fn persisted_timestamp(seconds: i64, heat_nr: i16, bib: i16) -> Timestamp {
+        let time = DateTime::from_timestamp(seconds, 100).unwrap();
+        let row = Row::builder()
+            .column("timestamp", ColumnType::Datetime2, time.naive_utc().into_sql())
+            .column("splitNr", ColumnType::Int1, 0_u8.into_sql())
+            .column("heatNr", ColumnType::Int2, heat_nr.into_sql())
+            .column("bib", ColumnType::Int2, bib.into_sql())
+            .build();
+        Timestamp::from(&row)
+    }
+
+    #[test]
+    fn pages_are_bounded_and_use_the_last_visible_timestamp_as_the_cursor() {
+        for count in [0, 1, 50, 51] {
+            let timestamps = (0..count).rev().map(|seconds| persisted_timestamp(seconds, 7, 256)).collect();
+            let page = TimeStripPage::from_timestamps(timestamps);
+            assert_eq!(page.time_stamps.len(), usize::try_from(count).unwrap().min(PAGE_SIZE));
+            assert_eq!(page.has_more, count > 50);
+            assert!(page.time_stamps.iter().all(Timestamp::is_persisted));
+            assert_eq!(page.next_before, if count > 50 { page.time_stamps.last().map(|timestamp| timestamp.time) } else { None });
+        }
+    }
+
+    #[test]
+    fn snapshot_updates_replace_exact_keys_and_preserve_stored_order_and_fresh_fields() {
+        let newer = persisted_timestamp(2, 7, 255);
+        let older = persisted_timestamp(1, 7, 256);
+        let mut snapshot = VecDeque::from([newer.clone(), older.clone()]);
+        let updated = persisted_timestamp(1, 12, 512);
+        TimeStrip::remember_snapshot(&mut snapshot, &updated);
+        assert_eq!(snapshot.len(), 2);
+        assert_eq!(snapshot[0].time, newer.time);
+        assert_eq!(snapshot[1].time, older.time);
+        assert_eq!(snapshot[1].heat_nr(), Some(12));
+        assert_eq!(snapshot[1].bib(), Some(512));
+        assert!(snapshot[1].is_persisted());
+        assert_eq!(older.heat_nr(), Some(7));
+        assert_eq!(older.bib(), Some(256));
+    }
+
+    #[test]
+    fn snapshot_insertions_keep_an_owned_copy_and_do_not_reorder_backdated_captures() {
+        let mut snapshot = VecDeque::from([persisted_timestamp(2, 7, 256)]);
+        let mut backdated = persisted_timestamp(1, 12, 512);
+        TimeStrip::remember_snapshot(&mut snapshot, &backdated);
+        backdated.set_bib(1024).unwrap();
+        assert_eq!(snapshot.len(), 2);
+        assert_eq!(snapshot[0].time, backdated.time);
+        assert_eq!(snapshot[0].bib(), Some(512));
+        assert!(snapshot[0].is_persisted());
+        assert!(snapshot[1].time > snapshot[0].time);
     }
 }
