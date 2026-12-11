@@ -126,6 +126,30 @@ The CLI is the authoritative check and works independently of editor settings.
 
 ## Timekeeping recovery
 
+The timestrip loads 50 persisted timestamps per database page. Scroll to the end
+of the loaded rows to fetch and append the next older page. UI5 growing renders
+the loaded rows in batches of 30. **Latest** or **Refresh** returns to the latest
+database page and scrolls to the top. The live window starts at 50 rows and stays
+bounded to the prefetched viewport window. Scrolling down pauses prepending of new
+confirmed rows until Latest/Refresh;
+once you browse older rows, loaded pages are retained until Latest/Refresh.
+When all loaded rows fit onscreen, the table requests another page to make scrolling possible.
+Unconfirmed captures remain visible separately and are never dropped by paging.
+Original timestamp strings are used as cursors, preserving sub-millisecond precision.
+While browsing older rows, new captures are shown while unconfirmed; after saving, use
+**Latest** to see them in the live page. Edits and deletes access the database directly
+and work on older pages without relying on a cached actor snapshot.
+If loading fails, use Refresh after restoring the connection; scrolling does not
+repeatedly retry a failing request.
+
+The WebSocket request is `GetTimestripPage: { before, request_id }`; `before` is
+`null` for the latest page or the exact `next_before` string from the previous
+page. `TimeStripPage` replies include `request_id`, `time_stamps`, `has_more`, and
+`next_before`. Page errors use `TimeStripPageError` with the same request ID.
+Obsolete replies are ignored, and known capture/edit/delete acknowledgements are
+merged into an in-flight page so a slow read cannot undo confirmed changes.
+The legacy `GetTimestrip: null` request still returns the latest bounded page.
+
 If a capture remains **Not confirmed**, reconnect using the header connection-status
 button, then use **Retry save** on that row. This resends the original timestamp and
 Start/Finish type, not the current time. The server inserts a missing capture or

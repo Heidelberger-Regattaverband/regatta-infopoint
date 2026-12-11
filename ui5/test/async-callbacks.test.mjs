@@ -182,6 +182,23 @@ class FakeElement {
     this.tagName = tagName;
     this.attributes = attributes;
     this.parent = parent;
+    this.listeners = new Map();
+    this.clientHeight = 600;
+    this.scrollHeight = 2000;
+    this.scrollTop = 0;
+  }
+  addEventListener(type, listener) {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+    this.listeners.get(type).add(listener);
+  }
+  removeEventListener(type, listener) {
+    this.listeners.get(type)?.delete(listener);
+  }
+  getClientRects() {
+    return this.hidden ? [] : [{}];
+  }
+  get parentElement() {
+    return this.parent;
   }
   contains(target) {
     for (let element = target; element; element = element.parent) {
@@ -470,6 +487,7 @@ function loadController(name) {
       },
       Element: FakeElement,
       document: { body: fakeBody },
+      getComputedStyle: (element) => ({ overflowY: element.overflowY ?? "visible" }),
       location: { protocol: "https:", host: "test.invalid" },
       addEventListener: addBrowserListener,
       removeEventListener: removeBrowserListener,
@@ -1702,7 +1720,7 @@ test("athlete details initializes without the unused table lookup and retains cl
   assert.equal(navigations[0].parameters.clubId, 7);
 });
 
-test("timekeeping uses BaseController directly without navigation subscriptions and retains growing reset", () => {
+test("timekeeping uses BaseController directly without navigation subscriptions or client growing resets", () => {
   const Timekeeping = loadController("Timekeeping");
   assert.equal(Object.getPrototypeOf(Timekeeping.prototype), BaseController.prototype);
   const controller = new Timekeeping();
@@ -1726,7 +1744,7 @@ test("timekeeping uses BaseController directly without navigation subscriptions 
   };
   controller.onNavBack();
   assert.deepEqual(navigations, [Routes.StartPage]);
-  assert.deepEqual(thresholds, [30]);
+  assert.deepEqual(thresholds, []);
   for (const fragment of ["TimekeepingTimestrip", "TimekeepingAquarius"]) {
     const source = readFileSync(new URL(`../webapp/view/${fragment}.fragment.xml`, import.meta.url), "utf8");
     assert.doesNotMatch(source, /onSelectionChange/);
@@ -1745,10 +1763,19 @@ function timekeepingFixture({ storage = new FakeSessionStorage(), regattaId = 7,
   controller.control.getSelectedItem = () => null;
   controller.onInit();
   const root = new FakeElement("div", {}, fakeBody);
+  const tableDom = new FakeElement("table", {}, root);
+  root.overflowY = "auto";
   controller.view.getDomRef = () => root;
+  controller.control.getDomRef = () => tableDom;
+  controller.control.getBinding = () => undefined;
+  controller.control.getItems = () =>
+    controller.models
+      .get("timestrip")
+      .getData()
+      .map(() => ({}));
   for (const name of ["timestrip", "aquariusHeats", "heats"]) controller.models.get(name).setData([]);
   controller.routes.get(Routes.Timekeeping)({});
-  return { controller, icons, root, storage };
+  return { controller, icons, root, storage, tableDom };
 }
 
 test("timekeeping reconnect invalidates and detaches the previous socket before closing it", () => {
@@ -1846,7 +1873,7 @@ test("the active timekeeping socket still requests and updates data normally", (
   assert.equal(socket.url, "wss://test.invalid/api/timekeeping");
   socket.readyState = FakeWebSocket.OPEN;
   socket.onopen({});
-  assert.deepEqual(socket.sent, [{ GetTimestrip: null }]);
+  assert.deepEqual(socket.sent, [{ GetTimestripPage: { before: null, request_id: 1 } }]);
   assert.equal(icons.at(-1), "sap-icon://connected");
 
   socket.onmessage({ data: JSON.stringify({ TimeStrip: { time_stamps: [{ time: "existing" }] } }) });
@@ -1879,10 +1906,363 @@ function connectedTimekeepingFixture() {
   const { controller } = fixture;
   controller.socket.readyState = FakeWebSocket.OPEN;
   controller.socket.onopen({});
+  respondTimestripPage(controller, [{ ...storedTimestamp }]);
   controller.socket.sent.length = 0;
   controller.models.get("timestrip").setData([{ ...storedTimestamp }]);
   return fixture;
 }
+
+function respondTimestripPage(
+  controller,
+  timestamps,
+  {
+    requestId = controller.pageRequest.id,
+    hasMore = false,
+    nextBefore = hasMore ? (timestamps.at(-1)?.time ?? null) : null
+  } = {}
+) {
+  controller.socket.onmessage({
+    data: JSON.stringify({
+      TimeStripPage: { request_id: requestId, time_stamps: timestamps, has_more: hasMore, next_before: nextBefore }
+    })
+  });
+}
+
+function persistedPage(count = 50, start = 1000) {
+  return Array.from({ length: count }, (_, index) => ({
+    ...storedTimestamp,
+    time: new Date(Date.parse("2026-05-23T10:00:00Z") + (start - index) * 1000).toISOString()
+  }));
+}
+
+function scrollingTimekeepingFixture() {
+  const fixture = connectedTimekeepingFixture();
+  fixture.controller.onBeforeShow();
+  fixture.controller.onAfterRendering();
+  return fixture;
+}
+
+function fireTableScroll(fixture, target = fixture.root) {
+  for (const listener of Array.from(fixture.root.listeners.get("scroll") ?? [])) listener({ target });
+}
+
+function scrollToEnd(fixture) {
+  fixture.root.scrollHeight = fixture.controller.table.getItems().length * 40;
+  fixture.root.scrollTop = Math.max(0, fixture.root.scrollHeight - fixture.root.clientHeight);
+  fireTableScroll(fixture);
+}
+
+test("table scrolling appends cursor pages once and Latest resets the live window", () => {
+  const fixture = scrollingTimekeepingFixture();
+  const { controller, root } = fixture;
+  const latest = persistedPage();
+  controller.onRefreshButtonPress({});
+  respondTimestripPage(controller, latest, { hasMore: true });
+  const cursor = latest.at(-1).time;
+  fireTableScroll(fixture);
+  assert.equal(controller.pageRequest, undefined, "scrolling away from the bottom does not fetch");
+  scrollToEnd(fixture);
+  assert.equal(controller.socket.sent.at(-1).GetTimestripPage.before, cursor);
+  assert.equal(controller.models.get("timestripPage").getData().busy, true);
+  const requests = controller.socket.sent.length;
+  scrollToEnd(fixture);
+  assert.equal(controller.socket.sent.length, requests, "a page already loading is not requested twice");
+  const older = persistedPage(50, 950);
+  respondTimestripPage(controller, older, { hasMore: true });
+  assert.equal(controller.browsingOlder, true);
+  assert.equal(controller.models.get("timestrip").getData().length, 100);
+  assert.equal(controller.models.get("timestrip").getData()[0].time, latest[0].time);
+  scrollToEnd(fixture);
+  respondTimestripPage(controller, persistedPage(10, 900));
+  assert.equal(controller.models.get("timestripPage").getData().hasOlder, false);
+  assert.equal(controller.models.get("timestrip").getData().length, 110);
+  controller.onLatestPage({});
+  assert.equal(controller.socket.sent.at(-1).GetTimestripPage.before, null);
+  respondTimestripPage(controller, latest, { hasMore: true });
+  assert.equal(controller.browsingOlder, false);
+  assert.equal(controller.models.get("timestrip").getData().length, 50);
+  assert.equal(root.scrollTop, 0);
+  assert.equal(controller.models.get("timestripPage").getData().latest, true);
+});
+
+test("the live timestrip stays at 50 persisted rows without dropping pending captures", () => {
+  const { controller, storage } = connectedTimekeepingFixture();
+  controller.onRefreshButtonPress({});
+  respondTimestripPage(controller, persistedPage());
+  const pending = { ...storedTimestamp, time: "2026-05-23T09:00:00Z", persisted: false };
+  controller.unconfirmedCaptures.set(controller.timestampKey(pending.time), pending);
+  controller.storeUnconfirmedCaptures();
+  for (const timestamp of persistedPage(600, 2000).reverse()) {
+    controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp } }) });
+  }
+  const rows = controller.models.get("timestrip").getData();
+  assert.equal(rows.length, 51);
+  assert.equal(rows[0], pending);
+  assert.equal(rows.filter((row) => row.persisted).length, 50);
+  assert.equal(controller.nextBefore, rows.at(-1).time);
+  assert.equal(controller.models.get("timestripPage").getData().hasOlder, true);
+  assert.equal(JSON.parse(storage.getItem(controller.captureStorageKey)).length, 1);
+});
+
+test("browsing older rows does not prepend new confirmations and old rows remain editable", () => {
+  const fixture = scrollingTimekeepingFixture();
+  const { controller } = fixture;
+  const latest = persistedPage();
+  controller.onRefreshButtonPress({});
+  respondTimestripPage(controller, latest, { hasMore: true });
+  scrollToEnd(fixture);
+  const older = persistedPage(50, 900);
+  respondTimestripPage(controller, older, { hasMore: true });
+  const before = controller.nextBefore;
+  const event = timestampChangeEvent(controller, "12");
+  event.getSource().getBindingContext = () => ({ getObject: () => older[0] });
+  controller.onHeatChange(event);
+  assert.deepEqual(controller.socket.sent.at(-1), { UpdateTimestamp: { time: older[0].time, heat_nr: 12 } });
+  controller.onStartButtonPress();
+  const capture = controller.models.get("timestrip").getData()[0];
+  assert.equal(capture.persisted, false);
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: { ...capture, persisted: true } } }) });
+  assert.equal(controller.models.get("timestrip").getData().length, 100);
+  assert.equal(controller.nextBefore, before);
+  assert.equal(controller.models.get("timestrip").getData()[0].time, latest[0].time);
+  controller.onDeleteTimestamp(event);
+  popupState.dialog = false;
+  confirmations.at(-1).onClose("OK");
+  assert.deepEqual(controller.socket.sent.at(-1), { DeleteTimestamp: { time: older[0].time } });
+});
+
+test("an insertion within loaded older rows retains the tail and the next cursor", () => {
+  const fixture = scrollingTimekeepingFixture();
+  const { controller } = fixture;
+  controller.onRefreshButtonPress({});
+  respondTimestripPage(controller, persistedPage(), { hasMore: true });
+  scrollToEnd(fixture);
+  const older = persistedPage(50, 900);
+  respondTimestripPage(controller, older, { hasMore: true });
+  const inserted = { ...older[20], time: new Date(Date.parse(older[20].time) + 500).toISOString() };
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: inserted } }) });
+  const rows = controller.models.get("timestrip").getData();
+  assert.equal(rows.length, 101);
+  assert.equal(controller.nextBefore, rows.at(-1).time);
+  assert.equal(controller.nextBefore, older.at(-1).time);
+  scrollToEnd(fixture);
+  assert.equal(controller.socket.sent.at(-1).GetTimestripPage.before, rows.at(-1).time);
+});
+
+test("an older-page request in flight keeps rows displaced by a newly confirmed backdated capture", () => {
+  const fixture = scrollingTimekeepingFixture();
+  const { controller } = fixture;
+  const latest = persistedPage();
+  controller.onRefreshButtonPress({});
+  respondTimestripPage(controller, latest, { hasMore: true });
+  scrollToEnd(fixture);
+  const added = { ...latest[20], time: new Date(Date.parse(latest[20].time) + 500).toISOString() };
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: added } }) });
+  respondTimestripPage(controller, persistedPage(50, 950), { hasMore: true });
+  const rows = controller.models.get("timestrip").getData();
+  assert.equal(rows.length, 101);
+  assert.ok(rows.some((row) => row.time === latest.at(-1).time));
+  assert.ok(rows.some((row) => row.time === added.time));
+});
+
+test("an empty appended page stops loading without dropping loaded rows or unconfirmed captures", () => {
+  const fixture = scrollingTimekeepingFixture();
+  const { controller, storage } = fixture;
+  controller.onFinishButtonPress();
+  const capture = controller.models.get("timestrip").getData()[0];
+  controller.onRefreshButtonPress({});
+  respondTimestripPage(controller, persistedPage(), { hasMore: true });
+  scrollToEnd(fixture);
+  respondTimestripPage(controller, []);
+  assert.equal(controller.models.get("timestrip").getData().length, 51);
+  assert.equal(controller.models.get("timestrip").getData()[0], capture);
+  assert.equal(controller.unconfirmedCaptures.size, 1);
+  assert.equal(JSON.parse(storage.getItem(controller.captureStorageKey)).length, 1);
+  const requests = controller.socket.sent.length;
+  scrollToEnd(fixture);
+  assert.equal(controller.socket.sent.length, requests);
+  controller.onRefreshButtonPress({});
+  assert.equal(controller.socket.sent.at(-1).GetTimestripPage.before, null);
+  respondTimestripPage(controller, []);
+  assert.equal(controller.models.get("timestrip").getData().length, 1);
+  assert.equal(controller.models.get("timestripPage").getData().latest, true);
+});
+
+test("late page replies are ignored and failed scroll loads wait for an explicit refresh", () => {
+  const fixture = scrollingTimekeepingFixture();
+  const { controller } = fixture;
+  controller.onRefreshButtonPress({});
+  respondTimestripPage(controller, persistedPage(), { hasMore: true });
+  const original = controller.models.get("timestrip").getData()[0];
+  scrollToEnd(fixture);
+  const stale = controller.pageRequest.id;
+  controller.onRefreshButtonPress({});
+  const current = controller.pageRequest.id;
+  respondTimestripPage(controller, persistedPage(), { requestId: stale });
+  controller.socket.onmessage({
+    data: JSON.stringify({ TimeStripPageError: { request_id: stale, error: "Obsolete" } })
+  });
+  assert.equal(controller.models.get("timestrip").getData()[0], original);
+  assert.equal(controller.models.get("timestripPage").getData().busy, true);
+  assert.deepEqual(controller.errorToasts, []);
+  controller.socket.onmessage({
+    data: JSON.stringify({ TimeStripPageError: { request_id: current, error: "Read failed" } })
+  });
+  assert.equal(controller.models.get("timestripPage").getData().busy, false);
+  assert.equal(controller.browsingOlder, true);
+  assert.deepEqual(controller.errorToasts, ["Read failed"]);
+  const requests = controller.socket.sent.length;
+  for (let count = 0; count < 5; count++) scrollToEnd(fixture);
+  assert.equal(controller.socket.sent.length, requests);
+  controller.onRefreshButtonPress({});
+  assert.equal(controller.pageLoadFailed, false);
+  respondTimestripPage(controller, persistedPage(), { hasMore: true });
+});
+
+test("a page read in flight cannot undo acknowledged captures, heat edits, or deletions", () => {
+  const { controller } = connectedTimekeepingFixture();
+  const rows = persistedPage();
+  controller.onRefreshButtonPress({});
+  respondTimestripPage(controller, rows, { hasMore: true });
+  controller.onRefreshButtonPress({});
+  const updated = { ...rows[0], heat_nr: 12 };
+  const added = persistedPage(1, 2000)[0];
+  for (const timestamp of [updated, added]) {
+    controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp } }) });
+  }
+  controller.socket.onmessage({ data: JSON.stringify({ TimestampDeleted: { time: rows[1].time } }) });
+  respondTimestripPage(controller, rows, { hasMore: true });
+  const current = controller.models.get("timestrip").getData();
+  assert.equal(current.length, 50);
+  assert.equal(current[0].time, added.time);
+  assert.equal(current.find((row) => row.time === updated.time).heat_nr, 12);
+  assert.equal(
+    current.some((row) => row.time === rows[1].time),
+    false
+  );
+});
+
+test("scroll cursors retain sub-millisecond precision and offline paging does not change the view", () => {
+  const fixture = scrollingTimekeepingFixture();
+  const { controller } = fixture;
+  const rows = Array.from({ length: 50 }, (_, index) => ({
+    ...storedTimestamp,
+    time: `2026-05-23T10:00:00.${String(index + 1).padStart(7, "0")}Z`
+  }));
+  const newer = rows.at(-1);
+  const older = rows[0];
+  controller.onRefreshButtonPress({});
+  respondTimestripPage(controller, rows, { hasMore: true, nextBefore: older.time });
+  assert.equal(controller.models.get("timestrip").getData()[0].time, newer.time);
+  assert.equal(controller.nextBefore, older.time);
+  controller.disconnect();
+  scrollToEnd(fixture);
+  assert.equal(controller.browsingOlder, true);
+  assert.equal(controller.models.get("timestripPage").getData().busy, false);
+  assert.equal(controller.models.get("timestrip").getData()[0].time, newer.time);
+  assert.deepEqual(controller.errorToasts, ["timekeeping.notConnected"]);
+});
+
+test("scroll handlers wait for loaded rows to render and ignore hidden tables and unrelated scrolling", () => {
+  const fixture = scrollingTimekeepingFixture();
+  const { controller, root, tableDom } = fixture;
+  controller.onRefreshButtonPress({});
+  respondTimestripPage(controller, persistedPage(), { hasMore: true });
+  controller.control.getItems = () => Array.from({ length: 30 }, () => ({}));
+  scrollToEnd(fixture);
+  assert.equal(controller.pageRequest, undefined);
+  controller.control.getItems = () =>
+    controller.models
+      .get("timestrip")
+      .getData()
+      .map(() => ({}));
+  tableDom.hidden = true;
+  scrollToEnd(fixture);
+  assert.equal(controller.pageRequest, undefined);
+  tableDom.hidden = false;
+  fireTableScroll(fixture, new FakeElement("div", {}, root));
+  assert.equal(controller.pageRequest, undefined);
+  scrollToEnd(fixture);
+  assert.ok(controller.pageRequest);
+});
+
+test("short scroll containers load only enough additional rows to make scrolling possible", () => {
+  const fixture = scrollingTimekeepingFixture();
+  const { controller, root } = fixture;
+  controller.onRefreshButtonPress({});
+  respondTimestripPage(controller, persistedPage(), { hasMore: true });
+  root.clientHeight = 3000;
+  root.scrollHeight = 2000;
+  controller.onTimestripUpdateFinished({});
+  assert.ok(controller.pageRequest);
+  const requests = controller.socket.sent.length;
+  controller.onTimestripUpdateFinished({});
+  assert.equal(controller.socket.sent.length, requests);
+  respondTimestripPage(controller, persistedPage(50, 950), { hasMore: true });
+  root.scrollHeight = 4000;
+  controller.onTimestripUpdateFinished({});
+  assert.equal(controller.pageRequest, undefined);
+  assert.equal(controller.socket.sent.length, requests);
+  assert.equal(controller.browsingOlder, false, "viewport filling does not pause the live view");
+  const timestamp = persistedPage(1, 2000)[0];
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp } }) });
+  assert.equal(controller.models.get("timestrip").getData().length, 100);
+  assert.equal(controller.models.get("timestrip").getData()[0].time, timestamp.time);
+});
+
+test("scroll handlers follow visibility and rendering without retaining old DOM roots", () => {
+  for (const action of ["hide", "exit", "render"]) {
+    const fixture = scrollingTimekeepingFixture();
+    const { controller, root, tableDom } = fixture;
+    controller.onRefreshButtonPress({});
+    respondTimestripPage(controller, persistedPage(), { hasMore: true });
+    root.scrollTop = root.scrollHeight - root.clientHeight;
+    assert.equal(root.listeners.get("scroll").size, 1);
+    if (action === "hide") controller.onBeforeHide();
+    else if (action === "exit") controller.onExit();
+    else {
+      const replacement = new FakeElement("div", {}, fakeBody);
+      tableDom.parent = replacement;
+      controller.view.getDomRef = () => replacement;
+      controller.onAfterRendering();
+      assert.equal(replacement.listeners.get("scroll").size, 1);
+    }
+    assert.equal(root.listeners.get("scroll").size, 0);
+    controller.scrollListener({ target: root });
+    assert.equal(controller.pageRequest, undefined);
+    assert.deepEqual(controller.errorToasts, []);
+  }
+});
+
+test("timestrip uses scroll-to-grow with Latest and Refresh instead of paging buttons", () => {
+  const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
+  const view = readFileSync(new URL("../webapp/view/Timekeeping.view.xml", import.meta.url), "utf8");
+  assert.match(view, /<mvc:View\b[^>]*height="100%"/);
+  const page = view.match(/<Page\b(?:[^>"']|"[^"]*"|'[^']*')*>/)?.[0];
+  assert.match(page, /enableScrolling="false"/);
+  assert.match(view, /<IconTabBar\b[^>]*stretchContentHeight="true"/);
+  assert.match(source, /growing="true"/);
+  assert.match(source, /growingScrollToLoad="true"/);
+  assert.match(source, /growingThreshold="30"/);
+  assert.doesNotMatch(source, /onOlderPage|onNewerPage/);
+  assert.match(source, /busy="\{timestripPage>\/busy\}"/);
+  const buttons = Array.from(source.matchAll(/<Button\b(?:[^>"']|"[^"]*"|'[^']*')*\/>/g), (match) => match[0]);
+  for (const [handler, property, inverted] of [["onLatestPage", "latest", true]]) {
+    const button = buttons.find((button) => button.includes(`press=".${handler}"`));
+    assert.ok(button);
+    const enabled = button.match(/enabled="([^"]+)"/)?.[1];
+    for (const busy of [false, true]) {
+      for (const flag of [false, true]) {
+        const expression = enabled
+          .slice(2, -1)
+          .replaceAll("&amp;", "&")
+          .replaceAll(`%{timestripPage>/${property}}`, "flag")
+          .replaceAll("%{timestripPage>/busy}", "busy");
+        assert.equal(vm.runInNewContext(expression, { flag, busy }), (inverted ? !flag : flag) && !busy);
+      }
+    }
+  }
+});
 
 test("Aquarius connection status is independent of the WebSocket and an empty heat list", () => {
   const { controller, icons } = timekeepingFixture();
@@ -2053,7 +2433,7 @@ test("a reload and re-login restore an offline capture in the same tab without s
   controller.socket.readyState = FakeWebSocket.OPEN;
   controller.socket.onopen({});
   controller.socket.onmessage({ data: JSON.stringify({ TimeStrip: { time_stamps: [] } }) });
-  assert.deepEqual(controller.socket.sent, [{ GetTimestrip: null }]);
+  assert.deepEqual(controller.socket.sent, [{ GetTimestripPage: { before: null, request_id: 1 } }]);
   controller.onRetryTimestamp(timestampChangeEvent(controller, ""));
   assert.deepEqual(controller.socket.sent.at(-1), { RetryTimestamp: { time: original.time, split: original.split } });
   assert.equal(controller.models.get("timestrip").getData()[0].persisted, false);
@@ -2241,7 +2621,7 @@ test("reconnect snapshots retain unconfirmed captures without automatically repl
   socket.onmessage({ data: JSON.stringify({ TimeStrip: { time_stamps: [storedTimestamp] } }) });
   assert.equal(controller.models.get("timestrip").getData()[0], capture);
   assert.equal(controller.models.get("timestrip").getData().length, 2);
-  assert.deepEqual(socket.sent, [{ GetTimestrip: null }]);
+  assert.deepEqual(socket.sent, [{ GetTimestripPage: { before: null, request_id: 2 } }]);
   assert.equal(controller.unconfirmedCaptures.size, 1);
 });
 
@@ -2290,7 +2670,7 @@ test("offline retries retain the capture and reconnecting still does not replay 
     controller.socket.readyState = FakeWebSocket.OPEN;
     controller.socket.onopen({});
     controller.socket.onmessage({ data: JSON.stringify({ TimeStrip: { time_stamps: [] } }) });
-    assert.deepEqual(controller.socket.sent, [{ GetTimestrip: null }]);
+    assert.deepEqual(controller.socket.sent, [{ GetTimestripPage: { before: null, request_id: 2 } }]);
     assert.equal(controller.models.get("timestrip").getData()[0], capture);
   }
 });
@@ -2562,24 +2942,22 @@ test("offline keyboard deletion still confirms but cannot remove the persisted r
   assert.deepEqual(controller.infoToasts, []);
 });
 
-test("snapshots from a failed server strip cannot hide persisted rows; refresh reloads through a new socket", () => {
+test("failed writes reject legacy snapshots; refresh requests a fresh database page on the existing socket", () => {
   const { controller } = connectedTimekeepingFixture();
   const socket = controller.socket;
   const timestamp = controller.models.get("timestrip").getData()[0];
   confirmTimestampDeletion(controller);
   socket.onmessage({ data: JSON.stringify({ Error: { error: "Delete rejected" } }) });
-  // TimeStrip.delete removes its cached row before attempting SQL, so this is not authoritative.
+  // A cached snapshot from an older backend is not authoritative after a failed write.
   socket.onmessage({ data: JSON.stringify({ TimeStrip: { time_stamps: [] } }) });
   assert.equal(controller.models.get("timestrip").getData()[0], timestamp);
   controller.onRefreshButtonPress({});
-  assert.notEqual(controller.socket, socket);
-  assert.equal(socket.closeCalls, 1);
-  const refreshed = controller.socket;
-  refreshed.readyState = FakeWebSocket.OPEN;
-  refreshed.onopen({});
-  refreshed.onmessage({ data: JSON.stringify({ TimeStrip: { time_stamps: [storedTimestamp] } }) });
+  assert.equal(controller.socket, socket);
+  assert.equal(socket.closeCalls, 0);
+  respondTimestripPage(controller, [storedTimestamp]);
   assert.equal(controller.models.get("timestrip").getData()[0].persisted, true);
-  assert.deepEqual(refreshed.sent, [{ GetTimestrip: null }]);
+  assert.deepEqual(socket.sent.at(-1), { GetTimestripPage: { before: null, request_id: 2 } });
+  assert.equal(controller.timestripNeedsReload, false);
 });
 
 test("a rejected heat assignment cannot overwrite the confirmed value through a mutated server snapshot", () => {
@@ -2603,7 +2981,7 @@ test("timestamp matching retains distinct sub-millisecond server times", () => {
     data: JSON.stringify({ Timestamp: { timestamp: { ...first, time: "2026-05-23T10:00:00.1231Z", heat_nr: 12 } } })
   });
   assert.equal(controller.models.get("timestrip").getData().length, 2);
-  assert.equal(controller.models.get("timestrip").getData()[1], second);
+  assert.equal(controller.models.get("timestrip").getData()[0], second);
   controller.socket.onmessage({ data: JSON.stringify({ TimestampDeleted: { time: "2026-05-23T10:00:00.1231Z" } }) });
   assert.deepEqual(Array.from(controller.models.get("timestrip").getData()), [second]);
 });

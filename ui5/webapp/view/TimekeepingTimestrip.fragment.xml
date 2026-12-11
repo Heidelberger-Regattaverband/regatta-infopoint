@@ -4,9 +4,11 @@
     id="timestripTable"
     autoPopinMode="true"
     items="{path:'timestrip>/',templateShareable:false}"
+    busy="{timestripPage>/busy}"
     growing="true"
     growingScrollToLoad="true"
     growingThreshold="30"
+    updateFinished=".onTimestripUpdateFinished"
     mode="SingleSelectMaster"
     sticky="HeaderToolbar,ColumnHeaders"
     class="sapUiNoContentPadding"
@@ -16,12 +18,20 @@
     <headerToolbar>
       <OverflowToolbar>
         <content>
+          <Button
+            text="{=!${device>/system/phone}?${i18n>timekeeping.page.latest}:''}"
+            tooltip="{i18n>timekeeping.page.latest}"
+            icon="sap-icon://home"
+            enabled="{= !%{timestripPage>/latest} &amp;&amp; !%{timestripPage>/busy} }"
+            press=".onLatestPage"
+          />
           <ToolbarSpacer />
           <!-- Refresh button -->
           <Button
             text="{=!${device>/system/phone}?${i18n>common.refresh}:''}"
             tooltip="{i18n>common.refresh}"
             icon="sap-icon://refresh"
+            enabled="{= !%{timestripPage>/busy} }"
             press=".onRefreshButtonPress"
           />
         </content>

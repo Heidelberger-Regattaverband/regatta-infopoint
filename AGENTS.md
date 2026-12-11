@@ -67,6 +67,7 @@ Key modules:
 - `db/src/tiberius/` — `connection.rs`, `pool.rs` (global pool), `user_pool.rs` (per-user pool for admin writes), `row_column.rs` (typed row deserialization traits)
 - `db/src/cache.rs` — `Cache<K,V>` / `Caches` abstraction
 - `db/src/timekeeper/` — `Timestamp` (persist start/finish times), `TimeStrip` (ordered timestamps)
+- `db/src/timekeeper/store.rs` — Stateless `TimeStripStore` for WebSocket paging (50 rows) and timestamp-scoped database edits; the terminal timekeeper keeps its `TimeStrip` snapshot API
 - `db/src/aquarius/flags_scraper.rs` — Scrapes athlete flag images
 
 ### `aquarius` (library)
