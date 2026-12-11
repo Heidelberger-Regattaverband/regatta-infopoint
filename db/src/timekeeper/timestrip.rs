@@ -35,7 +35,11 @@ pub struct TimeStrip {
 impl TimeStrip {
     /// Create database access without loading or accumulating a snapshot.
     pub fn new(regatta_id: i32, pool: Arc<TiberiusPool>) -> Self {
-        Self { regatta_id, time_stamps: VecDeque::new(), pool }
+        Self {
+            regatta_id,
+            time_stamps: VecDeque::new(),
+            pool,
+        }
     }
 
     /// Read a fresh, bounded database page with an exclusive timestamp cursor.
@@ -99,11 +103,8 @@ impl TimeStrip {
             let mut client = pool.get().await?;
             Timestamp::query_all_for_regatta(regatta_id, None, None, &mut client).await?
         };
-        let time_strip = TimeStrip {
-            regatta_id,
-            time_stamps: VecDeque::from(time_stamps),
-            pool,
-        };
+        let mut time_strip = Self::new(regatta_id, pool);
+        time_strip.time_stamps = VecDeque::from(time_stamps);
         info!(regatta_id, elapsed = ?start.elapsed(), "Loaded time strip:");
         Ok(time_strip)
     }
@@ -162,7 +163,7 @@ impl TimeStrip {
     /// update changes only the heat number, preserving the current bib; it does not
     /// validate whether the selected heat is open or belongs to this regatta.
     /// # Arguments
-    /// * `timestamp` - The timestamp whose time identifies the first local match.
+    /// * `timestamp` - The timestamp whose time identifies the database row.
     /// * `heat_nr` - The heat number to assign.
     /// # Returns
     /// A clone of the updated, persisted timestamp.
@@ -180,7 +181,7 @@ impl TimeStrip {
     /// update changes only the bib, preserving the current heat number; it does not
     /// validate whether the bib belongs to the assigned heat.
     /// # Arguments
-    /// * `timestamp` - The timestamp whose time identifies the first local match.
+    /// * `timestamp` - The timestamp whose time identifies the database row.
     /// * `bib` - The bib number to assign (0–32767).
     /// # Returns
     /// A clone of the updated, persisted timestamp.
@@ -277,8 +278,16 @@ impl TimeStripPage {
     fn from_timestamps(mut time_stamps: Vec<Timestamp>) -> Self {
         let has_more = time_stamps.len() > PAGE_SIZE;
         time_stamps.truncate(PAGE_SIZE);
-        let next_before = if has_more { time_stamps.last().map(|timestamp| timestamp.time) } else { None };
-        Self { time_stamps, has_more, next_before }
+        let next_before = if has_more {
+            time_stamps.last().map(|timestamp| timestamp.time)
+        } else {
+            None
+        };
+        Self {
+            time_stamps,
+            has_more,
+            next_before,
+        }
     }
 }
 
@@ -303,12 +312,22 @@ mod tests {
     #[test]
     fn pages_are_bounded_and_use_the_last_visible_timestamp_as_the_cursor() {
         for count in [0, 1, 50, 51] {
-            let timestamps = (0..count).rev().map(|seconds| persisted_timestamp(seconds, 7, 256)).collect();
+            let timestamps = (0..count)
+                .rev()
+                .map(|seconds| persisted_timestamp(seconds, 7, 256))
+                .collect();
             let page = TimeStripPage::from_timestamps(timestamps);
             assert_eq!(page.time_stamps.len(), usize::try_from(count).unwrap().min(PAGE_SIZE));
             assert_eq!(page.has_more, count > 50);
             assert!(page.time_stamps.iter().all(Timestamp::is_persisted));
-            assert_eq!(page.next_before, if count > 50 { page.time_stamps.last().map(|timestamp| timestamp.time) } else { None });
+            assert_eq!(
+                page.next_before,
+                if count > 50 {
+                    page.time_stamps.last().map(|timestamp| timestamp.time)
+                } else {
+                    None
+                }
+            );
         }
     }
 
