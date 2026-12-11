@@ -31,7 +31,6 @@ interface TimekeepingTimestamp {
 interface TimestripPage {
   request_id: number;
   time_stamps: TimekeepingTimestamp[];
-  has_more: boolean;
   next_before: string | null;
 }
 
@@ -42,7 +41,7 @@ interface PageRequest {
 }
 
 const PAGE_SIZE = 50;
-const INITIAL_PAGE_STATE = { busy: false, hasOlder: false, latest: true };
+const INITIAL_PAGE_STATE = { busy: false, latest: true };
 
 type TimekeepingCommand =
   | { AddStart: { time: string } }
@@ -322,7 +321,6 @@ export default class TimekeepingController extends BaseController {
     this.timestripNeedsReload = false;
     this.setPageState({
       busy: false,
-      hasOlder: page.has_more,
       latest: !this.browsingOlder
     });
     this.replaceTimestrip(rows);
@@ -580,11 +578,8 @@ export default class TimekeepingController extends BaseController {
     );
     const rows = Array.from(unique.values()).sort((left, right) => this.compareTimes(right.time, left.time));
     const browsing = this.browsingOlder || !!this.pageRequest?.before;
-    if (!browsing) {
-      const hasOlder =
-        super.getViewJSONModel(TimekeepingController.PAGE_MODEL).getData().hasOlder || rows.length > this.liveRowLimit;
-      this.setPageState({ hasOlder });
-      this.nextBefore = hasOlder ? (rows[Math.min(rows.length, this.liveRowLimit) - 1]?.time ?? this.nextBefore) : null;
+    if (!browsing && (this.nextBefore !== null || rows.length > this.liveRowLimit)) {
+      this.nextBefore = rows[Math.min(rows.length, this.liveRowLimit) - 1]?.time ?? this.nextBefore;
     }
     if (!browsing) rows.splice(this.liveRowLimit);
     const unconfirmed = Array.from(this.unconfirmedCaptures.values()).reverse();

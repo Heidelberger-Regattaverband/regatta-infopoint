@@ -144,8 +144,9 @@ repeatedly retry a failing request.
 
 The WebSocket request is `GetTimestripPage: { before, request_id }`; `before` is
 `null` for the latest page or the exact `next_before` string from the previous
-page. `TimeStripPage` replies include `request_id`, `time_stamps`, `has_more`, and
-`next_before`. Page errors use `TimeStripPageError` with the same request ID.
+page. `TimeStripPage` replies include `request_id`, `time_stamps`, and `next_before`.
+A `null` cursor marks the final page; a non-null cursor allows loading older rows.
+Page errors use `TimeStripPageError` with the same request ID.
 Obsolete replies are ignored, and known capture/edit/delete acknowledgements are
 merged into an in-flight page so a slow read cannot undo confirmed changes.
 The legacy `GetTimestrip: null` request still returns the latest bounded page.

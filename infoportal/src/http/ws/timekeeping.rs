@@ -822,12 +822,11 @@ mod tests {
                 request_id: 42,
                 page: TimeStripPage {
                     time_stamps: Vec::new(),
-                    has_more: false,
                     next_before: None
                 }
             })
             .unwrap(),
-            json!({ "TimeStripPage": { "request_id": 42, "time_stamps": [], "has_more": false, "next_before": null } })
+            json!({ "TimeStripPage": { "request_id": 42, "time_stamps": [], "next_before": null } })
         );
         assert_eq!(
             serde_json::to_value(ServerEvent::TimeStripPageError {

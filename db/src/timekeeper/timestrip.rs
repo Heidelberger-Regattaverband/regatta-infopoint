@@ -266,26 +266,23 @@ impl TimeStrip {
     }
 }
 
-/// A bounded database page with the same WebSocket response contract.
+/// A bounded database page. A cursor indicates another page; `None` marks the end.
 #[derive(Debug, Serialize)]
 pub struct TimeStripPage {
     pub time_stamps: Vec<Timestamp>,
-    pub has_more: bool,
     pub next_before: Option<DateTime<Utc>>,
 }
 
 impl TimeStripPage {
     fn from_timestamps(mut time_stamps: Vec<Timestamp>) -> Self {
-        let has_more = time_stamps.len() > PAGE_SIZE;
-        time_stamps.truncate(PAGE_SIZE);
-        let next_before = if has_more {
-            time_stamps.last().map(|timestamp| timestamp.time)
+        let next_before = if time_stamps.len() > PAGE_SIZE {
+            Some(time_stamps[PAGE_SIZE - 1].time)
         } else {
             None
         };
+        time_stamps.truncate(PAGE_SIZE);
         Self {
             time_stamps,
-            has_more,
             next_before,
         }
     }
@@ -318,7 +315,7 @@ mod tests {
                 .collect();
             let page = TimeStripPage::from_timestamps(timestamps);
             assert_eq!(page.time_stamps.len(), usize::try_from(count).unwrap().min(PAGE_SIZE));
-            assert_eq!(page.has_more, count > 50);
+            assert_eq!(page.next_before.is_some(), count > 50);
             assert!(page.time_stamps.iter().all(Timestamp::is_persisted));
             assert_eq!(
                 page.next_before,
@@ -328,6 +325,7 @@ mod tests {
                     None
                 }
             );
+            assert!(::serde_json::to_value(&page).unwrap().get("has_more").is_none());
         }
     }
 

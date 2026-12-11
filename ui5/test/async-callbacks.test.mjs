@@ -1923,7 +1923,7 @@ function respondTimestripPage(
 ) {
   controller.socket.onmessage({
     data: JSON.stringify({
-      TimeStripPage: { request_id: requestId, time_stamps: timestamps, has_more: hasMore, next_before: nextBefore }
+      TimeStripPage: { request_id: requestId, time_stamps: timestamps, next_before: nextBefore }
     })
   });
 }
@@ -1974,7 +1974,7 @@ test("table scrolling appends cursor pages once and Latest resets the live windo
   assert.equal(controller.models.get("timestrip").getData()[0].time, latest[0].time);
   scrollToEnd(fixture);
   respondTimestripPage(controller, persistedPage(10, 900));
-  assert.equal(controller.models.get("timestripPage").getData().hasOlder, false);
+  assert.equal(controller.nextBefore, null);
   assert.equal(controller.models.get("timestrip").getData().length, 110);
   controller.onLatestPage({});
   assert.equal(controller.socket.sent.at(-1).GetTimestripPage.before, null);
@@ -2000,7 +2000,7 @@ test("the live timestrip stays at 50 persisted rows without dropping pending cap
   assert.equal(rows[0], pending);
   assert.equal(rows.filter((row) => row.persisted).length, 50);
   assert.equal(controller.nextBefore, rows.at(-1).time);
-  assert.equal(controller.models.get("timestripPage").getData().hasOlder, true);
+  assert.notEqual(controller.nextBefore, null);
   assert.equal(JSON.parse(storage.getItem(controller.captureStorageKey)).length, 1);
 });
 
