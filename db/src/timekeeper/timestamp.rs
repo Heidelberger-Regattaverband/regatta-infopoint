@@ -5,6 +5,7 @@ use crate::tiberius::TiberiusClient;
 use crate::tiberius::TryRowColumn;
 use ::chrono::DateTime;
 use ::chrono::Utc;
+use ::serde::Deserialize;
 use ::serde::Serialize;
 use ::strum_macros::Display;
 use ::tiberius::Query;
@@ -126,6 +127,38 @@ impl Timestamp {
         Ok(())
     }
 
+    /// Inserts a missing capture or returns its already-persisted row without
+    /// changing heat/bib assignments. The primary key is the timestamp alone;
+    /// an existing row must also match the requested regatta and split.
+    pub(crate) async fn retry_persist(
+        time: DateTime<Utc>,
+        split: Split,
+        regatta_id: i32,
+        client: &mut TiberiusClient,
+    ) -> Result<Timestamp, DbError> {
+        let mut query = Query::new(Self::retry_persist_statement());
+        query.bind(time);
+        query.bind(regatta_id);
+        query.bind(u8::from(&split));
+        let rows = get_rows(query.query(client).await?).await?;
+        let row = rows
+            .first()
+            .ok_or_else(|| DbError::Custom("Timestamp could not be confirmed for this regatta and split".to_owned()))?;
+        Ok(Timestamp::from(row))
+    }
+
+    fn retry_persist_statement() -> String {
+        // The guarded INSERT is one atomic statement. HOLDLOCK protects the
+        // primary-key range until it completes, including concurrent retries.
+        format!(
+            "INSERT INTO HRV_Timestamp ({TIMESTAMP}, {EVENT_ID}, {SPLIT_NR}, {HEAT_NR}, {BIB}) \
+             SELECT @P1, @P2, @P3, NULL, NULL \
+             WHERE NOT EXISTS (SELECT 1 FROM HRV_Timestamp WITH (UPDLOCK, HOLDLOCK) WHERE {TIMESTAMP} = @P1); \
+             SELECT {TIMESTAMP}, {SPLIT_NR}, {HEAT_NR}, {BIB} FROM HRV_Timestamp \
+             WHERE {TIMESTAMP} = @P1 AND {EVENT_ID} = @P2 AND {SPLIT_NR} = @P3"
+        )
+    }
+
     pub(crate) async fn update(&mut self, client: &mut TiberiusClient) -> Result<(), DbError> {
         if !self.persisted {
             let mut query = Query::new(format!(
@@ -161,7 +194,7 @@ const SPLIT_START: u8 = 0;
 const SPLIT_FINISH: u8 = 64;
 
 /// The type of a time stamp.
-#[derive(Debug, Clone, Display, Serialize, ToSchema)]
+#[derive(Debug, Clone, Display, Deserialize, Serialize, ToSchema)]
 pub enum Split {
     /// A start time stamp.
     #[strum(to_string = "Start")]
@@ -260,5 +293,20 @@ mod tests {
         let bib = &schema["properties"][BIB];
         assert_eq!(bib["minimum"].as_f64(), Some(0.0));
         assert_eq!(bib["maximum"].as_f64(), Some(f64::from(i16::MAX)));
+    }
+
+    #[test]
+    fn retry_statement_guards_the_primary_key_and_confirms_regatta_and_split_without_overwrites() {
+        let sql = Timestamp::retry_persist_statement();
+        assert!(sql.contains("SELECT @P1, @P2, @P3, NULL, NULL"));
+        assert!(
+            sql.contains(
+                "WHERE NOT EXISTS (SELECT 1 FROM HRV_Timestamp WITH (UPDLOCK, HOLDLOCK) WHERE timestamp = @P1)"
+            )
+        );
+        assert!(sql.contains("WHERE timestamp = @P1 AND eventId = @P2 AND splitNr = @P3"));
+        assert!(sql.contains("SELECT timestamp, splitNr, heatNr, bib FROM HRV_Timestamp"));
+        assert!(!sql.contains("UPDATE "));
+        assert!(!sql.contains("DELETE "));
     }
 }

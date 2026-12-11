@@ -44,7 +44,7 @@
       <Column hAlign="Center" width="8rem" importance="High" popinDisplay="Inline">
         <Text text="{i18n>common.state}" class="bold" />
       </Column>
-      <Column hAlign="Center" width="4rem" importance="Low" popinDisplay="Inline">
+      <Column hAlign="Center" width="10rem" importance="Medium" popinDisplay="Inline">
         <Text text="{i18n>common.actions}" class="bold" />
       </Column>
     </columns>
@@ -74,13 +74,23 @@
             icon="{=${timestrip>persisted}?'sap-icon://SAP-icons-TNT/data-store':'sap-icon://message-warning'}"
             tooltip="{=${timestrip>persisted}?${i18n>common.persisted}:${i18n>timekeeping.unconfirmedHint}}"
           />
-          <Button
-            icon="sap-icon://delete"
-            tooltip="{i18n>common.delete}"
-            type="Reject"
-            enabled="{timestrip>persisted}"
-            press=".onDeleteTimestamp"
-          />
+          <HBox justifyContent="Center">
+            <Button
+              text="{i18n>timekeeping.retrySave}"
+              icon="sap-icon://save"
+              tooltip="{i18n>timekeeping.retrySaveHint}"
+              visible="{= !%{timestrip>persisted} }"
+              press=".onRetryTimestamp"
+            />
+            <Button
+              icon="sap-icon://delete"
+              tooltip="{i18n>common.delete}"
+              type="Reject"
+              visible="{timestrip>persisted}"
+              enabled="{timestrip>persisted}"
+              press=".onDeleteTimestamp"
+            />
+          </HBox>
         </cells>
       </ColumnListItem>
     </items>

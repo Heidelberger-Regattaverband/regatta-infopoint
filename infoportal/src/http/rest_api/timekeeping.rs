@@ -29,6 +29,7 @@ use ::db::aquarius::model::Heat as DbHeat;
 use ::db::error::DbError;
 use ::db::tiberius::TiberiusPool;
 use ::db::tiberius::user_pool::UserPoolManager;
+use ::db::timekeeper::Split;
 use ::db::timekeeper::TimeStrip;
 use ::db::timekeeper::Timestamp;
 use ::serde::Deserialize;
@@ -62,6 +63,8 @@ enum TimekeepingCommand {
         /// The time of the timestamp to add
         time: Option<DateTime<Utc>>,
     },
+    /// Retry saving an original capture without duplicating an existing row
+    RetryTimestamp { time: DateTime<Utc>, split: Split },
     /// Delete a timestamp from the timestrip
     DeleteTimestamp {
         /// The time of the timestamp to delete
@@ -114,6 +117,14 @@ struct AddTimestamp {
     time: Option<DateTime<Utc>>,
     /// The split number for the timestamp (0 for start, 64 for finish)
     split: u8,
+}
+
+/// An explicit retry of an original capture, never a request to sample a new time.
+#[derive(ActixMessage)]
+#[rtype(result = "()")]
+struct RetryTimestamp {
+    time: DateTime<Utc>,
+    split: Split,
 }
 
 /// Message to trigger deleting a timestamp
@@ -210,6 +221,9 @@ impl StreamHandler<Result<Message, ProtocolError>> for TimekeepingActor {
                 Ok(cmd_msg) => match cmd_msg {
                     TimekeepingCommand::AddStart { time } => ctx.address().do_send(AddTimestamp { split: 0, time }),
                     TimekeepingCommand::AddFinish { time } => ctx.address().do_send(AddTimestamp { split: 64, time }),
+                    TimekeepingCommand::RetryTimestamp { time, split } => {
+                        ctx.address().do_send(RetryTimestamp { time, split })
+                    }
                     TimekeepingCommand::GetTimestrip => ctx.address().do_send(GetTimestrip),
                     TimekeepingCommand::DeleteTimestamp { time } => ctx.address().do_send(DeleteTimestamp { time }),
                     TimekeepingCommand::UpdateTimestamp { time, heat_nr } => {
@@ -277,6 +291,31 @@ impl Handler<AddTimestamp> for TimekeepingActor {
                     ctx.address().do_send(event);
                 },
             ),
+        );
+    }
+}
+
+impl Handler<RetryTimestamp> for TimekeepingActor {
+    type Result = ();
+
+    fn handle(&mut self, msg: RetryTimestamp, ctx: &mut Self::Context) -> Self::Result {
+        let time_strip = self.time_strip.clone();
+        ctx.wait(
+            actix::fut::wrap_future(async move { time_strip.write().await.retry_timestamp(msg.time, msg.split).await })
+                .map(
+                    |result: Result<Timestamp, DbError>, _actor, ctx: &mut WebsocketContext<TimekeepingActor>| {
+                        let event = match result {
+                            Ok(timestamp) => ServerEvent::Timestamp { timestamp },
+                            Err(err) => {
+                                error!(?err, "Failed to retry timestamp persistence");
+                                ServerEvent::Error {
+                                    error: "Failed to retry timestamp persistence".to_owned(),
+                                }
+                            }
+                        };
+                        ctx.address().do_send(event);
+                    },
+                ),
         );
     }
 }
@@ -490,6 +529,7 @@ mod tests {
     use ::aquarius::client::AquariusClient;
     use ::chrono::DateTime;
     use ::chrono::Utc;
+    use ::db::timekeeper::Split;
     use ::serde_json::json;
     use ::std::io::BufRead;
     use ::std::io::BufReader;
@@ -688,6 +728,37 @@ mod tests {
             json!({ "GetHeatsReadyToStart": null }),
         ] {
             assert!(serde_json::from_value::<TimekeepingCommand>(command).is_ok());
+        }
+    }
+
+    #[test]
+    fn retry_commands_preserve_the_original_time_and_split() {
+        let original = "2026-05-23T10:00:00.1234567Z";
+        for split in ["Start", "Finish"] {
+            let command = json!({ "RetryTimestamp": { "time": original, "split": split } });
+            let TimekeepingCommand::RetryTimestamp { time, split: decoded } = serde_json::from_value(command).unwrap()
+            else {
+                panic!("Expected a manual retry command");
+            };
+            assert_eq!(time, original.parse::<DateTime<Utc>>().unwrap());
+            assert!(matches!(
+                (split, decoded),
+                ("Start", Split::Start) | ("Finish", Split::Finish)
+            ));
+        }
+    }
+
+    #[test]
+    fn retry_commands_require_an_original_time_and_a_valid_split() {
+        for payload in [
+            json!({ "split": "Start" }),
+            json!({ "time": null, "split": "Start" }),
+            json!({ "time": "invalid", "split": "Start" }),
+            json!({ "time": "2026-05-23T10:00:00Z" }),
+            json!({ "time": "2026-05-23T10:00:00Z", "split": "Stop" }),
+            json!({ "time": "2026-05-23T10:00:00Z", "split": 64 }),
+        ] {
+            assert!(serde_json::from_value::<TimekeepingCommand>(json!({ "RetryTimestamp": payload })).is_err());
         }
     }
 

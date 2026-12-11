@@ -289,7 +289,22 @@ vm.runInNewContext(
   }
 );
 
+class FakeSessionStorage {
+  data = new Map();
+  getItem(key) {
+    return this.data.get(key) ?? null;
+  }
+  setItem(key, value) {
+    this.data.set(key, value);
+  }
+  removeItem(key) {
+    this.data.delete(key);
+  }
+}
+let browserSessionStorage = new FakeSessionStorage();
+
 class FakeWebSocket {
+  static CONNECTING = 0;
   static OPEN = 1;
   static CLOSED = 3;
 
@@ -450,6 +465,9 @@ function loadController(name) {
       exports: module.exports,
       require,
       WebSocket: FakeWebSocket,
+      get sessionStorage() {
+        return browserSessionStorage;
+      },
       Element: FakeElement,
       document: { body: fakeBody },
       location: { protocol: "https:", host: "test.invalid" },
@@ -1715,9 +1733,13 @@ test("timekeeping uses BaseController directly without navigation subscriptions 
   }
 });
 
-function timekeepingFixture() {
+function timekeepingFixture({ storage = new FakeSessionStorage(), regattaId = 7, regattaPromise } = {}) {
+  browserSessionStorage = storage;
   popupState.dialog = popupState.popover = popupState.toast = false;
   const controller = new (loadController("Timekeeping"))();
+  controller.component.getModel = (name) =>
+    name === ModelNames.Regatta ? new JSONModel(regattaId === null ? {} : { id: regattaId }) : undefined;
+  controller.component.getActiveRegatta = () => regattaPromise ?? Promise.resolve(new JSONModel({ id: regattaId }));
   const icons = [];
   controller.control.setIcon = (icon) => icons.push(icon);
   controller.control.getSelectedItem = () => null;
@@ -1726,7 +1748,7 @@ function timekeepingFixture() {
   controller.view.getDomRef = () => root;
   for (const name of ["timestrip", "aquariusHeats", "heats"]) controller.models.get(name).setData([]);
   controller.routes.get(Routes.Timekeeping)({});
-  return { controller, icons, root };
+  return { controller, icons, root, storage };
 }
 
 test("timekeeping reconnect invalidates and detaches the previous socket before closing it", () => {
@@ -1990,6 +2012,199 @@ test("offline start/finish captures remain visible and unconfirmed, with operato
   }
 });
 
+test("captures are buffered with their original time and split before a command can be sent", () => {
+  for (const [handler, split] of [
+    ["onStartButtonPress", "Start"],
+    ["onFinishButtonPress", "Finish"]
+  ]) {
+    const { controller, storage } = timekeepingFixture();
+    const socket = controller.socket;
+    socket.readyState = FakeWebSocket.OPEN;
+    socket.send = (data) => {
+      const command = JSON.parse(data);
+      const payload = command[split === "Start" ? "AddStart" : "AddFinish"];
+      assert.deepEqual(JSON.parse(storage.getItem(controller.captureStorageKey)), [{ time: payload.time, split }]);
+      FakeWebSocket.prototype.send.call(socket, data);
+    };
+    controller[handler]();
+    assert.equal(controller.models.get("timestrip").getData()[0].persisted, false);
+    assert.equal(socket.sent.length, 1);
+    assert.deepEqual(controller.infoToasts, []);
+  }
+});
+
+test("a reload and re-login restore an offline capture in the same tab without sending it automatically", () => {
+  const first = timekeepingFixture();
+  first.controller.disconnect();
+  first.controller.onFinishButtonPress();
+  const original = first.controller.models.get("timestrip").getData()[0];
+  first.controller.onExit();
+  const { controller, storage } = timekeepingFixture({ storage: first.storage });
+  const restored = controller.models.get("timestrip").getData()[0];
+  assert.equal(restored.time, original.time);
+  assert.equal(restored.split, original.split);
+  assert.equal(restored.persisted, false);
+  assert.equal(controller.unconfirmedCaptures.size, 1);
+  assert.deepEqual(controller.socket.sent, []);
+  const regattaModel = new JSONModel({ id: 7 });
+  const identity = new JSONModel({ authenticated: false, username: "anonymous" });
+  controller.component.getModel = (name) => (name === ModelNames.Identity ? identity : regattaModel);
+  identity.setData({ authenticated: true, username: "timekeeper" });
+  controller.socket.readyState = FakeWebSocket.OPEN;
+  controller.socket.onopen({});
+  controller.socket.onmessage({ data: JSON.stringify({ TimeStrip: { time_stamps: [] } }) });
+  assert.deepEqual(controller.socket.sent, [{ GetTimestrip: null }]);
+  controller.onRetryTimestamp(timestampChangeEvent(controller, ""));
+  assert.deepEqual(controller.socket.sent.at(-1), { RetryTimestamp: { time: original.time, split: original.split } });
+  assert.equal(controller.models.get("timestrip").getData()[0].persisted, false);
+  assert.deepEqual(JSON.parse(storage.getItem(controller.captureStorageKey)), [
+    { time: original.time, split: original.split }
+  ]);
+});
+
+test("only persisted acknowledgements or snapshots clear the restored capture buffer", () => {
+  for (const kind of ["Timestamp", "TimeStrip"]) {
+    for (const persisted of [false, true]) {
+      const storage = new FakeSessionStorage();
+      const key = "regatta-infopoint.timekeeping.pending.v1.7";
+      storage.setItem(key, JSON.stringify([{ time: "2026-05-23T10:00:00.000Z", split: "Start" }]));
+      const { controller } = timekeepingFixture({ storage });
+      const timestamp = { ...storedTimestamp, persisted };
+      const event = kind === "Timestamp" ? { Timestamp: { timestamp } } : { TimeStrip: { time_stamps: [timestamp] } };
+      controller.socket.onmessage({ data: JSON.stringify(event) });
+      assert.equal(storage.getItem(key) === null, persisted);
+      const reloaded = timekeepingFixture({ storage }).controller;
+      assert.equal(reloaded.unconfirmedCaptures.size, persisted ? 0 : 1);
+    }
+  }
+});
+
+test("a persisted row for another split cannot discard a restored capture with the same time", () => {
+  for (const kind of ["Timestamp", "TimeStrip"]) {
+    const storage = new FakeSessionStorage();
+    const key = "regatta-infopoint.timekeeping.pending.v1.7";
+    const pending = JSON.stringify([{ time: storedTimestamp.time, split: "Finish" }]);
+    storage.setItem(key, pending);
+    const { controller } = timekeepingFixture({ storage });
+    const event =
+      kind === "Timestamp"
+        ? { Timestamp: { timestamp: storedTimestamp } }
+        : { TimeStrip: { time_stamps: [storedTimestamp] } };
+    controller.socket.onmessage({ data: JSON.stringify(event) });
+    assert.equal(controller.models.get("timestrip").getData()[0].split, "Finish");
+    assert.equal(controller.models.get("timestrip").getData()[0].persisted, false);
+    assert.equal(storage.getItem(key), pending);
+    assert.deepEqual(controller.infoToasts, []);
+  }
+});
+
+test("pending capture buffers remain separate across regattas and tabs", () => {
+  const storage = new FakeSessionStorage();
+  const key = "regatta-infopoint.timekeeping.pending.v1.7";
+  const original = JSON.stringify([{ time: "2026-05-23T10:00:00Z", split: "Start" }]);
+  storage.setItem(key, original);
+  storage.setItem("unrelated", "keep");
+  const otherRegatta = timekeepingFixture({ storage, regattaId: 8 });
+  assert.equal(otherRegatta.controller.unconfirmedCaptures.size, 0);
+  otherRegatta.controller.onFinishButtonPress();
+  assert.equal(storage.getItem(key), original);
+  assert.equal(storage.getItem("unrelated"), "keep");
+  assert.equal(JSON.parse(storage.getItem(otherRegatta.controller.captureStorageKey)).length, 1);
+  const separateTab = timekeepingFixture();
+  assert.equal(separateTab.controller.unconfirmedCaptures.size, 0);
+  assert.equal(storage.getItem(key), original);
+});
+
+test("send failures and server rejections do not remove browser-buffered captures", () => {
+  for (const failure of ["send", "server"]) {
+    const { controller, storage } = timekeepingFixture();
+    controller.socket.readyState = FakeWebSocket.OPEN;
+    if (failure === "send") {
+      controller.socket.send = () => {
+        throw new Error("Synthetic send failure");
+      };
+    }
+    controller.onStartButtonPress();
+    if (failure === "server") {
+      controller.socket.onmessage({ data: JSON.stringify({ Error: { error: "Rejected" } }) });
+    }
+    const original = controller.models.get("timestrip").getData()[0];
+    const reloaded = timekeepingFixture({ storage }).controller;
+    assert.equal(reloaded.models.get("timestrip").getData()[0].time, original.time);
+    assert.equal(reloaded.models.get("timestrip").getData()[0].persisted, false);
+    assert.deepEqual(reloaded.socket.sent, []);
+  }
+});
+
+test("browser storage failures are visible without preventing capture or claiming persistence", () => {
+  for (const operation of ["getItem", "setItem"]) {
+    const storage = new FakeSessionStorage();
+    storage[operation] = () => {
+      throw new Error("Storage unavailable");
+    };
+    const { controller } = timekeepingFixture({ storage });
+    controller.socket.readyState = FakeWebSocket.OPEN;
+    assert.doesNotThrow(() => controller.onStartButtonPress());
+    assert.equal(controller.models.get("timestrip").getData()[0].persisted, false);
+    assert.equal(controller.socket.sent.length, 1);
+    assert.ok(controller.errorToasts.includes("timekeeping.captureStorageFailed"));
+    assert.deepEqual(controller.infoToasts, []);
+  }
+});
+
+test("invalid browser buffers are reported and are not overwritten by later captures", () => {
+  for (const raw of [
+    "invalid JSON",
+    "{}",
+    "[null]",
+    JSON.stringify([{ time: "invalid", split: "Start" }]),
+    JSON.stringify([{ time: "2026-05-23T10:00:00Z", split: "Stop" }])
+  ]) {
+    const storage = new FakeSessionStorage();
+    const key = "regatta-infopoint.timekeeping.pending.v1.7";
+    storage.setItem(key, raw);
+    const { controller } = timekeepingFixture({ storage });
+    controller.onStartButtonPress();
+    assert.equal(storage.getItem(key), raw);
+    assert.equal(controller.models.get("timestrip").getData()[0].persisted, false);
+    assert.ok(controller.errorToasts.includes("timekeeping.captureStorageFailed"));
+  }
+});
+
+test("late regatta bootstrap buffers captures once the correct regatta is known", async () => {
+  let resolve;
+  const regattaPromise = new Promise((done) => {
+    resolve = done;
+  });
+  const { controller, storage } = timekeepingFixture({ regattaId: null, regattaPromise });
+  controller.onFinishButtonPress();
+  const original = controller.models.get("timestrip").getData()[0];
+  assert.equal(controller.captureStorageKey, undefined);
+  assert.ok(controller.errorToasts.includes("timekeeping.captureStorageFailed"));
+  resolve(new JSONModel({ id: 7 }));
+  await setImmediate();
+  assert.deepEqual(JSON.parse(storage.getItem(controller.captureStorageKey)), [
+    { time: original.time, split: "Finish" }
+  ]);
+  assert.equal(controller.models.get("timestrip").getData()[0], original);
+});
+
+test("a regatta lookup from a hidden view cannot restore stale data or open another connection", async () => {
+  let resolve;
+  const regattaPromise = new Promise((done) => {
+    resolve = done;
+  });
+  const { controller, storage } = timekeepingFixture({ regattaId: null, regattaPromise });
+  const rows = controller.models.get("timestrip").getData();
+  controller.onBeforeHide();
+  resolve(new JSONModel({ id: 7 }));
+  await setImmediate();
+  assert.equal(controller.socket, undefined);
+  assert.equal(controller.models.get("timestrip").getData(), rows);
+  assert.equal(controller.captureStorageKey, undefined);
+  assert.equal(storage.data.size, 0);
+});
+
 test("a successful send is not persistence confirmation, and a server rejection preserves the capture", () => {
   const { controller } = connectedTimekeepingFixture();
   controller.onFinishButtonPress();
@@ -2028,6 +2243,79 @@ test("reconnect snapshots retain unconfirmed captures without automatically repl
   assert.equal(controller.models.get("timestrip").getData().length, 2);
   assert.deepEqual(socket.sent, [{ GetTimestrip: null }]);
   assert.equal(controller.unconfirmedCaptures.size, 1);
+});
+
+test("manual retries preserve the original time and split until persistence is acknowledged", () => {
+  for (const split of ["Start", "Finish"]) {
+    const { controller } = connectedTimekeepingFixture();
+    const capture = { ...storedTimestamp, time: "2026-05-23T11:00:00.1234567Z", split, persisted: false };
+    controller.unconfirmedCaptures.set(controller.timestampKey(capture.time), capture);
+    controller.updateTimestamp(capture);
+    const event = timestampChangeEvent(controller, "");
+    controller.onRetryTimestamp(event);
+    controller.onRetryTimestamp(event);
+    assert.deepEqual(controller.socket.sent, [
+      { RetryTimestamp: { time: capture.time, split } },
+      { RetryTimestamp: { time: capture.time, split } }
+    ]);
+    assert.equal(controller.models.get("timestrip").getData()[0], capture);
+    assert.equal(capture.persisted, false);
+    assert.equal(controller.unconfirmedCaptures.size, 1);
+    assert.deepEqual(controller.infoToasts, []);
+    const confirmed = { ...capture, persisted: true, heat_nr: 12, bib: 256 };
+    controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: confirmed } }) });
+    assert.deepEqual({ ...controller.models.get("timestrip").getData()[0] }, confirmed);
+    assert.equal(controller.models.get("timestrip").getData().length, 2);
+    assert.equal(controller.unconfirmedCaptures.size, 0);
+    assert.deepEqual(controller.infoToasts, ["timekeeping.timestampConfirmed"]);
+    controller.onRetryTimestamp(timestampChangeEvent(controller, ""));
+    assert.equal(controller.socket.sent.length, 2, "confirmed rows are not retried");
+  }
+});
+
+test("offline retries retain the capture and reconnecting still does not replay it automatically", () => {
+  for (const state of [undefined, FakeWebSocket.CONNECTING, FakeWebSocket.CLOSED]) {
+    const { controller } = connectedTimekeepingFixture();
+    const capture = { ...storedTimestamp, persisted: false };
+    controller.unconfirmedCaptures.set(controller.timestampKey(capture.time), capture);
+    controller.models.get("timestrip").setData([capture]);
+    const socket = controller.socket;
+    if (state === undefined) controller.disconnect();
+    else socket.readyState = state;
+    controller.onRetryTimestamp(timestampChangeEvent(controller, ""));
+    assert.equal(controller.models.get("timestrip").getData()[0], capture);
+    assert.deepEqual(socket.sent, []);
+    assert.deepEqual(controller.errorToasts, ["timekeeping.notConnected"]);
+    controller.onStatusButtonPress();
+    controller.socket.readyState = FakeWebSocket.OPEN;
+    controller.socket.onopen({});
+    controller.socket.onmessage({ data: JSON.stringify({ TimeStrip: { time_stamps: [] } }) });
+    assert.deepEqual(controller.socket.sent, [{ GetTimestrip: null }]);
+    assert.equal(controller.models.get("timestrip").getData()[0], capture);
+  }
+});
+
+test("failed sends and server rejections leave retryable timestamps unconfirmed", () => {
+  for (const failure of ["send", "server"]) {
+    const { controller } = connectedTimekeepingFixture();
+    const capture = { ...storedTimestamp, persisted: false };
+    controller.unconfirmedCaptures.set(controller.timestampKey(capture.time), capture);
+    controller.models.get("timestrip").setData([capture]);
+    if (failure === "send") {
+      controller.socket.send = () => {
+        throw new Error("Synthetic retry send failure");
+      };
+    }
+    assert.doesNotThrow(() => controller.onRetryTimestamp(timestampChangeEvent(controller, "")));
+    if (failure === "server") {
+      controller.socket.onmessage({ data: JSON.stringify({ Error: { error: "Retry rejected" } }) });
+    }
+    assert.equal(controller.models.get("timestrip").getData()[0], capture);
+    assert.equal(capture.persisted, false);
+    assert.equal(controller.unconfirmedCaptures.size, 1);
+    assert.deepEqual(controller.infoToasts, []);
+    assert.deepEqual(controller.errorToasts, [failure === "send" ? "timekeeping.sendFailed" : "Retry rejected"]);
+  }
 });
 
 test("persisted timestamp acknowledgements replace captures rather than duplicate equivalent UTC times", () => {
@@ -2375,6 +2663,7 @@ test("timestamp mutation handlers ignore missing binding contexts", () => {
   const unbound = { getSource: () => ({ getBindingContext: () => undefined }), getParameter: () => "12" };
   controller.onHeatChange(unbound);
   controller.onDeleteTimestamp(unbound);
+  controller.onRetryTimestamp(unbound);
   assert.equal(confirmations.length, confirmationsBefore);
   assert.deepEqual(controller.socket.sent, []);
 });
@@ -2390,6 +2679,31 @@ test("heat editing is one-way, unconfirmed rows stay marked, and bib values are 
   assert.match(source, /<ObjectStatus[\s\S]*?timekeeping\.notConfirmed/);
   assert.match(source, /press="\.onDeleteTimestamp"/);
   assert.match(source, /enabled="\{timestrip>persisted\}"[\s\S]*?press="\.onDeleteTimestamp"/);
+});
+
+test("timestrip rows expose localized retry actions only for unconfirmed timestamps", () => {
+  const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
+  const buttons = Array.from(source.matchAll(/<Button\b(?:[^>"']|"[^"]*"|'[^']*')*\/>/g), (match) => match[0]);
+  const retry = buttons.find((button) => button.includes('press=".onRetryTimestamp"'));
+  const remove = buttons.find((button) => button.includes('press=".onDeleteTimestamp"'));
+  assert.ok(retry);
+  assert.match(retry, /text="\{i18n>timekeeping\.retrySave\}"/);
+  assert.match(retry, /tooltip="\{i18n>timekeeping\.retrySaveHint\}"/);
+  assert.match(retry, /icon="sap-icon:\/\/save"/);
+  const visible = retry.match(/visible="([^"]+)"/)?.[1];
+  assert.ok(visible?.startsWith("{="));
+  for (const persisted of [false, true]) {
+    assert.equal(
+      vm.runInNewContext(visible.slice(2, -1).replaceAll("%{timestrip>persisted}", "persisted"), { persisted }),
+      !persisted
+    );
+  }
+  assert.match(remove, /visible="\{timestrip>persisted\}"/);
+  for (const locale of ["de", "en"]) {
+    const bundle = readBundle(locale);
+    assert.ok(bundle.getText("timekeeping.retrySave"));
+    assert.ok(bundle.getText("timekeeping.retrySaveHint"));
+  }
 });
 
 test("timekeeping capture buttons stay directly available in the page footer while connection status stays in the header", () => {

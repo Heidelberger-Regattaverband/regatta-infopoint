@@ -16,11 +16,12 @@ use ::tracing::info;
 /// when their supplied times are older than existing entries. Changes made by
 /// other clients are not automatically reflected in this snapshot.
 /// # Persistence failures
-/// Mutating methods change the local snapshot before acquiring a connection or
-/// executing SQL. An error therefore does not leave the snapshot unchanged:
+/// Add, assignment, and delete methods change the local snapshot before acquiring
+/// a connection or executing SQL. An error therefore does not leave it unchanged:
 /// failed additions or assignments remain locally, and failed deletions have
 /// already removed their entries. Reload the strip to reconcile it with the
-/// database after a persistence failure.
+/// database after a persistence failure. Manual retries reconcile the snapshot
+/// only after database confirmation.
 pub struct TimeStrip {
     /// The ID of the regatta this time strip belongs to.
     regatta_id: i32,
@@ -106,6 +107,21 @@ impl TimeStrip {
         } else {
             Ok(timestamp)
         }
+    }
+
+    /// Manually retries an original capture, returning the persisted row even
+    /// when its acknowledgement was previously lost. Existing assignments are
+    /// preserved. A conflicting regatta/split returns an error, not an overwrite.
+    /// The local snapshot is changed only after database confirmation.
+    pub async fn retry_timestamp(&mut self, time: DateTime<Utc>, split: Split) -> Result<Timestamp, DbError> {
+        let mut client = self.pool.get().await?;
+        let timestamp = Timestamp::retry_persist(time, split, self.regatta_id, &mut client).await?;
+        if let Some(index) = self.get_index(&timestamp.time) {
+            self.time_stamps[index] = timestamp.clone();
+        } else {
+            self.time_stamps.push_front(timestamp.clone());
+        }
+        Ok(timestamp)
     }
 
     /// Assigns a heat number to a local timestamp and persists its assignments.

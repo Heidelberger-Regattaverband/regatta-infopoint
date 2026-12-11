@@ -10,6 +10,7 @@ import BindingMode from "sap/ui/model/BindingMode";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import ListBinding from "sap/ui/model/ListBinding";
 import Formatter from "../model/Formatter";
+import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
 import BaseController from "./Base.controller";
 
@@ -29,6 +30,7 @@ interface TimekeepingTimestamp {
 type TimekeepingCommand =
   | { AddStart: { time: string } }
   | { AddFinish: { time: string } }
+  | { RetryTimestamp: { time: string; split: TimekeepingSplit } }
   | { DeleteTimestamp: { time: string } }
   | { UpdateTimestamp: { time: string; heat_nr: number } }
   | { GetTimestrip: null }
@@ -60,6 +62,7 @@ export default class TimekeepingController extends BaseController {
   private statusButton?: Button;
   // Retain captures until persistence is confirmed; never replay them automatically after reconnecting.
   private readonly unconfirmedCaptures = new Map<string, TimekeepingTimestamp>();
+  private captureStorageKey?: string;
   // Failed writes can mutate the server's cached strip. Refresh must open a new actor to reload the database.
   private timestripNeedsReload = false;
   // Keep bound handlers stable for listener registration and removal.
@@ -152,6 +155,16 @@ export default class TimekeepingController extends BaseController {
     this.confirmDeleteTimestamp(timestamp);
   }
 
+  /** Manually retries the original capture without changing its confirmation state before acknowledgement. */
+  onRetryTimestamp(event: Button$PressEvent): void {
+    const timestamp = event.getSource().getBindingContext(TimekeepingController.TIMESTRIP_MODEL)?.getObject() as
+      TimekeepingTimestamp | undefined;
+    if (!timestamp?.time || timestamp.persisted) {
+      return;
+    }
+    this.sendCommand({ RetryTimestamp: { time: timestamp.time, split: timestamp.split } });
+  }
+
   /** Uses the same confirmation and acknowledgement flow for row buttons and keyboard deletion. */
   private confirmDeleteTimestamp(timestamp?: TimekeepingTimestamp): void {
     if (!timestamp?.time) {
@@ -230,6 +243,7 @@ export default class TimekeepingController extends BaseController {
     console.debug("Connecting Timekeeping WebSocket ...");
     const socket = new WebSocket(`${proto}://${location.host}/api/timekeeping`);
     this.socket = socket;
+    this.initializeCaptureStorage(socket);
 
     socket.onopen = (_event: Event) => {
       if (this.socket !== socket) {
@@ -263,7 +277,10 @@ export default class TimekeepingController extends BaseController {
         super.getViewJSONModel(TimekeepingController.AQUARIUS_HEATS_MODEL).setData(data.AquariusHeats.heats);
       } else if ("Timestamp" in data) {
         this.updateTimestamp(data.Timestamp.timestamp);
-        if (data.Timestamp.timestamp.persisted) {
+        if (
+          data.Timestamp.timestamp.persisted &&
+          !this.unconfirmedCaptures.has(this.timestampKey(data.Timestamp.timestamp.time))
+        ) {
           super.showInfoMessageToast(super.i18n("timekeeping.timestampConfirmed"));
         }
       } else if ("TimestampDeleted" in data) {
@@ -291,8 +308,12 @@ export default class TimekeepingController extends BaseController {
    */
   private updateTimestamp(timestamp: TimekeepingTimestamp): void {
     const key = this.timestampKey(timestamp.time);
-    if (timestamp.persisted) {
-      this.unconfirmedCaptures.delete(key);
+    const capture = this.unconfirmedCaptures.get(key);
+    if (timestamp.persisted && capture && capture.split !== timestamp.split) {
+      return;
+    }
+    if (timestamp.persisted && this.unconfirmedCaptures.delete(key)) {
+      this.storeUnconfirmedCaptures();
     }
     const timestripModel: JSONModel = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL);
     const existingTimestamps: TimekeepingTimestamp[] = timestripModel.getData() || [];
@@ -311,10 +332,17 @@ export default class TimekeepingController extends BaseController {
    * @param timestamps - Server-side timestrip snapshot.
    */
   private replaceTimestrip(timestamps: TimekeepingTimestamp[]): void {
+    let confirmed = false;
     for (const timestamp of timestamps) {
       if (timestamp.persisted) {
-        this.unconfirmedCaptures.delete(this.timestampKey(timestamp.time));
+        const key = this.timestampKey(timestamp.time);
+        if (this.unconfirmedCaptures.get(key)?.split === timestamp.split) {
+          confirmed = this.unconfirmedCaptures.delete(key) || confirmed;
+        }
       }
+    }
+    if (confirmed) {
+      this.storeUnconfirmedCaptures();
     }
     const unconfirmed = Array.from(this.unconfirmedCaptures.values()).reverse();
     super
@@ -334,7 +362,9 @@ export default class TimekeepingController extends BaseController {
     const timestripModel: JSONModel = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL);
     const existingTimestamps: TimekeepingTimestamp[] = timestripModel.getData() || [];
     const key = this.timestampKey(time);
-    this.unconfirmedCaptures.delete(key);
+    if (this.unconfirmedCaptures.delete(key)) {
+      this.storeUnconfirmedCaptures();
+    }
     timestripModel.setData(existingTimestamps.filter((timestamp) => this.timestampKey(timestamp.time) !== key));
   }
 
@@ -344,6 +374,82 @@ export default class TimekeepingController extends BaseController {
       const trimmed = digits.replace(/0+$/, "");
       return trimmed ? `.${trimmed}Z` : "Z";
     });
+  }
+
+  /** Resolve the regatta scope without delaying the existing connection/capture flow. */
+  private initializeCaptureStorage(socket: WebSocket): void {
+    if (this.captureStorageKey) {
+      return;
+    }
+    const regattaId = super.getComponentJSONModel(ModelNames.Regatta).getData().id as number | undefined;
+    if (regattaId !== undefined) {
+      this.restoreUnconfirmedCaptures(regattaId);
+    } else {
+      super.runAsync(
+        super.getActiveRegatta().then((regatta) => {
+          if (this.socket === socket) {
+            this.restoreUnconfirmedCaptures(regatta.id);
+          }
+        }),
+        "Failed to resolve the regatta for pending timekeeping captures"
+      );
+    }
+  }
+
+  /** Restore original captures for this regatta; login state is deliberately not part of the key. */
+  private restoreUnconfirmedCaptures(regattaId: number): void {
+    const storageKey = `regatta-infopoint.timekeeping.pending.v1.${regattaId}`;
+    try {
+      const raw = globalThis.sessionStorage.getItem(storageKey);
+      const stored: unknown = raw === null ? [] : JSON.parse(raw);
+      if (!Array.isArray(stored)) {
+        throw new Error("Invalid pending timestamp buffer");
+      }
+      const restored: TimekeepingTimestamp[] = [];
+      for (const entry of stored as unknown[]) {
+        if (typeof entry !== "object" || entry === null) {
+          throw new Error("Invalid pending timestamp");
+        }
+        const { time, split } = entry as Partial<TimekeepingTimestamp>;
+        if (
+          typeof time !== "string" ||
+          !Number.isFinite(Date.parse(time)) ||
+          (split !== SPLIT_START && split !== SPLIT_FINISH)
+        ) {
+          throw new Error("Invalid pending timestamp time or split");
+        }
+        restored.push({ time, split, heat_nr: null, bib: null, persisted: false });
+      }
+      const current = Array.from(this.unconfirmedCaptures.values());
+      this.unconfirmedCaptures.clear();
+      for (const timestamp of [...restored, ...current]) {
+        this.unconfirmedCaptures.set(this.timestampKey(timestamp.time), timestamp);
+      }
+      this.captureStorageKey = storageKey;
+      this.replaceTimestrip(super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL).getData() || []);
+      this.storeUnconfirmedCaptures();
+    } catch (error) {
+      console.error("Failed to restore pending timekeeping captures:", error);
+      super.showErrorMessageToast(super.i18n("timekeeping.captureStorageFailed"));
+    }
+  }
+
+  /** Store before sending; remove entries only after persistence acknowledgement. */
+  private storeUnconfirmedCaptures(): void {
+    try {
+      if (!this.captureStorageKey) {
+        throw new Error("The capture buffer's regatta is not available yet");
+      }
+      if (this.unconfirmedCaptures.size) {
+        const captures = Array.from(this.unconfirmedCaptures.values(), ({ time, split }) => ({ time, split }));
+        globalThis.sessionStorage.setItem(this.captureStorageKey, JSON.stringify(captures));
+      } else {
+        globalThis.sessionStorage.removeItem(this.captureStorageKey);
+      }
+    } catch (error) {
+      console.error("Failed to store pending timekeeping captures:", error);
+      super.showErrorMessageToast(super.i18n("timekeeping.captureStorageFailed"));
+    }
   }
 
   /** Invalidates socket ownership and detaches callbacks before closing; safe to call more than once. */
@@ -389,6 +495,7 @@ export default class TimekeepingController extends BaseController {
     const time = new Date().toISOString();
     const timestamp: TimekeepingTimestamp = { time, split, heat_nr: null, bib: null, persisted: false };
     this.unconfirmedCaptures.set(this.timestampKey(time), timestamp);
+    this.storeUnconfirmedCaptures();
     this.updateTimestamp(timestamp);
     this.sendCommand(split === SPLIT_START ? { AddStart: { time } } : { AddFinish: { time } });
   }

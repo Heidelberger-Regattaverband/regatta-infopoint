@@ -123,3 +123,18 @@ also set `"prettier.documentSelectors": ["**/ui5/**/*.xml"]`. Use the **Format
 Document With...** command to select Prettier instead of another XML formatter.
 
 The CLI is the authoritative check and works independently of editor settings.
+
+## Timekeeping recovery
+
+If a capture remains **Not confirmed**, reconnect using the header connection-status
+button, then use **Retry save** on that row. This resends the original timestamp and
+Start/Finish type, not the current time. The server inserts a missing capture or
+confirms an already-saved matching row without changing its heat/bib assignments.
+The row stays unconfirmed until the server acknowledges persistence; retries are
+never automatic. Pending original times and Start/Finish types are buffered in
+browser session storage, separately for each regatta. They survive a reload and
+re-login in the same tab and are restored when the Timekeeping view opens. A server
+acknowledgement or persisted snapshot removes confirmed entries from the buffer.
+Closing the tab or clearing browser storage removes the buffer. If buffering fails,
+the app warns you to keep the page open and copy the times before reloading. Captures
+already lost before this buffering feature was installed cannot be recovered from it.
