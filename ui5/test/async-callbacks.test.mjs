@@ -2668,7 +2668,7 @@ test("timestamp mutation handlers ignore missing binding contexts", () => {
   assert.deepEqual(controller.socket.sent, []);
 });
 
-test("heat editing is one-way, unconfirmed rows stay marked, and bib values are read-only", () => {
+test("heat editing is one-way, rows use highlights, and bib values are read-only", () => {
   const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
   assert.match(source, /value="\{timestrip>heat_nr\}"/);
   assert.doesNotMatch(source, /mode\s*:/);
@@ -2676,9 +2676,42 @@ test("heat editing is one-way, unconfirmed rows stay marked, and bib values are 
   assert.equal(controller.models.get("timestrip").bindingMode, "OneWay", "the model keeps heat editing one-way");
   assert.match(source, /<Text text="\{timestrip>bib\}" tooltip="\{i18n>timekeeping\.bibUnsupported\}" \/>/);
   assert.doesNotMatch(source, /onBibChange|onLoadBibs/);
-  assert.match(source, /<ObjectStatus[\s\S]*?timekeeping\.notConfirmed/);
+  assert.match(source, /<ColumnListItem[\s\S]*?highlight=/);
   assert.match(source, /press="\.onDeleteTimestamp"/);
   assert.match(source, /enabled="\{timestrip>persisted\}"[\s\S]*?press="\.onDeleteTimestamp"/);
+});
+
+test("timestrip persistence uses row highlights with localized status text instead of a status column", () => {
+  const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
+  const row = source.match(/<ColumnListItem\b(?:[^>"']|"[^"]*"|'[^']*')*>/)?.[0];
+  assert.ok(row);
+  assert.doesNotMatch(source, /i18n>common\.state/);
+  assert.equal(Array.from(source.matchAll(/<Column\b/g)).length, 5);
+  const cells = source.match(/<cells>([\s\S]*?)<\/cells>/)?.[1];
+  assert.equal(Array.from(cells.matchAll(/<(?:Text|ObjectStatus|ComboBox|HBox)\b/g)).length, 5);
+  const statuses = Array.from(source.matchAll(/<ObjectStatus\b(?:[^>"']|"[^"]*"|'[^']*')*\/>/g), (match) => match[0]);
+  assert.equal(statuses.length, 1, "only the Start/Finish icon and label remain as an ObjectStatus cell");
+  assert.ok(statuses[0].includes("timestrip>split"));
+  for (const locale of ["de", "en"]) {
+    const bundle = readBundle(locale);
+    for (const persisted of [false, true]) {
+      const evaluate = (attribute) => {
+        const binding = row.match(new RegExp(`\\b${attribute}="([^"]+)"`))?.[1];
+        assert.ok(binding?.startsWith("{="), attribute);
+        const expression = binding
+          .slice(2, -1)
+          .replaceAll("%{timestrip>persisted}", "persisted")
+          .replace(/\$\{i18n>([\w.-]+)\}/g, (_, key) => JSON.stringify(bundle.getText(key)));
+        return vm.runInNewContext(expression, { persisted });
+      };
+      assert.equal(evaluate("highlight"), persisted ? "Indication04" : "Indication03");
+      assert.equal(
+        evaluate("highlightText"),
+        bundle.getText(persisted ? "common.persisted" : "timekeeping.notConfirmed")
+      );
+      assert.equal(evaluate("tooltip"), bundle.getText(persisted ? "common.persisted" : "timekeeping.unconfirmedHint"));
+    }
+  }
 });
 
 test("timestrip rows expose localized retry actions only for unconfirmed timestamps", () => {

@@ -41,16 +41,17 @@
       <Column hAlign="Center" width="4rem" importance="Medium" popinDisplay="Inline">
         <Text text="{i18n>common.bib}" class="bold" />
       </Column>
-      <Column hAlign="Center" width="8rem" importance="High" popinDisplay="Inline">
-        <Text text="{i18n>common.state}" class="bold" />
-      </Column>
       <Column hAlign="Center" width="10rem" importance="Medium" popinDisplay="Inline">
         <Text text="{i18n>common.actions}" class="bold" />
       </Column>
     </columns>
 
     <items>
-      <ColumnListItem>
+      <ColumnListItem
+        highlight="{= %{timestrip>persisted} ? 'Indication04' : 'Indication03' }"
+        highlightText="{= %{timestrip>persisted} ? ${i18n>common.persisted} : ${i18n>timekeeping.notConfirmed} }"
+        tooltip="{= %{timestrip>persisted} ? ${i18n>common.persisted} : ${i18n>timekeeping.unconfirmedHint} }"
+      >
         <cells>
           <Text text="{path:'timestrip>time',formatter:'.formatter.timestamp'}" tooltip="{timestrip>time}" />
           <ObjectStatus
@@ -68,12 +69,6 @@
             <core:ListItem key="{heats>number}" text="{heats>number}" />
           </ComboBox>
           <Text text="{timestrip>bib}" tooltip="{i18n>timekeeping.bibUnsupported}" />
-          <ObjectStatus
-            text="{=${timestrip>persisted}?${i18n>common.persisted}:${i18n>timekeeping.notConfirmed}}"
-            state="{=${timestrip>persisted}?'Success':'Warning'}"
-            icon="{=${timestrip>persisted}?'sap-icon://SAP-icons-TNT/data-store':'sap-icon://message-warning'}"
-            tooltip="{=${timestrip>persisted}?${i18n>common.persisted}:${i18n>timekeeping.unconfirmedHint}}"
-          />
           <HBox justifyContent="Center">
             <Button
               text="{i18n>timekeeping.retrySave}"

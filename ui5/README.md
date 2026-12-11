@@ -130,6 +130,9 @@ If a capture remains **Not confirmed**, reconnect using the header connection-st
 button, then use **Retry save** on that row. This resends the original timestamp and
 Start/Finish type, not the current time. The server inserts a missing capture or
 confirms an already-saved matching row without changing its heat/bib assignments.
+Rows use the same highlight colors as races and heats: green means persisted,
+orange means not confirmed. Row tooltips provide the persistence/recovery details;
+there is no separate status column.
 The row stays unconfirmed until the server acknowledges persistence; retries are
 never automatic. Pending original times and Start/Finish types are buffered in
 browser session storage, separately for each regatta. They survive a reload and
