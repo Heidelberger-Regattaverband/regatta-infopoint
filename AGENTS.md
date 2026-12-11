@@ -23,6 +23,11 @@ cd ui5 && npm run watch          # Watch mode for development
 
 # Coding Style
 
+- In Rust, use one imported item per single-line `use` statement; do not group
+  imports with braces.
+- Prefix external-crate and standard-library imports with `::`, for example
+  `use ::actix_web::HttpResponse;` and `use ::std::sync::Arc;`. Use `crate::`,
+  `super::`, or `self::` for project-local imports.
 - Prefer simple, direct code and keep fixes focused.
 - Avoid defensive checks for hypothetical situations, such as repeated
   `isDestroyed()` guards without a concrete lifecycle requirement.
@@ -74,7 +79,9 @@ Key modules:
 - `infoportal/src/config.rs` — `Config` singleton via `LazyLock`, all env var config with defaults
 - `infoportal/src/auth.rs` — HTTP Basic Auth extraction, per-user pool for write operations
 - `infoportal/src/http/server.rs` — HTTP+HTTPS listeners, rustls TLS, rate limiting, actix-session + actix-identity, Prometheus
-- `infoportal/src/http/rest_api/` — Handler modules: `athlete`, `authentication`, `club`, `misc` (scoring/statistics/schedule), `monitoring` (health/metrics WS), `notification`, `race`, `timekeeping` (WS)
+- `infoportal/src/http/rest_api/` — REST handler modules: `athlete`, `authentication`, `club`, `misc` (scoring/statistics/schedule), `notification`, `race`
+- `infoportal/src/http/ws/` — WebSocket handler modules: `monitoring` (metrics), `timekeeping`; shared heartbeat settings and registration live in `infoportal/src/http/ws.rs`
+- `infoportal/src/http/mod.rs` — Shared `/api` scope for REST and WebSocket endpoints
 - `infoportal/src/http/api_doc.rs` — utoipa OpenAPI aggregation
 - `infoportal/build.rs` — embeds git hash + build timestamp via `built` crate
 

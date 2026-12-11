@@ -1,4 +1,5 @@
 use crate::config::CONFIG;
+use crate::http::rest_api::ApiError;
 use crate::http::rest_api::get_user_pool;
 use ::actix::Actor;
 use ::actix::ActorContext;
@@ -45,7 +46,6 @@ use ::tracing::error;
 use ::tracing::trace;
 use ::tracing::warn;
 
-use super::ApiError;
 use super::WS_CLIENT_TIMEOUT;
 use super::WS_HEARTBEAT_INTERVAL;
 
@@ -157,6 +157,7 @@ struct GetTimestrip;
 #[rtype(result = "()")]
 struct GetHeatsReadyToStart;
 
+/// An actor responsible for handling timekeeping-related messages and events.
 struct TimekeepingActor {
     heart_beat: Instant,
     aquarius_client: Option<Arc<AquariusClient>>,

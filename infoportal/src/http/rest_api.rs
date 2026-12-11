@@ -2,17 +2,14 @@ pub(crate) mod athlete;
 pub(crate) mod authentication;
 pub(crate) mod club;
 pub(crate) mod misc;
-pub(crate) mod monitoring;
 pub(crate) mod notification;
 pub(crate) mod race;
-pub(crate) mod timekeeping;
 
 use crate::auth::Scope;
 use ::actix_identity::Identity;
 use ::actix_web::Error;
 use ::actix_web::Responder;
 use ::actix_web::ResponseError;
-use ::actix_web::Scope as ActixScope;
 use ::actix_web::error::ErrorForbidden;
 use ::actix_web::error::ErrorInternalServerError;
 use ::actix_web::error::ErrorNotFound;
@@ -34,17 +31,11 @@ use ::std::fmt;
 use ::std::fmt::Display;
 use ::std::fmt::Formatter;
 use ::std::sync::Arc;
-use ::std::time::Duration;
 use ::tracing::error;
 
 /// Path to REST API
 pub(crate) const PATH: &str = "/api";
 const INTERNAL_SERVER_ERROR: &str = "Internal server error";
-
-/// How often WebSocket heartbeat pings are sent (shared by monitoring and timekeeping actors).
-pub(crate) const WS_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(2);
-/// How long before lack of client response causes a WebSocket timeout (shared by monitoring and timekeeping actors).
-pub(crate) const WS_CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A newtype around [`DbError`] implementing [`actix_web::ResponseError`].
 /// Logs the error and returns a 500 Internal Server Error response.
@@ -161,38 +152,33 @@ async fn get_heat(
     Ok(Json(heat))
 }
 
-/// Configure the REST API. This will add all REST API endpoints to the service configuration.
+/// Register REST endpoints within the shared HTTP API scope.
 pub(crate) fn config(cfg: &mut ServiceConfig) {
-    cfg.service(
-        ActixScope::new(PATH)
-            .service(club::get_regatta_club)
-            .service(club::get_club_entries)
-            .service(club::get_participating_clubs)
-            .service(athlete::get_athlete)
-            .service(athlete::get_athlete_entries)
-            .service(athlete::get_participating_athletes)
-            .service(get_active_regatta)
-            .service(race::get_club_conflict_races)
-            .service(race::get_race)
-            .service(race::get_races)
-            .service(get_heats)
-            .service(get_filters)
-            .service(get_heat)
-            .service(misc::calculate_scoring)
-            .service(misc::get_statistics)
-            .service(misc::get_schedule)
-            .service(timekeeping::get_timekeeping_ws)
-            .service(notification::get_visible_notifications)
-            .service(notification::get_all_notifications)
-            .service(notification::create_notification)
-            .service(notification::update_notification)
-            .service(notification::delete_notification)
-            .service(notification::notification_read)
-            .service(authentication::login)
-            .service(authentication::identity)
-            .service(authentication::logout)
-            .service(monitoring::index),
-    );
+    cfg.service(club::get_regatta_club)
+        .service(club::get_club_entries)
+        .service(club::get_participating_clubs)
+        .service(athlete::get_athlete)
+        .service(athlete::get_athlete_entries)
+        .service(athlete::get_participating_athletes)
+        .service(get_active_regatta)
+        .service(race::get_club_conflict_races)
+        .service(race::get_race)
+        .service(race::get_races)
+        .service(get_heats)
+        .service(get_filters)
+        .service(get_heat)
+        .service(misc::calculate_scoring)
+        .service(misc::get_statistics)
+        .service(misc::get_schedule)
+        .service(notification::get_visible_notifications)
+        .service(notification::get_all_notifications)
+        .service(notification::create_notification)
+        .service(notification::update_notification)
+        .service(notification::delete_notification)
+        .service(notification::notification_read)
+        .service(authentication::login)
+        .service(authentication::identity)
+        .service(authentication::logout);
 }
 
 /// Helper function to get the user-specific connection pool for a given identity. Returns an error if no pool is found.
@@ -203,7 +189,7 @@ pub(crate) fn config(cfg: &mut ServiceConfig) {
 ///
 /// Returns:
 /// * `Result<Arc<TiberiusPool>, Error>` - The user-specific connection pool or an error.
-async fn get_user_pool(
+pub(super) async fn get_user_pool(
     identity: &Identity,
     user_pool_manager: &Data<UserPoolManager>,
 ) -> Result<Arc<TiberiusPool>, Error> {

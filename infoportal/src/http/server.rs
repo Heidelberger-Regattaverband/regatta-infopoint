@@ -1,6 +1,6 @@
 use crate::config::CONFIG;
+use crate::http;
 use crate::http::api_doc;
-use crate::http::rest_api;
 use ::actix_extensible_rate_limit::RateLimiter;
 use ::actix_extensible_rate_limit::backend::SimpleInput;
 use ::actix_extensible_rate_limit::backend::SimpleInputFunctionBuilder;
@@ -103,7 +103,7 @@ impl Server {
                 .wrap(prometheus.clone())
                 .app_data(aquarius.clone())
                 .app_data(user_pool_manager.clone())
-                .configure(rest_api::config)
+                .configure(http::config)
                 .configure(api_doc::config)
                 .service(
                     Files::new(INFOPORTAL, STATIC_CONTENT_PATH)
