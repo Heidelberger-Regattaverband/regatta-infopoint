@@ -39,30 +39,35 @@ export default class ProblemsController extends BaseController {
    * @param _event - Refresh-button press event; unused because busy state is applied to the table.
    */
   onRefreshButtonPress(_event: Button$PressEvent): void {
-    this.setBusy(true);
     super.runAsync(
-      this.loadProblems()
-        .then((succeeded: boolean) => {
-          super.showDataUpdatedMessage(succeeded);
-        })
-        .finally(() => {
-          this.setBusy(false);
-        }),
+      this.loadProblems().then((succeeded: boolean) => {
+        super.showDataUpdatedMessage(succeeded);
+      }),
       "Failed to refresh problems:"
     );
   }
 
   /**
-   * Flattens nested race/heat/club conflicts for display, joining bib numbers and clearing rows on request failure.
+   * Loads and flattens conflicts, keeping loading, failed, and successfully empty results distinct.
+   * Failed requests clear conflict rows; the shared page banner and table text identify unavailable data.
    *
    * @returns Whether the conflict request succeeded; active-regatta loading failures still reject.
    */
   private async loadProblems(): Promise<boolean> {
-    const regatta: Regatta = await super.getActiveRegatta();
-    const succeeded: boolean = await super.updateJSONModel(
-      this.dataLoader,
-      `/api/regattas/${regatta.id}/races/club-conflicts`
-    );
+    this.setBusy(true);
+    this.problemsTable?.setNoDataText(super.i18n("problems.loading"));
+    let succeeded: boolean;
+    try {
+      const regatta: Regatta = await super.getActiveRegatta();
+      succeeded = await super.updateJSONModel(this.dataLoader, `/api/regattas/${regatta.id}/races/club-conflicts`);
+    } catch (error) {
+      this.problemsModel.setData([]);
+      super.setLoadError(this.dataLoader, true);
+      this.problemsTable?.setNoDataText(super.i18n("problems.loadFailed"));
+      throw error;
+    } finally {
+      this.setBusy(false);
+    }
 
     if (succeeded) {
       const conflicts: any[] = this.dataLoader.getData() || [];
@@ -90,6 +95,7 @@ export default class ProblemsController extends BaseController {
       this.problemsModel.setData([]);
     }
 
+    this.problemsTable?.setNoDataText(super.i18n(succeeded ? "problems.noData" : "problems.loadFailed"));
     return succeeded;
   }
 

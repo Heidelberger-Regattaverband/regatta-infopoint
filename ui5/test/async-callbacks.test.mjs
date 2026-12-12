@@ -9,6 +9,7 @@ import ts from "typescript";
 // HTTP requests, credentials, or backend writes. UI5 objects are isolated stubs.
 const modules = new Map();
 const errors = [];
+const announcements = [];
 const routesModule = {};
 const routesSource = readFileSync(new URL("../webapp/model/Routes.ts", import.meta.url), "utf8");
 vm.runInNewContext(
@@ -129,6 +130,15 @@ class JSONModel {
   setDefaultBindingMode(mode) {
     this.bindingMode = mode;
     return this;
+  }
+}
+
+class FakeMessageStrip {
+  constructor(settings) {
+    Object.assign(this, settings);
+  }
+  setVisible(visible) {
+    this.visible = visible;
   }
 }
 
@@ -337,6 +347,14 @@ class Controller {
     this.routeHandlers = new Map();
     this.models = new Map();
     this.control = { setBusy: (value) => this.busy.push(value) };
+    this.control.setNoDataText = (text) => {
+      this.control.noDataText = text;
+    };
+    this.page = {
+      content: [],
+      isA: (type) => type === "sap.m.Page",
+      insertContent: (control, index) => this.page.content.splice(index, 0, control)
+    };
     this.view = {
       addStyleClass() {},
       addEventDelegate() {},
@@ -346,6 +364,7 @@ class Controller {
         return this.view;
       },
       getModel: (name) => this.models.get(name),
+      getContent: () => [this.page],
       byId: () => this.control
     };
     this.component = {
@@ -390,6 +409,10 @@ function loadController(name) {
   const require = (id) => {
     if (id === "sap/ui/core/mvc/Controller") return Controller;
     if (id === "sap/ui/model/json/JSONModel") return JSONModel;
+    if (id === "sap/m/MessageStrip") return FakeMessageStrip;
+    if (id === "sap/ui/core/InvisibleMessage") {
+      return { getInstance: () => ({ announce: (text, mode) => announcements.push({ text, mode }) }) };
+    }
     if (id === "sap/ui/model/BindingMode") return { OneWay: "OneWay" };
     if (id === "jquery") return fakeJQuery;
     if (id === "sap/m/MessageToast")
@@ -427,7 +450,10 @@ function loadController(name) {
     if (id === "leaflet") return fakeLeaflet;
     if (id === "sap/ui/core/Fragment") return { load: (options) => options.controller.loadFragment(options) };
     if (id === "sap/ui/core/library") {
-      return { SortOrder: { None: "None", Ascending: "Ascending", Descending: "Descending" } };
+      return {
+        SortOrder: { None: "None", Ascending: "Ascending", Descending: "Descending" },
+        InvisibleMessageMode: { Polite: "Polite" }
+      };
     }
     if (id === "./Base.controller") return loadController("Base");
     if (id === "./BaseTable.controller") {
@@ -1347,6 +1373,112 @@ test("UTC schedule formatting does not alter local notification and timekeeping 
     if (original === undefined) delete process.env.TZ;
     else process.env.TZ = original;
   }
+});
+
+test("shared model failures mark retained data stale until each failed model recovers", async () => {
+  const controller = new BaseController();
+  const first = new JSONModel([{ id: "cached" }]);
+  const second = new JSONModel([]);
+  const start = announcements.length;
+  first.loadData = second.loadData = () => Promise.reject({ statusCode: 503, statusText: "Unavailable" });
+  assert.equal(await controller.updateJSONModel(first, "/first"), false);
+  const strip = controller.page.content[0];
+  assert.equal(strip.type, "Error");
+  assert.equal(strip.text, "{i18n>msg.dataLoadFailed}");
+  assert.equal(strip.visible, true);
+  assert.deepEqual(first.getData(), [{ id: "cached" }]);
+  assert.equal(announcements.length, start + 1);
+  assert.deepEqual(announcements[start], { text: "msg.dataLoadFailed", mode: "Polite" });
+  assert.equal(await controller.updateJSONModel(second, "/second"), false);
+  assert.equal(controller.page.content.length, 1);
+  assert.equal(announcements.length, start + 1, "a shared banner should be announced once per failure episode");
+  first.loadData = async () => first.setData([]);
+  assert.equal(await controller.updateJSONModel(first, "/first"), true);
+  assert.equal(strip.visible, true, "recovering one model must not hide another model's failure");
+  second.loadData = async () => second.setData([]);
+  assert.equal(await controller.updateJSONModel(second, "/second"), true);
+  assert.equal(strip.visible, false);
+});
+
+test("load-error feedback is view-local and does not update destroyed views", async () => {
+  const failed = new BaseController();
+  const healthy = new BaseController();
+  const model = new JSONModel([]);
+  model.loadData = () => Promise.reject({ statusCode: 403, statusText: "Forbidden" });
+  await failed.updateJSONModel(model, "/data");
+  assert.equal(failed.page.content[0].visible, true);
+  assert.equal(healthy.page.content.length, 0);
+  healthy.view.isDestroyed = () => true;
+  const start = announcements.length;
+  await healthy.updateJSONModel(model, "/data");
+  assert.equal(healthy.page.content.length, 0);
+  assert.equal(announcements.length, start);
+});
+
+for (const statusCode of [401, 403, 503, 0]) {
+  test(`Problems route distinguishes a ${statusCode || "network"} failure from a successful empty retry`, async () => {
+    const controller = new (loadController("Problems"))();
+    controller.component.getActiveRegatta = () => Promise.resolve(new JSONModel({ id: 7 }));
+    let fail;
+    controller.dataLoader.loadData = () =>
+      new Promise((_, reject) => {
+        fail = reject;
+      });
+    controller.onInit();
+    const match = controller.routes.get(Routes.Problems);
+    assert.equal(match({}), undefined);
+    assert.equal(controller.control.noDataText, "problems.loading");
+    await setImmediate();
+    fail({ statusCode, statusText: "Synthetic failure" });
+    await setImmediate();
+    assert.deepEqual(Array.from(controller.models.get("problems").getData()), []);
+    assert.equal(controller.control.noDataText, "problems.loadFailed");
+    assert.equal(controller.page.content[0].visible, true);
+    assert.deepEqual(controller.busy, [true, false]);
+    assert.deepEqual(controller.feedback, [], "the persistent banner must not duplicate manual-refresh toasts");
+    controller.dataLoader.loadData = async () => controller.dataLoader.setData([]);
+    match({});
+    await setImmediate();
+    assert.equal(controller.control.noDataText, "problems.noData");
+    assert.equal(controller.page.content[0].visible, false);
+    assert.deepEqual(Array.from(controller.models.get("problems").getData()), []);
+  });
+}
+
+test("Problems clears unavailable conflict rows on revisit and retains manual refresh feedback", async () => {
+  const controller = new (loadController("Problems"))();
+  controller.component.getActiveRegatta = () => Promise.resolve(new JSONModel({ id: 7 }));
+  controller.dataLoader.loadData = async () =>
+    controller.dataLoader.setData([
+      { raceId: 1, heats: [{ heatNumber: 2, conflicts: [{ clubId: 3, clubName: "Club", bibs: [4, 5] }] }] }
+    ]);
+  controller.onInit();
+  const match = controller.routes.get(Routes.Problems);
+  match({});
+  await setImmediate();
+  assert.equal(controller.models.get("problems").getData()[0].bibs, "4, 5");
+  controller.dataLoader.loadData = () => Promise.reject({ statusCode: 503, statusText: "Unavailable" });
+  match({});
+  await setImmediate();
+  assert.equal(controller.models.get("problems").getData().length, 0);
+  assert.equal(controller.control.noDataText, "problems.loadFailed");
+  controller.onRefreshButtonPress({});
+  await setImmediate();
+  assert.deepEqual(controller.feedback, [false]);
+  assert.deepEqual(controller.busy, [true, false, true, false, true, false]);
+});
+
+test("Problems bootstrap rejection shows unavailable data rather than no conflicts", async () => {
+  const controller = new (loadController("Problems"))();
+  controller.component.getActiveRegatta = () => Promise.reject(new Error("Synthetic regatta failure"));
+  controller.onInit();
+  controller.routes.get(Routes.Problems)({});
+  await setImmediate();
+  assert.equal(controller.control.noDataText, "problems.loadFailed");
+  assert.equal(controller.models.get("problems").getData().length, 0);
+  assert.equal(controller.page.content[0].visible, true);
+  assert.deepEqual(controller.feedback, [false]);
+  assert.deepEqual(controller.busy, [true, false]);
 });
 
 test("runAsync handles a rejection once and does not treat false as a rejection", async () => {
