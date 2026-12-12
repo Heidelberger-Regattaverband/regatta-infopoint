@@ -141,8 +141,21 @@ Original timestamp strings are used as cursors, preserving sub-millisecond preci
 While browsing older rows, unrelated new confirmations are deferred. Pressing
 **Start** or **Finish** returns to the live window and scrolls to the new capture;
 its save acknowledgement keeps the row visible without requiring Refresh.
-Edits and deletes access the database directly
-and work on older pages without relying on a cached actor snapshot.
+Start timestamps allow only heat assignment. For a confirmed Finish timestamp,
+save the heat first, then enter a bib in the numeric input (0–32767).
+No boat list is loaded and the bib does not need to match a database entry.
+Changing a Finish timestamp's heat clears its old bib; setting the same heat again
+preserves it. Start timestamps have no boat editor. Existing start bibs remain
+read-only. Edits and deletes work on older pages without a cached actor snapshot.
+
+Heat assignment sends `UpdateTimestamp: { time, heat_nr }`. Bib editing sends
+`UpdateTimestamp: { time, heat_nr, bib }`, where heat_nr must still equal the saved
+heat. This operation changes only the bib: the server checks the timestamp's
+regatta, Finish type, saved heat, and non-negative SMALLINT range. Bibs are not
+looked up in CompEntries or Entry. Changes are sent on Enter or when leaving the
+field; failures keep the last acknowledged values. Empty or invalid input does
+not write anything. Heat assignment still verifies that the heat exists in this
+regatta, requiring read access to Comp.
 Both capture buttons send `AddTimestamp: { time, split }`, with the original UTC
 time and `split` set to `"Start"` or `"Finish"`. Numeric/localized split values
 are not accepted. Other clients may omit time or send `null` to sample the server
@@ -162,7 +175,7 @@ without blocking WebSocket heartbeat processing.
 Obsolete replies are ignored, and known capture/edit/delete acknowledgements are
 merged into an in-flight page so a slow read cannot undo confirmed changes.
 Only the paged protocol and unified capture command are supported. Deploy the updated
-frontend with the backend; older clients using `GetTimestrip`, `AddStart`, or
+backend before or with the frontend; older clients using `GetTimestrip`, `AddStart`, or
 `AddFinish` must reload with the updated frontend.
 
 If a capture remains **Not confirmed**, reconnect using the header connection-status

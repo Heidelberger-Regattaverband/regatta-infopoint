@@ -72,12 +72,14 @@ enum TimekeepingCommand {
         /// The time of the timestamp to delete
         time: DateTime<Utc>,
     },
-    /// Update a timestamp with a new heat number
+    /// Assign a heat, or enter a bib for a finish's already-saved heat.
     UpdateTimestamp {
         /// The time of the timestamp to update
         time: DateTime<Utc>,
-        /// The new heat number to set for the timestamp
+        /// The new heat, or the expected saved heat when bib is provided.
         heat_nr: i16,
+        /// When present, assign this bib to the already-saved finish heat without changing the heat.
+        bib: Option<i16>,
     },
     /// Read a fresh 50-row database page using an exclusive timestamp cursor.
     GetTimestripPage {
@@ -165,8 +167,10 @@ struct DeleteTimestamp {
 struct UpdateTimestamp {
     /// The time of the timestamp to update
     time: DateTime<Utc>,
-    /// The new heat number to set for the timestamp
+    /// The new heat, or the expected saved heat when bib is provided.
     heat_nr: i16,
+    /// The new bib number, if applicable.
+    bib: Option<i16>,
 }
 
 /// Message to load a timestrip page and send its correlated reply.
@@ -281,8 +285,8 @@ impl StreamHandler<Result<Message, ProtocolError>> for TimekeepingActor {
                         ctx.address().do_send(GetTimestripPage { before, request_id })
                     }
                     TimekeepingCommand::DeleteTimestamp { time } => ctx.address().do_send(DeleteTimestamp { time }),
-                    TimekeepingCommand::UpdateTimestamp { time, heat_nr } => {
-                        ctx.address().do_send(UpdateTimestamp { time, heat_nr })
+                    TimekeepingCommand::UpdateTimestamp { time, heat_nr, bib } => {
+                        ctx.address().do_send(UpdateTimestamp { time, heat_nr, bib })
                     }
                     TimekeepingCommand::GetHeatsReadyToStart => ctx.address().do_send(GetHeatsReadyToStart),
                 },
@@ -395,9 +399,13 @@ impl Handler<UpdateTimestamp> for TimekeepingActor {
         let time_strip = self.time_strip.clone();
         ctx.wait(
             actix::fut::wrap_future(async move {
-                time_strip.update_heat(&msg.time, msg.heat_nr).await.map_err(|err| {
-                    error!(?err, "Failed to update timestamp heat number");
-                    "Failed to update timestamp heat number".to_string()
+                let result = match msg.bib {
+                    Some(bib) => time_strip.set_bib(&msg.time, msg.heat_nr, bib).await,
+                    None => time_strip.update_heat(&msg.time, msg.heat_nr).await,
+                };
+                result.map_err(|err| {
+                    error!(?err, "Failed to update timestamp assignment");
+                    "Failed to update timestamp assignment; refresh and enter the heat/bib again".to_string()
                 })
             })
             .map(
@@ -1003,5 +1011,33 @@ mod tests {
     fn bib_only_assignment_is_not_a_supported_command() {
         let command = json!({ "UpdateTimestamp": { "time": "2026-05-23T10:00:00Z", "bib_nr": 12 } });
         assert!(serde_json::from_value::<TimekeepingCommand>(command).is_err());
+    }
+
+    #[test]
+    fn bib_assignments_require_the_saved_heat_number_and_preserve_smallint_bibs() {
+        for bib in [0_i16, 255, 256, i16::MAX] {
+            let command = json!({ "UpdateTimestamp": { "time": "2026-05-23T10:00:00Z", "heat_nr": 12, "bib": bib } });
+            assert!(matches!(serde_json::from_value::<TimekeepingCommand>(command).unwrap(),
+                TimekeepingCommand::UpdateTimestamp { heat_nr: 12, bib: Some(value), .. } if value == bib));
+        }
+        for payload in [
+            json!({ "time": "2026-05-23T10:00:00Z", "bib": 256 }),
+            json!({ "time": "2026-05-23T10:00:00Z", "heat_nr": 12, "bib": 32768 }),
+            json!({ "time": "2026-05-23T10:00:00Z", "heat_nr": 12, "bib": 12.5 }),
+            json!({ "time": "2026-05-23T10:00:00Z", "heat_nr": 12, "bib": "12" }),
+        ] {
+            assert!(serde_json::from_value::<TimekeepingCommand>(json!({ "UpdateTimestamp": payload })).is_err());
+        }
+        assert!(matches!(
+            serde_json::from_value::<TimekeepingCommand>(json!({
+                "UpdateTimestamp": { "time": "2026-05-23T10:00:00Z", "heat_nr": 12 }
+            }))
+            .unwrap(),
+            TimekeepingCommand::UpdateTimestamp {
+                heat_nr: 12,
+                bib: None,
+                ..
+            }
+        ));
     }
 }

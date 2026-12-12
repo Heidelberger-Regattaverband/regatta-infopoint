@@ -120,9 +120,12 @@ impl Timestamp {
 
     fn update_heat_statement() -> String {
         format!(
-            "UPDATE HRV_Timestamp SET {HEAT_NR} = @P3 \
-             OUTPUT INSERTED.{TIMESTAMP}, INSERTED.{SPLIT_NR}, INSERTED.{HEAT_NR}, INSERTED.{BIB} \
-             WHERE {TIMESTAMP} = @P1 AND {EVENT_ID} = @P2"
+            "UPDATE HRV_Timestamp SET {HEAT_NR} = @P3, \
+                {BIB} = CASE WHEN {SPLIT_NR} = {SPLIT_FINISH} AND ({HEAT_NR} IS NULL OR {HEAT_NR} <> @P3) \
+                    THEN NULL ELSE {BIB} END \
+              OUTPUT INSERTED.{TIMESTAMP}, INSERTED.{SPLIT_NR}, INSERTED.{HEAT_NR}, INSERTED.{BIB} \
+              WHERE {TIMESTAMP} = @P1 AND {EVENT_ID} = @P2 \
+                AND EXISTS (SELECT 1 FROM Comp c WHERE c.Comp_Event_ID_FK = @P2 AND c.Comp_Number = @P3)"
         )
     }
 
@@ -195,10 +198,16 @@ impl Timestamp {
         )
     }
 
-    pub(crate) async fn update_bib(&self, regatta_id: i32, client: &mut TiberiusClient) -> Result<Timestamp, DbError> {
+    pub(crate) async fn update_bib(
+        &self,
+        regatta_id: i32,
+        heat_nr: i16,
+        client: &mut TiberiusClient,
+    ) -> Result<Timestamp, DbError> {
         let mut query = Query::new(Self::update_bib_statement());
         query.bind(self.time);
         query.bind(regatta_id);
+        query.bind(heat_nr);
         query.bind(self.bib);
         let row = get_row(query.query(client).await?).await?;
         Ok(Timestamp::from(&row))
@@ -206,9 +215,10 @@ impl Timestamp {
 
     fn update_bib_statement() -> String {
         format!(
-            "UPDATE HRV_Timestamp SET {BIB} = @P3 \
-             OUTPUT INSERTED.{TIMESTAMP}, INSERTED.{SPLIT_NR}, INSERTED.{HEAT_NR}, INSERTED.{BIB} \
-             WHERE {TIMESTAMP} = @P1 AND {EVENT_ID} = @P2"
+            "UPDATE HRV_Timestamp SET {BIB} = @P4 \
+              OUTPUT INSERTED.{TIMESTAMP}, INSERTED.{SPLIT_NR}, INSERTED.{HEAT_NR}, INSERTED.{BIB} \
+              WHERE {TIMESTAMP} = @P1 AND {EVENT_ID} = @P2 \
+                AND {SPLIT_NR} = {SPLIT_FINISH} AND {HEAT_NR} = @P3"
         )
     }
 }
@@ -359,17 +369,29 @@ mod tests {
     }
 
     #[test]
-    fn paged_row_mutations_are_scoped_by_time_and_regatta_and_do_not_overwrite_bibs() {
+    fn timestamp_mutations_are_scoped_and_finish_heat_changes_clear_only_the_dependent_bib() {
         let update = Timestamp::update_heat_statement();
         let update_bib = Timestamp::update_bib_statement();
         let delete = Timestamp::delete_statement();
         assert!(update.contains("SET heatNr = @P3"));
-        assert!(!update.contains("bib ="));
-        assert!(update_bib.contains("SET bib = @P3"));
-        assert!(!update_bib.contains("heatNr ="));
+        assert!(update.contains("bib = CASE WHEN splitNr = 64 AND (heatNr IS NULL OR heatNr <> @P3)"));
+        assert!(update.contains("THEN NULL ELSE bib END"));
+        assert!(update.contains("c.Comp_Event_ID_FK = @P2 AND c.Comp_Number = @P3"));
+        assert!(update_bib.contains("SET bib = @P4"));
+        assert!(!update_bib.contains("SET heatNr"));
         for sql in [update, update_bib, delete] {
             assert!(sql.contains("WHERE timestamp = @P1 AND eventId = @P2"));
             assert!(sql.contains("OUTPUT"));
         }
+    }
+
+    #[test]
+    fn bib_updates_require_a_finish_and_current_heat_without_looking_up_boats() {
+        let sql = Timestamp::update_bib_statement();
+        assert!(sql.contains("splitNr = 64 AND heatNr = @P3"));
+        assert!(sql.contains("WHERE timestamp = @P1 AND eventId = @P2"));
+        assert!(!sql.contains("EXISTS"));
+        assert!(!sql.contains("JOIN"));
+        assert!(sql.starts_with("UPDATE HRV_Timestamp SET bib = @P4"));
     }
 }

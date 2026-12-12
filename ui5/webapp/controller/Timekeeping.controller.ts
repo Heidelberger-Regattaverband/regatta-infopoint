@@ -2,6 +2,7 @@ import Button, { Button$PressEvent } from "sap/m/Button";
 import { ComboBox$ChangeEvent } from "sap/m/ComboBox";
 import { ComboBoxBase$LoadItemsEvent } from "sap/m/ComboBoxBase";
 import InstanceManager from "sap/m/InstanceManager";
+import { InputBase$ChangeEvent } from "sap/m/InputBase";
 import type { ListBase$UpdateStartedEvent } from "sap/m/ListBase";
 import MessageBox from "sap/m/MessageBox";
 import ScrollContainer from "sap/m/ScrollContainer";
@@ -48,7 +49,7 @@ type TimekeepingCommand =
   | { AddTimestamp: { time: string; split: TimekeepingSplit } }
   | { RetryTimestamp: { time: string; split: TimekeepingSplit } }
   | { DeleteTimestamp: { time: string } }
-  | { UpdateTimestamp: { time: string; heat_nr: number } }
+  | { UpdateTimestamp: { time: string; heat_nr: number; bib?: number } }
   | { GetTimestripPage: { before: string | null; request_id: number } }
   | { GetHeatsReadyToStart: null };
 
@@ -343,6 +344,27 @@ export default class TimekeepingController extends BaseController {
       return;
     }
     this.sendCommand({ UpdateTimestamp: { time: timestamp.time, heat_nr: number } });
+  }
+
+  /** Sends an entered bib, keeping the last confirmed value until acknowledgement. */
+  onBibChange(event: InputBase$ChangeEvent): void {
+    const source = event.getSource();
+    const timestamp = source.getBindingContext(TimekeepingController.TIMESTRIP_MODEL)?.getObject() as
+      TimekeepingTimestamp | undefined;
+    if (!timestamp) return;
+    const value = (event.getParameter("value") ?? "").trim();
+    source.setValue(String(timestamp.bib ?? ""));
+    const heatNr = timestamp.heat_nr;
+    if (!timestamp.persisted || timestamp.split !== SPLIT_FINISH || heatNr === null || heatNr < 1) {
+      super.showErrorMessageToast(super.i18n("timekeeping.selectHeatFirst"));
+      return;
+    }
+    const bib = Number(value);
+    if (!/^\d+$/.test(value) || bib > 32767) {
+      super.showErrorMessageToast(super.i18n("timekeeping.invalidBib"));
+      return;
+    }
+    this.sendCommand({ UpdateTimestamp: { time: timestamp.time, heat_nr: heatNr, bib } });
   }
 
   /**

@@ -78,7 +78,18 @@
           >
             <core:ListItem key="{heats>number}" text="{heats>number}" />
           </ComboBox>
-          <Text text="{timestrip>bib}" tooltip="{i18n>timekeeping.bibUnsupported}" />
+          <VBox>
+            <Text text="{timestrip>bib}" visible="{= %{timestrip>split} === 'Start' }" />
+            <Input
+              type="Number"
+              value="{= %{timestrip>bib} === null ? '' : '' + %{timestrip>bib} }"
+              placeholder="{i18n>common.bib}"
+              tooltip="{i18n>timekeeping.enterBibHint}"
+              visible="{= %{timestrip>split} === 'Finish' }"
+              enabled="{= %{timestrip>persisted} &amp;&amp; %{timestrip>heat_nr} > 0 }"
+              change=".onBibChange"
+            />
+          </VBox>
           <HBox justifyContent="Center">
             <Button
               text="{i18n>timekeeping.retrySave}"

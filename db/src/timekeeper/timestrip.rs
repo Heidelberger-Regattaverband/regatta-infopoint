@@ -47,8 +47,12 @@ impl TimeStrip {
         Timestamp::retry_persist(time, split, self.regatta_id, &mut client).await
     }
 
-    /// Update only the persisted heat assignment, preserving the current bib.
+    /// Update a persisted heat assignment. Changing a finish's heat clears its
+    /// dependent bib; starts and reassigning the same heat preserve it.
     pub async fn update_heat(&self, time: &DateTime<Utc>, heat_nr: i16) -> Result<Timestamp, DbError> {
+        if heat_nr < 1 {
+            return Err(DbError::Custom("Heat number must be positive".to_owned()));
+        }
         let mut client = self.pool.get().await?;
         Timestamp::update_heat_by_time(self.regatta_id, *time, heat_nr, &mut client).await
     }
@@ -59,14 +63,15 @@ impl TimeStrip {
         Timestamp::delete_by_time(self.regatta_id, *time, &mut client).await
     }
 
-    /// Assign a non-negative SMALLINT bib, preserving the current heat number.
-    /// Negative bibs are rejected before acquiring a connection; the input row
-    /// is unchanged, and only the database-confirmed row is returned.
-    pub async fn set_bib(&self, timestamp: &Timestamp, bib: i16) -> Result<Timestamp, DbError> {
-        let mut candidate = timestamp.clone();
+    /// Assign an entered bib only to a finish timestamp whose saved heat still matches.
+    pub async fn set_bib(&self, time: &DateTime<Utc>, heat_nr: i16, bib: i16) -> Result<Timestamp, DbError> {
+        if heat_nr < 1 {
+            return Err(DbError::Custom("Select a heat before assigning a bib".to_owned()));
+        }
+        let mut candidate = Timestamp::from_time(*time, Split::Finish);
         candidate.set_bib(bib)?;
         let mut client = self.pool.get().await?;
-        candidate.update_bib(self.regatta_id, &mut client).await
+        candidate.update_bib(self.regatta_id, heat_nr, &mut client).await
     }
 }
 

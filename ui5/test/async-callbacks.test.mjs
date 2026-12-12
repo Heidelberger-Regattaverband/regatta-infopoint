@@ -3148,21 +3148,188 @@ test("timestamp mutation handlers ignore missing binding contexts", () => {
   controller.onHeatChange(unbound);
   controller.onDeleteTimestamp(unbound);
   controller.onRetryTimestamp(unbound);
+  controller.onBibChange(unbound);
   assert.equal(confirmations.length, confirmationsBefore);
   assert.deepEqual(controller.socket.sent, []);
 });
 
-test("heat editing is one-way, rows use highlights, and bib values are read-only", () => {
+test("numeric bib input is finish-only and requires a saved timestamp and heat", () => {
   const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
   assert.match(source, /value="\{timestrip>heat_nr\}"/);
   assert.doesNotMatch(source, /mode\s*:/);
   const { controller } = timekeepingFixture();
   assert.equal(controller.models.get("timestrip").bindingMode, "OneWay", "the model keeps heat editing one-way");
-  assert.match(source, /<Text text="\{timestrip>bib\}" tooltip="\{i18n>timekeeping\.bibUnsupported\}" \/>/);
-  assert.doesNotMatch(source, /onBibChange|onLoadBibs/);
+  assert.match(source, /<Text text="\{timestrip>bib\}" visible="\{= %\{timestrip>split\} === 'Start' \}" \/>/);
+  const input = Array.from(source.matchAll(/<Input\b(?:[^>"']|"[^"]*"|'[^']*')*\/>/g), (match) => match[0]).find(
+    (tag) => tag.includes('change=".onBibChange"')
+  );
+  assert.ok(input);
+  for (const split of ["Start", "Finish"]) {
+    for (const persisted of [false, true]) {
+      for (const heat of [null, 0, 12]) {
+        const evaluate = (attribute) => {
+          const expression = input
+            .match(new RegExp(`${attribute}="([^"]+)"`))[1]
+            .slice(2, -1)
+            .replaceAll("&amp;", "&")
+            .replaceAll("%{timestrip>split}", "split")
+            .replaceAll("%{timestrip>persisted}", "persisted")
+            .replaceAll("%{timestrip>heat_nr}", "heat");
+          return vm.runInNewContext(expression, { split, persisted, heat });
+        };
+        assert.equal(evaluate("visible"), split === "Finish");
+        assert.equal(evaluate("enabled"), persisted && heat > 0);
+      }
+    }
+  }
+  assert.match(input, /type="Number"/);
+  assert.match(input, /tooltip="\{i18n>timekeeping.enterBibHint\}"/);
+  assert.doesNotMatch(input, /items=|loadItems=|selectedKey=/);
+  assert.doesNotMatch(source, /onLoadHeatBoats|onSelectBoat|SelectDialog/);
   assert.match(source, /<ColumnListItem[\s\S]*?highlight=/);
   assert.match(source, /press="\.onDeleteTimestamp"/);
   assert.match(source, /enabled="\{timestrip>persisted\}"[\s\S]*?press="\.onDeleteTimestamp"/);
+});
+
+function bibFixture() {
+  const fixture = connectedTimekeepingFixture();
+  const { controller } = fixture;
+  controller.models.get("timestrip").setData([{ ...storedTimestamp, split: "Finish" }]);
+  const source = (time = storedTimestamp.time) => {
+    const control = {
+      time,
+      value: "12",
+      getBindingContext: () => ({
+        getObject: () =>
+          controller.models
+            .get("timestrip")
+            ?.getData()
+            .find((row) => row.time === control.time)
+      }),
+      setValue: (value) => {
+        control.value = value;
+      }
+    };
+    return control;
+  };
+  return { ...fixture, source };
+}
+
+function bibChangeEvent(source, bib) {
+  source.value = String(bib);
+  return { getSource: () => source, getParameter: () => String(bib) };
+}
+
+test("entered bibs are sent directly without a lookup and stay acknowledged", () => {
+  for (const [value, bib] of [
+    ["0", 0],
+    ["99", 99],
+    ["256", 256],
+    ["32767", 32767],
+    ["0012", 12],
+    [" 12 ", 12]
+  ]) {
+    const { controller, source } = bibFixture();
+    const input = source();
+    controller.onBibChange(bibChangeEvent(input, value));
+    assert.deepEqual(controller.socket.sent, [
+      {
+        UpdateTimestamp: { time: storedTimestamp.time, heat_nr: 7, bib }
+      }
+    ]);
+    assert.equal(controller.models.get("timestrip").getData()[0].bib, 12);
+    assert.equal(input.value, "12");
+    controller.socket.onmessage({
+      data: JSON.stringify({ Timestamp: { timestamp: { ...storedTimestamp, split: "Finish", bib } } })
+    });
+    assert.equal(controller.models.get("timestrip").getData()[0].bib, bib);
+    assert.deepEqual(controller.errorToasts, []);
+  }
+});
+
+test("start, unconfirmed, and heatless timestamps cannot assign bibs", () => {
+  const { controller, source } = bibFixture();
+  for (const timestamp of [
+    { ...storedTimestamp, split: "Start" },
+    { ...storedTimestamp, split: "Finish", persisted: false },
+    { ...storedTimestamp, split: "Finish", heat_nr: null },
+    { ...storedTimestamp, split: "Finish", heat_nr: 0 }
+  ]) {
+    controller.models.get("timestrip").setData([timestamp]);
+    const input = source();
+    controller.onBibChange(bibChangeEvent(input, 256));
+    assert.equal(input.value, "12");
+  }
+  assert.deepEqual(controller.socket.sent, []);
+  assert.deepEqual(controller.errorToasts, Array(4).fill("timekeeping.selectHeatFirst"));
+});
+
+test("finish heat/bib editing stays acknowledged and a stale page cannot undo the entered bib", () => {
+  const { controller, source } = bibFixture();
+  controller.onHeatChange(timestampChangeEvent(controller, "12"));
+  assert.deepEqual(controller.socket.sent.at(-1), { UpdateTimestamp: { time: storedTimestamp.time, heat_nr: 12 } });
+  assert.equal(controller.models.get("timestrip").getData()[0].bib, 12);
+  assert.equal(controller.models.get("timestrip").getData()[0].heat_nr, 7);
+  controller.socket.onmessage({ data: JSON.stringify({ Error: { error: "Heat rejected" } }) });
+  assert.equal(controller.models.get("timestrip").getData()[0].bib, 12);
+  const updated = { ...storedTimestamp, split: "Finish", heat_nr: 12, bib: null };
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: updated } }) });
+  assert.equal(controller.models.get("timestrip").getData()[0].bib, null);
+  controller.onRefreshButtonPress({});
+  const input = source();
+  controller.onBibChange(bibChangeEvent(input, 256));
+  assert.deepEqual(controller.socket.sent.at(-1), {
+    UpdateTimestamp: { time: storedTimestamp.time, heat_nr: 12, bib: 256 }
+  });
+  assert.equal(input.value, "");
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: { ...updated, bib: 256 } } }) });
+  respondTimestripPage(controller, [updated]);
+  assert.equal(controller.models.get("timestrip").getData()[0].bib, 256);
+});
+
+test("bib input rejects empty, partial, fractional, negative, and out-of-range numbers", () => {
+  for (const value of ["", " ", "12x", "12.5", "1e2", "-1", "32768", "Infinity", "NaN"]) {
+    const { controller, source } = bibFixture();
+    const input = source();
+    controller.onBibChange(bibChangeEvent(input, value));
+    assert.equal(input.value, "12", value);
+    assert.deepEqual(controller.socket.sent, [], value);
+    assert.deepEqual(controller.errorToasts, ["timekeeping.invalidBib"], value);
+  }
+});
+
+test("offline, failed sends, and rejected bib updates keep the last confirmed value", () => {
+  for (const failure of ["offline", "send", "server"]) {
+    const { controller, source } = bibFixture();
+    const socket = controller.socket;
+    if (failure === "offline") controller.disconnect();
+    else if (failure === "send")
+      socket.send = () => {
+        throw new Error("Synthetic send failure");
+      };
+    const input = source();
+    controller.onBibChange(bibChangeEvent(input, 256));
+    if (failure === "server") socket.onmessage({ data: JSON.stringify({ Error: { error: "Bib rejected" } }) });
+    assert.equal(input.value, "12");
+    assert.equal(controller.models.get("timestrip").getData()[0].bib, 12);
+    assert.deepEqual(controller.errorToasts, [
+      failure === "offline"
+        ? "timekeeping.notConnected"
+        : failure === "send"
+          ? "timekeeping.sendFailed"
+          : "Bib rejected"
+    ]);
+    assert.deepEqual(controller.infoToasts, []);
+  }
+});
+
+test("assigning the same finish heat retains the acknowledged bib", () => {
+  const { controller } = bibFixture();
+  controller.onHeatChange(timestampChangeEvent(controller, "7"));
+  controller.socket.onmessage({
+    data: JSON.stringify({ Timestamp: { timestamp: { ...storedTimestamp, split: "Finish" } } })
+  });
+  assert.equal(controller.models.get("timestrip").getData()[0].bib, 12);
 });
 
 test("timestrip persistence uses row highlights with localized status text instead of a status column", () => {
@@ -3171,8 +3338,6 @@ test("timestrip persistence uses row highlights with localized status text inste
   assert.ok(row);
   assert.doesNotMatch(source, /i18n>common\.state/);
   assert.equal(Array.from(source.matchAll(/<Column\b/g)).length, 5);
-  const cells = source.match(/<cells>([\s\S]*?)<\/cells>/)?.[1];
-  assert.equal(Array.from(cells.matchAll(/<(?:Text|ObjectStatus|ComboBox|HBox)\b/g)).length, 5);
   const statuses = Array.from(source.matchAll(/<ObjectStatus\b(?:[^>"']|"[^"]*"|'[^']*')*\/>/g), (match) => match[0]);
   assert.equal(statuses.length, 1, "only the Start/Finish icon and label remain as an ObjectStatus cell");
   assert.ok(statuses[0].includes("timestrip>split"));
@@ -3285,7 +3450,7 @@ test("timestrip start and finish labels have neutral icons matching the capture 
   }
 });
 
-test("timekeeping row and nested heat-choice templates have explicit binding-owned lifetimes", () => {
+test("timekeeping row and heat choice templates have explicit binding-owned lifetimes", () => {
   const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
   const bindings = Array.from(source.matchAll(/\bitems="\{([^"}]+)\}"/g), (match) =>
     vm.runInNewContext(`({${match[1]}})`)
