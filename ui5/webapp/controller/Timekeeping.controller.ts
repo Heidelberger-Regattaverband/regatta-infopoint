@@ -45,8 +45,7 @@ const PAGE_SIZE = 50;
 const INITIAL_PAGE_STATE = { busy: false, atTop: true };
 
 type TimekeepingCommand =
-  | { AddStart: { time: string } }
-  | { AddFinish: { time: string } }
+  | { AddTimestamp: { time: string; split: TimekeepingSplit } }
   | { RetryTimestamp: { time: string; split: TimekeepingSplit } }
   | { DeleteTimestamp: { time: string } }
   | { UpdateTimestamp: { time: string; heat_nr: number } }
@@ -623,7 +622,7 @@ export default class TimekeepingController extends BaseController {
   /**
    * Sends a JSON-encoded command only when connected; failed sends are reported rather than silently discarded.
    *
-   * @param command - Protocol object containing a command name and its payload, such as `AddStart` or `GetTimestripPage`.
+   * @param command - Protocol object containing a command name and its payload, such as `AddTimestamp` or `GetTimestripPage`.
    */
   private sendCommand(command: TimekeepingCommand): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN) {
@@ -659,7 +658,7 @@ export default class TimekeepingController extends BaseController {
     this.storeUnconfirmedCaptures();
     this.updateTimestamp(timestamp);
     this.resetTimestripView();
-    this.sendCommand(split === SPLIT_START ? { AddStart: { time } } : { AddFinish: { time } });
+    this.sendCommand({ AddTimestamp: { time, split } });
   }
 
   /**

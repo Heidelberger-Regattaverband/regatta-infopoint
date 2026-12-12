@@ -242,14 +242,12 @@ impl App<'_> {
 
     async fn capture_timestamp(&mut self, time: DateTime<Utc>, split: Split) -> Result<(), TimekeeperErr> {
         let capture = Timestamp::from_time(time, split.clone());
-        let time_strip = &self.time_strip;
-        let save = async move {
-            match split {
-                Split::Start => time_strip.persist_start(Some(time)).await,
-                Split::Finish => time_strip.persist_finish(Some(time)).await,
-            }
-        };
-        retain_capture_until_saved(&mut self.time_strip_tab, capture, save).await?;
+        retain_capture_until_saved(
+            &mut self.time_strip_tab,
+            capture,
+            self.time_strip.persist_timestamp(split, Some(time)),
+        )
+        .await?;
         self.refresh_timestrip().await?;
         Ok(())
     }

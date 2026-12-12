@@ -143,6 +143,10 @@ While browsing older rows, unrelated new confirmations are deferred. Pressing
 its save acknowledgement keeps the row visible without requiring Refresh.
 Edits and deletes access the database directly
 and work on older pages without relying on a cached actor snapshot.
+Both capture buttons send `AddTimestamp: { time, split }`, with the original UTC
+time and `split` set to `"Start"` or `"Finish"`. Numeric/localized split values
+are not accepted. Other clients may omit time or send `null` to sample the server
+clock; browser captures always provide their recorded time.
 If loading fails, use Refresh after restoring the connection; scrolling does not
 repeatedly retry a failing request.
 
@@ -157,12 +161,14 @@ The server runs one page read at a time and retains only the newest pending requ
 without blocking WebSocket heartbeat processing.
 Obsolete replies are ignored, and known capture/edit/delete acknowledgements are
 merged into an in-flight page so a slow read cannot undo confirmed changes.
-Only the paged protocol is supported. Deploy the updated frontend with the backend;
-older browser clients using `GetTimestrip` must reload with the updated frontend.
+Only the paged protocol and unified capture command are supported. Deploy the updated
+frontend with the backend; older clients using `GetTimestrip`, `AddStart`, or
+`AddFinish` must reload with the updated frontend.
 
 If a capture remains **Not confirmed**, reconnect using the header connection-status
 button, then use **Retry save** on that row. This resends the original timestamp and
-Start/Finish type, not the current time. The server inserts a missing capture or
+Start/Finish type via `RetryTimestamp: { time, split }`, not the current time.
+Retry remains a separate command requiring the original time. The server inserts a missing capture or
 confirms an already-saved matching row without changing its heat/bib assignments.
 Rows use the same highlight colors as races and heats: green means persisted,
 orange means not confirmed. Row tooltips provide the persistence/recovery details;

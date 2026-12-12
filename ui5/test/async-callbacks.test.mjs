@@ -2521,7 +2521,8 @@ test("captures are buffered with their original time and split before a command 
     socket.readyState = FakeWebSocket.OPEN;
     socket.send = (data) => {
       const command = JSON.parse(data);
-      const payload = command[split === "Start" ? "AddStart" : "AddFinish"];
+      const payload = command.AddTimestamp;
+      assert.equal(payload.split, split);
       assert.deepEqual(JSON.parse(storage.getItem(controller.captureStorageKey)), [{ time: payload.time, split }]);
       FakeWebSocket.prototype.send.call(socket, data);
     };
@@ -2710,7 +2711,7 @@ test("a successful send is not persistence confirmation, and a server rejection 
   const { controller } = connectedTimekeepingFixture();
   controller.onFinishButtonPress();
   const capture = controller.models.get("timestrip").getData()[0];
-  assert.deepEqual(controller.socket.sent, [{ AddFinish: { time: capture.time } }]);
+  assert.deepEqual(controller.socket.sent, [{ AddTimestamp: { time: capture.time, split: "Finish" } }]);
   assert.equal(capture.persisted, false);
   assert.deepEqual(controller.infoToasts, []);
   controller.socket.onmessage({ data: JSON.stringify({ Error: { error: "Persistence rejected" } }) });
@@ -3367,7 +3368,7 @@ test("Space cannot activate the focused Back button on keydown, auto-repeat, or 
     assert.equal(navigations, 0, "capture must not invoke Back navigation");
     assert.equal(pressedSpace, false, "UI5's target handler must not see capture keys");
     assert.equal(controller.socket.sent.length, 1, "a held Space records exactly one finish");
-    assert.ok(controller.socket.sent[0].AddFinish);
+    assert.equal(controller.socket.sent[0].AddTimestamp.split, "Finish");
     assert.equal(down.prevented, 1);
     assert.equal(up.prevented, 1);
     dispatchKeyboardEvent("keydown", captureKeyEvent(backButton, { key: "Enter", code: "Enter" }), onButtonKeyDown);
@@ -3378,16 +3379,16 @@ test("Space cannot activate the focused Back button on keydown, auto-repeat, or 
 });
 
 test("Space and plus capture once per deliberate press, ignoring key auto-repeat", () => {
-  for (const [key, command] of [
-    [" ", "AddFinish"],
-    ["+", "AddStart"]
+  for (const [key, split] of [
+    [" ", "Finish"],
+    ["+", "Start"]
   ]) {
     const { controller, root } = connectedTimekeepingFixture();
     const first = captureKeyEvent(root, { key, shiftKey: key === "+" });
     controller.keyListener(first);
     for (let index = 0; index < 4; index++) controller.keyListener(captureKeyEvent(root, { key, repeat: true }));
     assert.equal(controller.socket.sent.length, 1);
-    assert.ok(controller.socket.sent[0][command]);
+    assert.equal(controller.socket.sent[0].AddTimestamp.split, split);
     assert.equal(first.prevented, 1);
     assert.equal(first.stopped, 1);
   }
@@ -3413,7 +3414,7 @@ test("capture keys override focused non-editable timekeeping controls without ac
         const event = captureKeyEvent(target, { key, shiftKey });
         controller.keyListener(event);
         assert.equal(controller.socket.sent.length, before + 1, "non-editable focus must not swallow capture keys");
-        assert.ok(controller.socket.sent.at(-1)[key === "+" ? "AddStart" : "AddFinish"]);
+        assert.equal(controller.socket.sent.at(-1).AddTimestamp.split, key === "+" ? "Start" : "Finish");
         assert.equal(event.prevented, 1);
         const up = captureKeyEvent(target, { key, shiftKey });
         controller.keyUpListener(up);
@@ -3470,7 +3471,7 @@ test("start and finish shortcuts remain active while a timestamp success toast i
     const before = controller.socket.sent.length;
     controller.keyListener(captureKeyEvent(root, { key }));
     assert.equal(controller.socket.sent.length, before + 1, "a visible toast must not swallow capture presses");
-    assert.ok(controller.socket.sent.at(-1)[key === "+" ? "AddStart" : "AddFinish"]);
+    assert.equal(controller.socket.sent.at(-1).AddTimestamp.split, key === "+" ? "Start" : "Finish");
   }
 });
 

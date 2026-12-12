@@ -33,17 +33,8 @@ impl TimeStrip {
         Ok(TimeStripPage::from_timestamps(timestamps))
     }
 
-    /// Persist a start capture and return its confirmation.
-    pub async fn persist_start(&self, time: Option<DateTime<Utc>>) -> Result<Timestamp, DbError> {
-        self.persist_timestamp(Split::Start, time).await
-    }
-
-    /// Persist a finish capture and return its confirmation.
-    pub async fn persist_finish(&self, time: Option<DateTime<Utc>>) -> Result<Timestamp, DbError> {
-        self.persist_timestamp(Split::Finish, time).await
-    }
-
-    async fn persist_timestamp(&self, split: Split, time: Option<DateTime<Utc>>) -> Result<Timestamp, DbError> {
+    /// Persist a capture of the declared type; `None` samples the current UTC time.
+    pub async fn persist_timestamp(&self, split: Split, time: Option<DateTime<Utc>>) -> Result<Timestamp, DbError> {
         let mut timestamp = Timestamp::from_time(time.unwrap_or_else(Utc::now), split);
         let mut client = self.pool.get().await?;
         timestamp.persist(self.regatta_id, &mut client).await?;

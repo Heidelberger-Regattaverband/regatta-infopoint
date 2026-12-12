@@ -58,15 +58,12 @@ const PAGE_READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Direction: Client -> Server
 #[derive(Debug, Deserialize)]
 enum TimekeepingCommand {
-    /// Add a start timestamp to the timestrip
-    AddStart {
-        /// The time of the timestamp to add
+    /// Add a start or finish capture; an omitted time samples the server clock.
+    AddTimestamp {
+        /// The time of the timestamp to add; if omitted, the server clock is used.
         time: Option<DateTime<Utc>>,
-    },
-    /// Add a finish timestamp to the timestrip
-    AddFinish {
-        /// The time of the timestamp to add
-        time: Option<DateTime<Utc>>,
+        /// The split (start or finish) for the timestamp to add
+        split: Split,
     },
     /// Retry saving an original capture without duplicating an existing row
     RetryTimestamp { time: DateTime<Utc>, split: Split },
@@ -84,6 +81,7 @@ enum TimekeepingCommand {
     },
     /// Read a fresh 50-row database page using an exclusive timestamp cursor.
     GetTimestripPage {
+        /// The timestamp before which to read the page; if None, reads from the latest timestamp
         before: Option<DateTime<Utc>>,
         request_id: u32,
     },
@@ -141,8 +139,8 @@ enum ServerEvent {
 struct AddTimestamp {
     /// The time of the timestamp to add (if None, the current time will be used)
     time: Option<DateTime<Utc>>,
-    /// The split number for the timestamp (0 for start, 64 for finish)
-    split: u8,
+    /// The capture type, validated when the client command is deserialized.
+    split: Split,
 }
 
 /// An explicit retry of an original capture, never a request to sample a new time.
@@ -273,8 +271,9 @@ impl StreamHandler<Result<Message, ProtocolError>> for TimekeepingActor {
             }
             Ok(Message::Text(text)) => match serde_json::from_str::<TimekeepingCommand>(&text) {
                 Ok(cmd_msg) => match cmd_msg {
-                    TimekeepingCommand::AddStart { time } => ctx.address().do_send(AddTimestamp { split: 0, time }),
-                    TimekeepingCommand::AddFinish { time } => ctx.address().do_send(AddTimestamp { split: 64, time }),
+                    TimekeepingCommand::AddTimestamp { time, split } => {
+                        ctx.address().do_send(AddTimestamp { time, split })
+                    }
                     TimekeepingCommand::RetryTimestamp { time, split } => {
                         ctx.address().do_send(RetryTimestamp { time, split })
                     }
@@ -318,30 +317,18 @@ impl Handler<AddTimestamp> for TimekeepingActor {
 
     fn handle(&mut self, msg: AddTimestamp, ctx: &mut Self::Context) -> Self::Result {
         let time_strip = self.time_strip.clone();
-        let split = msg.split;
 
         ctx.wait(
-            actix::fut::wrap_future(async move {
-                let timestamp = match split {
-                    0 => time_strip.persist_start(msg.time).await.map_err(|err| {
-                        error!(?err, "Failed to add start timestamp");
-                        "Failed to add start timestamp".to_string()
-                    })?,
-                    64 => time_strip.persist_finish(msg.time).await.map_err(|err| {
-                        error!(?err, "Failed to add finish timestamp");
-                        "Failed to add finish timestamp".to_string()
-                    })?,
-                    _ => {
-                        return Err(format!("Invalid split number: {split}"));
-                    }
-                };
-                Ok(timestamp)
-            })
-            .map(
-                |result: Result<Timestamp, String>, _actor, ctx: &mut WebsocketContext<TimekeepingActor>| {
+            actix::fut::wrap_future(async move { time_strip.persist_timestamp(msg.split, msg.time).await }).map(
+                |result: Result<Timestamp, DbError>, _actor, ctx: &mut WebsocketContext<TimekeepingActor>| {
                     let event = match result {
                         Ok(timestamp) => ServerEvent::Timestamp { timestamp },
-                        Err(error) => ServerEvent::Error { error },
+                        Err(err) => {
+                            error!(?err, "Failed to add timestamp");
+                            ServerEvent::Error {
+                                error: "Failed to add timestamp".to_owned(),
+                            }
+                        }
                     };
                     ctx.address().do_send(event);
                 },
@@ -870,14 +857,58 @@ mod tests {
     #[test]
     fn client_capture_and_heat_assignment_commands_deserialize() {
         for command in [
-            json!({ "AddStart": { "time": "2026-05-23T10:00:00.000Z" } }),
-            json!({ "AddFinish": { "time": "2026-05-23T10:00:01.123Z" } }),
+            json!({ "AddTimestamp": { "time": "2026-05-23T10:00:00.000Z", "split": "Start" } }),
+            json!({ "AddTimestamp": { "time": "2026-05-23T10:00:01.123Z", "split": "Finish" } }),
             json!({ "DeleteTimestamp": { "time": "2026-05-23T10:00:00Z" } }),
             json!({ "UpdateTimestamp": { "time": "2026-05-23T10:00:00Z", "heat_nr": 12 } }),
             json!({ "GetTimestripPage": { "before": null, "request_id": 1 } }),
             json!({ "GetHeatsReadyToStart": null }),
         ] {
             assert!(serde_json::from_value::<TimekeepingCommand>(command).is_ok());
+        }
+    }
+
+    #[test]
+    fn capture_commands_preserve_optional_time_and_require_a_typed_split() {
+        for split in ["Start", "Finish"] {
+            for original in [None, Some("2026-05-23T10:00:00.1234567Z")] {
+                let command = json!({ "AddTimestamp": { "time": original, "split": split } });
+                let TimekeepingCommand::AddTimestamp { time, split: decoded } =
+                    serde_json::from_value(command).unwrap()
+                else {
+                    panic!("Expected a capture command")
+                };
+                assert_eq!(time, original.map(|time| time.parse::<DateTime<Utc>>().unwrap()));
+                assert!(matches!(
+                    (split, decoded),
+                    ("Start", Split::Start) | ("Finish", Split::Finish)
+                ));
+            }
+        }
+        assert!(matches!(
+            serde_json::from_value::<TimekeepingCommand>(json!({ "AddTimestamp": { "split": "Start" } })).unwrap(),
+            TimekeepingCommand::AddTimestamp {
+                time: None,
+                split: Split::Start
+            }
+        ));
+    }
+
+    #[test]
+    fn capture_commands_reject_missing_invalid_numeric_and_legacy_splits() {
+        for payload in [
+            json!({ "time": null }),
+            json!({ "time": null, "split": null }),
+            json!({ "time": null, "split": 0 }),
+            json!({ "time": null, "split": 64 }),
+            json!({ "time": null, "split": "Stop" }),
+            json!({ "time": null, "split": "Ziel" }),
+            json!({ "time": "invalid", "split": "Start" }),
+        ] {
+            assert!(serde_json::from_value::<TimekeepingCommand>(json!({ "AddTimestamp": payload })).is_err());
+        }
+        for name in ["AddStart", "AddFinish"] {
+            assert!(serde_json::from_value::<TimekeepingCommand>(json!({ (name): { "time": null } })).is_err());
         }
     }
 
