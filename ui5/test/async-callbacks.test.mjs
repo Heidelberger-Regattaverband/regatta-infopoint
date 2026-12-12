@@ -1962,7 +1962,27 @@ test("table scrolling appends cursor pages once and Latest resets the live windo
   assert.equal(controller.browsingOlder, false);
   assert.equal(controller.models.get("timestrip").getData().length, 50);
   assert.equal(root.scrollTop, 0);
-  assert.equal(controller.models.get("timestripPage").getData().latest, true);
+});
+
+test("Latest resets scrolling immediately within rendered rows without requiring Growing or another page", () => {
+  for (const hasMore of [false, true]) {
+    const { controller, root } = connectedTimekeepingFixture();
+    const rows = persistedPage();
+    controller.onRefreshButtonPress({});
+    respondTimestripPage(controller, rows, { hasMore });
+    root.scrollTop = 100;
+    const sorts = [];
+    controller.table.getBinding = () => ({ sort: (sorters) => sorts.push(sorters) });
+    assert.equal(controller.browsingOlder, false, "scrolling within rendered rows does not emit Growing");
+    controller.onLatestPage({});
+    assert.equal(root.scrollTop, 0, "scroll to top before the database reply arrives");
+    assert.equal(sorts.length, 1);
+    assert.equal(controller.pageRequest.before, null);
+    assert.equal(controller.models.get("timestripPage").getData().busy, true);
+    respondTimestripPage(controller, rows, { hasMore });
+    assert.equal(controller.browsingOlder, false);
+    assert.equal(controller.models.get("timestripPage").getData().busy, false);
+  }
 });
 
 test("the live timestrip stays at 50 persisted rows without dropping pending captures", () => {
@@ -2178,7 +2198,6 @@ test("an empty appended page stops loading without dropping loaded rows or uncon
   assert.equal(controller.socket.sent.at(-1).GetTimestripPage.before, null);
   respondTimestripPage(controller, []);
   assert.equal(controller.models.get("timestrip").getData().length, 1);
-  assert.equal(controller.models.get("timestripPage").getData().latest, true);
 });
 
 test("late page replies are ignored and failed scroll loads wait for an explicit refresh", () => {
@@ -2306,19 +2325,13 @@ test("timestrip uses scroll-to-grow with Latest and Refresh instead of paging bu
   assert.doesNotMatch(source, /onOlderPage|onNewerPage/);
   assert.match(source, /busy="\{timestripPage>\/busy\}"/);
   const buttons = Array.from(source.matchAll(/<Button\b(?:[^>"']|"[^"]*"|'[^']*')*\/>/g), (match) => match[0]);
-  for (const [handler, property, inverted] of [["onLatestPage", "latest", true]]) {
+  for (const handler of ["onLatestPage", "onRefreshButtonPress"]) {
     const button = buttons.find((button) => button.includes(`press=".${handler}"`));
     assert.ok(button);
     const enabled = button.match(/enabled="([^"]+)"/)?.[1];
     for (const busy of [false, true]) {
-      for (const flag of [false, true]) {
-        const expression = enabled
-          .slice(2, -1)
-          .replaceAll("&amp;", "&")
-          .replaceAll(`%{timestripPage>/${property}}`, "flag")
-          .replaceAll("%{timestripPage>/busy}", "busy");
-        assert.equal(vm.runInNewContext(expression, { flag, busy }), (inverted ? !flag : flag) && !busy);
-      }
+      const expression = enabled.slice(2, -1).replaceAll("%{timestripPage>/busy}", "busy");
+      assert.equal(vm.runInNewContext(expression, { busy }), !busy, "Latest remains enabled before any Growing event");
     }
   }
 });

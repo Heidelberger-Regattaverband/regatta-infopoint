@@ -42,7 +42,7 @@ interface PageRequest {
 }
 
 const PAGE_SIZE = 50;
-const INITIAL_PAGE_STATE = { busy: false, latest: true };
+const INITIAL_PAGE_STATE = { busy: false };
 
 type TimekeepingCommand =
   | { AddStart: { time: string } }
@@ -172,7 +172,6 @@ export default class TimekeepingController extends BaseController {
       return;
     }
     this.browsingOlder = true;
-    this.setPageState({ latest: false });
     const loadedRows = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL).getData().length;
     if ((event.getParameter("actual") ?? 0) + this.table.getGrowingThreshold() >= loadedRows) {
       this.loadOlderTimestamps();
@@ -186,6 +185,7 @@ export default class TimekeepingController extends BaseController {
   }
 
   onLatestPage(_event: Button$PressEvent): void {
+    this.resetTimestripView();
     if (!this.pageRequest) {
       this.requestTimestripPage(null);
     }
@@ -241,10 +241,7 @@ export default class TimekeepingController extends BaseController {
       this.browsingOlder = false;
     }
     this.nextBefore = page.next_before;
-    this.setPageState({
-      busy: false,
-      latest: !this.browsingOlder
-    });
+    this.setPageState({ busy: false });
     this.replaceTimestrip(rows);
   }
 
@@ -649,7 +646,7 @@ export default class TimekeepingController extends BaseController {
       this.pageRequest = undefined;
     }
     this.browsingOlder = false;
-    this.setPageState({ busy: false, latest: true });
+    this.setPageState({ busy: false });
     this.unconfirmedCaptures.set(this.timestampKey(time), timestamp);
     this.storeUnconfirmedCaptures();
     this.updateTimestamp(timestamp);

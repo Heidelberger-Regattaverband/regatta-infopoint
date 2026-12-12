@@ -130,7 +130,9 @@ The timestrip loads 50 persisted timestamps per database page. UI5 growing rende
 rows in batches of 30 and requests the next older database page before exhausting
 the loaded rows. Scroll to load more; when the content fits onscreen, use UI5's
 native **More** trigger. **Latest** or **Refresh** returns to the latest database
-page and scrolls to the top. The live window stays bounded to 50 persisted rows.
+page and scrolls to the top. **Latest** stays available while no page is loading,
+even when scrolling within already rendered rows, and scrolls up immediately.
+The live window stays bounded to 50 persisted rows.
 Growing pauses prepending of unrelated confirmed rows until Latest/Refresh;
 loaded older pages are retained until then.
 Unconfirmed captures remain visible separately and are never dropped by paging.

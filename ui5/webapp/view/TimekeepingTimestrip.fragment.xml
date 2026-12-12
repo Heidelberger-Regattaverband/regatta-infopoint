@@ -22,7 +22,7 @@
             text="{=!${device>/system/phone}?${i18n>timekeeping.page.latest}:''}"
             tooltip="{i18n>timekeeping.page.latest}"
             icon="sap-icon://home"
-            enabled="{= !%{timestripPage>/latest} &amp;&amp; !%{timestripPage>/busy} }"
+            enabled="{= !%{timestripPage>/busy} }"
             press=".onLatestPage"
           />
           <ToolbarSpacer />
