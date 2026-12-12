@@ -151,12 +151,14 @@ The WebSocket request is `GetTimestripPage: { before, request_id }`; `before` is
 page. `TimeStripPage` replies include `request_id`, `time_stamps`, and `next_before`.
 A `null` cursor marks the final page; a non-null cursor allows loading older rows.
 Page errors use `TimeStripPageError` with the same request ID.
+Each active page read has a 10-second deadline, including pool acquisition.
+A timeout returns a page error and releases the read slot; use Refresh to retry.
 The server runs one page read at a time and retains only the newest pending request,
 without blocking WebSocket heartbeat processing.
 Obsolete replies are ignored, and known capture/edit/delete acknowledgements are
 merged into an in-flight page so a slow read cannot undo confirmed changes.
-The server still supports legacy `GetTimestrip: null` requests from older clients;
-the current frontend uses only the paged protocol.
+Only the paged protocol is supported. Deploy the updated frontend with the backend;
+older browser clients using `GetTimestrip` must reload with the updated frontend.
 
 If a capture remains **Not confirmed**, reconnect using the header connection-status
 button, then use **Retry save** on that row. This resends the original timestamp and

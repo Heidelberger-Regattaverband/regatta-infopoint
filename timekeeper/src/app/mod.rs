@@ -26,7 +26,9 @@ use ::db::tiberius::TiberiusPool;
 use ::db::tiberius_client::AuthMethod;
 use ::db::tiberius_client::Config;
 use ::db::tiberius_client::EncryptionLevel;
+use ::db::timekeeper::Split;
 use ::db::timekeeper::TimeStrip;
+use ::db::timekeeper::Timestamp;
 use ::ratatui::DefaultTerminal;
 use ::ratatui::crossterm::event;
 use ::ratatui::crossterm::event::Event;
@@ -44,6 +46,7 @@ use ::ratatui::text::Line;
 use ::ratatui::widgets::Clear;
 use ::ratatui::widgets::Tabs;
 use ::std::cell::RefCell;
+use ::std::future::Future;
 use ::std::rc::Rc;
 use ::std::sync::Arc;
 use ::std::sync::mpsc;
@@ -59,6 +62,7 @@ pub struct App<'a> {
     // application state
     state: AppState,
     selected_tab: SelectedTab,
+    operation_error: Option<String>,
 
     // event receiver
     app_event_receiver: Receiver<AppEvent>,
@@ -108,6 +112,7 @@ impl App<'_> {
         Ok(Self {
             state: AppState::Running,
             selected_tab: SelectedTab::Heats,
+            operation_error: None,
             // tabs
             heats_tab: HeatsTab::new(heats.clone()),
             time_strip_tab: TimeStripTab::new(timestamps),
@@ -128,7 +133,8 @@ impl App<'_> {
             match event {
                 AppEvent::UI { event, time } => {
                     if let Err(err) = self.handle_ui_event(event, time).await {
-                        warn!(?err, %time, "Timekeeping operation failed; press r to reload persisted times");
+                        warn!(?err, %time, "Timekeeping operation failed");
+                        self.operation_error = Some(format!("Operation failed: {err}"));
                     }
                 }
                 AppEvent::Aquarius(AquariusEvent::HeatListChanged(event)) => self.handle_aquarius_event(event),
@@ -141,10 +147,14 @@ impl App<'_> {
 
     fn draw(&mut self, terminal: &mut DefaultTerminal) -> Result<(), AquariusErr> {
         terminal.draw(|frame| {
+            let status = operation_status(self.time_strip_tab.pending_count(), self.operation_error.as_deref());
             // vertical layout: header, inner area, footer
-            let [header_area, inner_area, footer_area] =
-                Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)])
-                    .areas(frame.area());
+            let [header_area, inner_area, footer_area] = Layout::vertical([
+                Constraint::Length(1),
+                Constraint::Min(0),
+                Constraint::Length(if status.is_some() { 2 } else { 1 }),
+            ])
+            .areas(frame.area());
             // horizontal header layout: tabs, title
             let [tabs_area, title_area] = Layout::horizontal([Min(0), Length(20)]).areas(header_area);
 
@@ -168,10 +178,16 @@ impl App<'_> {
             };
 
             // render footer
+            let shortcuts_area = if let Some(status) = status {
+                let [status_area, shortcuts_area] = Layout::vertical([Length(1), Length(1)]).areas(footer_area);
+                frame.render_widget(status, status_area);
+                shortcuts_area
+            } else {
+                footer_area
+            };
             frame.render_widget(
-                Line::raw("◄ ► / tab to change tab | + to start | space to finish | r to refresh | q to quit")
-                    .centered(),
-                footer_area,
+                Line::raw("◄ ► / tab | + start | space finish | r refresh | s retry selected | q quit").centered(),
+                shortcuts_area,
             );
         })?;
         Ok(())
@@ -191,14 +207,18 @@ impl App<'_> {
                 KeyCode::Tab => self.selected_tab = self.selected_tab.next(),
                 KeyCode::Right => self.selected_tab = self.selected_tab.next(),
                 KeyCode::Left => self.selected_tab = self.selected_tab.previous(),
-                KeyCode::Char('q') => self.state = AppState::Quitting,
+                KeyCode::Char('q') => {
+                    if !self.state.quit_when_saved(self.time_strip_tab.pending_count()) {
+                        self.operation_error =
+                            Some("Save pending captures first (s), or Q to discard them and quit".to_owned());
+                    }
+                }
+                KeyCode::Char('Q') => self.state = AppState::Quitting,
                 KeyCode::Char('+') => {
-                    self.time_strip.persist_start(Some(time)).await?;
-                    self.refresh_timestrip().await?;
+                    self.capture_timestamp(time, Split::Start).await?;
                 }
                 KeyCode::Char(' ') => {
-                    self.time_strip.persist_finish(Some(time)).await?;
-                    self.refresh_timestrip().await?;
+                    self.capture_timestamp(time, Split::Finish).await?;
                 }
                 KeyCode::Char('r') => {
                     self.read_open_heats();
@@ -220,6 +240,33 @@ impl App<'_> {
         Ok(())
     }
 
+    async fn capture_timestamp(&mut self, time: DateTime<Utc>, split: Split) -> Result<(), TimekeeperErr> {
+        let capture = Timestamp::from_time(time, split.clone());
+        let time_strip = &self.time_strip;
+        let save = async move {
+            match split {
+                Split::Start => time_strip.persist_start(Some(time)).await,
+                Split::Finish => time_strip.persist_finish(Some(time)).await,
+            }
+        };
+        retain_capture_until_saved(&mut self.time_strip_tab, capture, save).await?;
+        self.refresh_timestrip().await?;
+        Ok(())
+    }
+
+    async fn retry_capture(&mut self, capture: Timestamp) -> Result<(), TimekeeperErr> {
+        let time = capture.time;
+        let split = capture.split().clone();
+        retain_capture_until_saved(
+            &mut self.time_strip_tab,
+            capture,
+            self.time_strip.retry_persist(time, split),
+        )
+        .await?;
+        self.refresh_timestrip().await?;
+        Ok(())
+    }
+
     async fn handle_timestrip_key(&mut self, key: KeyEvent) -> Result<(), TimekeeperErr> {
         if self.time_strip_popup.is_visible() {
             if let Some((time, heat_nr)) = self.time_strip_popup.handle_key_event(key) {
@@ -234,13 +281,36 @@ impl App<'_> {
             match key.code {
                 KeyCode::Enter => {
                     if let Some(timestamp) = self.time_strip_tab.selected_timestamp() {
+                        if !timestamp.is_persisted() {
+                            return Err(DbError::Custom(
+                                "Save this capture first (s) before assigning a heat".to_owned(),
+                            )
+                            .into());
+                        }
                         self.time_strip_popup.open(timestamp.clone());
                     }
                 }
                 KeyCode::Delete => {
-                    if let Some(time) = self.time_strip_tab.selected_timestamp().map(|timestamp| timestamp.time) {
+                    if let Some(timestamp) = self.time_strip_tab.selected_timestamp() {
+                        if !timestamp.is_persisted() {
+                            return Err(DbError::Custom(
+                                "Unconfirmed captures cannot be deleted; retry saving with s".to_owned(),
+                            )
+                            .into());
+                        }
+                        let time = timestamp.time;
                         self.time_strip.delete_persisted(&time).await?;
                         self.refresh_timestrip().await?;
+                    }
+                }
+                KeyCode::Char('s') => {
+                    if let Some(capture) = self
+                        .time_strip_tab
+                        .selected_timestamp()
+                        .filter(|timestamp| !timestamp.is_persisted())
+                        .cloned()
+                    {
+                        self.retry_capture(capture).await?;
                     }
                 }
                 _ => self.time_strip_tab.handle_key_event(key),
@@ -257,6 +327,7 @@ impl App<'_> {
             self.time_strip_popup
                 .update_timestamp(self.time_strip_tab.selected_timestamp().cloned());
         }
+        self.operation_error = None;
         Ok(())
     }
 
@@ -303,6 +374,32 @@ impl App<'_> {
     }
 }
 
+/// Keep UI-owned original captures through failure or lost acknowledgements; retries are caller-initiated.
+async fn retain_capture_until_saved(
+    tab: &mut TimeStripTab,
+    capture: Timestamp,
+    save: impl Future<Output = Result<Timestamp, DbError>>,
+) -> Result<(), DbError> {
+    tab.remember_capture(capture);
+    tab.confirm_capture(save.await?);
+    Ok(())
+}
+
+fn operation_status(pending: usize, error: Option<&str>) -> Option<Line<'static>> {
+    let mut message = if pending > 0 {
+        format!("{pending} NOT SAVED | Timestrip: s retry selected | Q discard/quit")
+    } else {
+        error?.to_owned()
+    };
+    if pending > 0
+        && let Some(error) = error
+    {
+        message.push_str(" | ");
+        message.push_str(error);
+    }
+    Some(Line::raw(message).red().bold())
+}
+
 /// helper function to create a centered rect using up certain percentage of the available rect `r`
 fn popup_area(area: Rect, percent_x: u16, percent_y: u16) -> Rect {
     let vertical = Layout::vertical([Constraint::Percentage(percent_y)]).flex(Flex::Center);
@@ -337,6 +434,16 @@ enum AppState {
     Quitting,
 }
 
+impl AppState {
+    fn quit_when_saved(&mut self, pending: usize) -> bool {
+        if pending > 0 {
+            return false;
+        }
+        *self = Self::Quitting;
+        true
+    }
+}
+
 pub(crate) enum AppEvent {
     /// An UI event
     UI {
@@ -349,20 +456,138 @@ pub(crate) enum AppEvent {
 
 #[cfg(test)]
 mod tests {
+    use super::AppState;
+    use super::operation_status;
+    use super::retain_capture_until_saved;
+    use crate::app::timestrip_tab::TimeStripTab;
     use ::chrono::DateTime;
+    use ::db::error::DbError;
     use ::db::tiberius_client::ColumnType;
     use ::db::tiberius_client::IntoSql;
     use ::db::tiberius_client::Row;
+    use ::db::timekeeper::Split;
     use ::db::timekeeper::Timestamp;
+    use ::ratatui::buffer::Buffer;
+    use ::ratatui::crossterm::event::KeyCode;
+    use ::ratatui::crossterm::event::KeyEvent;
+    use ::ratatui::crossterm::event::KeyModifiers;
+    use ::ratatui::layout::Rect;
+    use ::ratatui::widgets::Widget;
+    use ::std::future::pending;
+    use ::std::time::Duration;
+    use ::tokio::time::timeout;
 
     pub(super) fn timestamp(seconds: i64, nanos: u32, heat_nr: i16) -> Timestamp {
+        timestamp_with_split(seconds, nanos, heat_nr, Split::Start)
+    }
+
+    pub(super) fn timestamp_with_split(seconds: i64, nanos: u32, heat_nr: i16, split: Split) -> Timestamp {
         let time = DateTime::from_timestamp(seconds, nanos).unwrap();
         let row = Row::builder()
             .column("timestamp", ColumnType::Datetime2, time.naive_utc().into_sql())
-            .column("splitNr", ColumnType::Int1, 0_u8.into_sql())
+            .column("splitNr", ColumnType::Int1, u8::from(&split).into_sql())
             .column("heatNr", ColumnType::Int2, heat_nr.into_sql())
             .column("bib", ColumnType::Int2, 256_i16.into_sql())
             .build();
         Timestamp::from(&row)
+    }
+
+    #[tokio::test]
+    async fn failed_captures_keep_original_time_and_split_until_explicit_duplicate_safe_retry() {
+        for split in [Split::Start, Split::Finish] {
+            for acknowledgement_lost in [false, true] {
+                let time = DateTime::from_timestamp(100, 123_456_789).unwrap();
+                let capture = Timestamp::from_time(time, split.clone());
+                let saved = timestamp_with_split(100, 123_456_700, 7, split.clone());
+                let mut tab = TimeStripTab::new(Vec::new());
+                let mut database_row = None;
+                let mut inserts = 0;
+                for _ in 0..2 {
+                    let failed_save = async {
+                        if acknowledgement_lost && database_row.is_none() {
+                            database_row = Some(saved.clone());
+                            inserts += 1;
+                        }
+                        Err(DbError::Custom("Synthetic save failure".to_owned()))
+                    };
+                    assert!(
+                        retain_capture_until_saved(&mut tab, capture.clone(), failed_save)
+                            .await
+                            .is_err()
+                    );
+                    assert_eq!(tab.pending_count(), 1);
+                }
+                tab.handle_key_event(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+                let pending = tab.selected_timestamp().unwrap();
+                assert_eq!(pending.time, time);
+                assert_eq!(pending.split(), &split);
+                assert!(!pending.is_persisted());
+                for _ in 0..2 {
+                    let explicit_retry = async {
+                        if database_row.is_none() {
+                            database_row = Some(saved.clone());
+                            inserts += 1;
+                        }
+                        Ok(database_row.as_ref().unwrap().clone())
+                    };
+                    retain_capture_until_saved(&mut tab, capture.clone(), explicit_retry)
+                        .await
+                        .unwrap();
+                    assert_eq!(tab.pending_count(), 0);
+                }
+                assert_eq!(inserts, 1);
+                let current = tab.selected_timestamp().unwrap();
+                assert_eq!(current.time, saved.time);
+                assert_eq!(current.split(), &split);
+                assert!(current.is_persisted());
+                assert_eq!(current.heat_nr(), Some(7));
+                assert_eq!(current.bib(), Some(256));
+                let mut buffer = Buffer::empty(Rect::new(0, 0, 80, 8));
+                (&mut tab).render(buffer.area, &mut buffer);
+                let text = buffer.content.iter().map(|cell| cell.symbol()).collect::<String>();
+                assert_eq!(text.matches("00:01:40.123").count(), 1);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_save_keeps_the_capture_available_for_manual_recovery() {
+        let capture = Timestamp::from_time(DateTime::from_timestamp(100, 100).unwrap(), Split::Finish);
+        let mut tab = TimeStripTab::new(Vec::new());
+        assert!(
+            timeout(
+                Duration::from_millis(5),
+                retain_capture_until_saved(&mut tab, capture.clone(), pending())
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(tab.pending_count(), 1);
+        tab.handle_key_event(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        assert_eq!(tab.selected_timestamp().unwrap().time, capture.time);
+        assert!(!tab.selected_timestamp().unwrap().is_persisted());
+    }
+
+    #[test]
+    fn unsaved_captures_and_operation_errors_have_a_visible_footer_status() {
+        assert!(operation_status(0, None).is_none());
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 160, 1));
+        operation_status(1, Some("Synthetic save failure"))
+            .unwrap()
+            .render(buffer.area, &mut buffer);
+        let text = buffer.content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert!(text.starts_with("1 NOT SAVED"));
+        assert!(text.contains("s retry"));
+        assert!(text.contains("Synthetic save failure"));
+        assert!(operation_status(0, Some("Refresh failed")).is_some());
+    }
+
+    #[test]
+    fn normal_quit_keeps_the_session_running_until_pending_captures_are_saved() {
+        let mut state = AppState::Running;
+        assert!(!state.quit_when_saved(1));
+        assert!(matches!(state, AppState::Running));
+        assert!(state.quit_when_saved(0));
+        assert!(matches!(state, AppState::Quitting));
     }
 }

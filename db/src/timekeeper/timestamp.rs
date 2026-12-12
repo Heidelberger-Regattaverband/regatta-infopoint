@@ -40,7 +40,8 @@ pub struct Timestamp {
 }
 
 impl Timestamp {
-    pub(crate) fn from_time(time: DateTime<Utc>, split: Split) -> Timestamp {
+    /// Create an unconfirmed capture, retaining its original time and split for explicit retry.
+    pub fn from_time(time: DateTime<Utc>, split: Split) -> Timestamp {
         Timestamp {
             time,
             split,
@@ -229,7 +230,7 @@ const SPLIT_START: u8 = 0;
 const SPLIT_FINISH: u8 = 64;
 
 /// The type of a time stamp.
-#[derive(Debug, Clone, Display, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Display, Deserialize, Serialize, ToSchema)]
 pub enum Split {
     /// A start time stamp.
     #[strum(to_string = "Start")]
