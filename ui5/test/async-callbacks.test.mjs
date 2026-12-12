@@ -1715,6 +1715,7 @@ test("timekeeping uses BaseController directly without navigation subscriptions 
   controller.component.getRouter = () => router;
   const thresholds = [];
   controller.control.setGrowingThreshold = (threshold) => thresholds.push(threshold);
+  controller.control.attachBrowserEvent = () => {};
   controller.onInit();
   assert.equal(bus.subscriptions.length, 0);
   assert.equal(controller.table, controller.control, "the timestrip table reference is cached during initialization");
@@ -1739,7 +1740,16 @@ function timekeepingFixture({ storage = new FakeSessionStorage(), regattaId = 7,
   popupState.dialog = popupState.popover = popupState.toast = false;
   const controller = new (loadController("Timekeeping"))();
   const root = new FakeElement("div", {}, fakeBody);
+  let scrollHandlers = [];
   const scroller = {
+    attachBrowserEvent: (type, handler, listener) => {
+      assert.equal(type, "scroll");
+      scrollHandlers.push({ handler, listener });
+    },
+    detachBrowserEvent: (type, handler, listener) => {
+      assert.equal(type, "scroll");
+      scrollHandlers = scrollHandlers.filter((entry) => entry.handler !== handler || entry.listener !== listener);
+    },
     scrollTo: (_x, y) => {
       root.scrollTop = y;
     }
@@ -1757,7 +1767,11 @@ function timekeepingFixture({ storage = new FakeSessionStorage(), regattaId = 7,
   controller.control.getGrowingThreshold = () => 30;
   for (const name of ["timestrip", "aquariusHeats", "heats"]) controller.models.get(name).setData([]);
   controller.routes.get(Routes.Timekeeping)({});
-  return { controller, icons, root, storage };
+  const scroll = (y) => {
+    root.scrollTop = y;
+    for (const { handler, listener } of scrollHandlers) handler.call(listener, { currentTarget: root });
+  };
+  return { controller, icons, root, storage, scroll };
 }
 
 test("timekeeping reconnect invalidates and detaches the previous socket before closing it", () => {
@@ -1966,16 +1980,19 @@ test("table scrolling appends cursor pages once and Latest resets the live windo
 
 test("Latest resets scrolling immediately within rendered rows without requiring Growing or another page", () => {
   for (const hasMore of [false, true]) {
-    const { controller, root } = connectedTimekeepingFixture();
+    const { controller, root, scroll } = connectedTimekeepingFixture();
     const rows = persistedPage();
     controller.onRefreshButtonPress({});
     respondTimestripPage(controller, rows, { hasMore });
-    root.scrollTop = 100;
+    assert.equal(controller.models.get("timestripPage").getData().atTop, true);
+    scroll(100);
+    assert.equal(controller.models.get("timestripPage").getData().atTop, false);
     const sorts = [];
     controller.table.getBinding = () => ({ sort: (sorters) => sorts.push(sorters) });
     assert.equal(controller.browsingOlder, false, "scrolling within rendered rows does not emit Growing");
     controller.onLatestPage({});
     assert.equal(root.scrollTop, 0, "scroll to top before the database reply arrives");
+    assert.equal(controller.models.get("timestripPage").getData().atTop, true);
     assert.equal(sorts.length, 1);
     assert.equal(controller.pageRequest.before, null);
     assert.equal(controller.models.get("timestripPage").getData().busy, true);
@@ -1983,6 +2000,28 @@ test("Latest resets scrolling immediately within rendered rows without requiring
     assert.equal(controller.browsingOlder, false);
     assert.equal(controller.models.get("timestripPage").getData().busy, false);
   }
+});
+
+test("Latest follows scroll position independently of Growing, paging, and connection state", () => {
+  const { controller, scroll } = connectedTimekeepingFixture();
+  const page = () => controller.models.get("timestripPage").getData();
+  const requests = controller.socket.sent.length;
+  for (const y of [1, 100, 10, 0, -1, 0.5, 0]) {
+    scroll(y);
+    assert.equal(page().atTop, y <= 0);
+    assert.equal(controller.browsingOlder, false);
+    assert.equal(controller.socket.sent.length, requests, "position tracking never fetches pages");
+  }
+  scroll(100);
+  controller.onStatusButtonPress();
+  assert.equal(page().atTop, false, "reconnecting preserves the current position");
+  controller.disconnect();
+  scroll(0);
+  assert.equal(page().atTop, true, "offline scrolling still updates the button state");
+  scroll(100);
+  controller.onExit();
+  scroll(0);
+  assert.equal(page().atTop, false, "destruction removes this controller's scroll listener");
 });
 
 test("the live timestrip stays at 50 persisted rows without dropping pending captures", () => {
@@ -2038,11 +2077,14 @@ test("capturing while browsing returns to the live window and scrolls to the new
   const sorts = [];
   controller.table.getBinding = () => ({ sort: (sorters) => sorts.push(sorters) });
   const requests = controller.socket.sent.length;
+  fixture.scroll(100);
+  assert.equal(controller.models.get("timestripPage").getData().atTop, false);
   controller.onFinishButtonPress();
   const capture = controller.models.get("timestrip").getData()[0];
   assert.equal(capture.persisted, false);
   assert.equal(controller.browsingOlder, false);
   assert.equal(root.scrollTop, 0);
+  assert.equal(controller.models.get("timestripPage").getData().atTop, true);
   assert.deepEqual(Array.from(sorts[0]), [], "capture also resets the public growing window so scrolling can resume");
   assert.equal(controller.socket.sent.length, requests + 1, "capture does not request a fresh page");
   assert.equal(controller.models.get("timestripPage").getData().busy, false);
@@ -2330,8 +2372,14 @@ test("timestrip uses scroll-to-grow with Latest and Refresh instead of paging bu
     assert.ok(button);
     const enabled = button.match(/enabled="([^"]+)"/)?.[1];
     for (const busy of [false, true]) {
-      const expression = enabled.slice(2, -1).replaceAll("%{timestripPage>/busy}", "busy");
-      assert.equal(vm.runInNewContext(expression, { busy }), !busy, "Latest remains enabled before any Growing event");
+      for (const atTop of [false, true]) {
+        const expression = enabled
+          .slice(2, -1)
+          .replaceAll("&amp;", "&")
+          .replaceAll("%{timestripPage>/busy}", "busy")
+          .replaceAll("%{timestripPage>/atTop}", "atTop");
+        assert.equal(vm.runInNewContext(expression, { busy, atTop }), !busy && (handler !== "onLatestPage" || !atTop));
+      }
     }
   }
 });

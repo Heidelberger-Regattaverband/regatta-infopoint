@@ -42,7 +42,7 @@ interface PageRequest {
 }
 
 const PAGE_SIZE = 50;
-const INITIAL_PAGE_STATE = { busy: false };
+const INITIAL_PAGE_STATE = { busy: false, atTop: true };
 
 type TimekeepingCommand =
   | { AddStart: { time: string } }
@@ -97,6 +97,8 @@ export default class TimekeepingController extends BaseController {
   onInit(): void {
     this.table = this.byId("timestripTable") as Table;
     this.timestripScroll = this.byId("timestripScroll") as ScrollContainer;
+    // ScrollContainer has no scroll event; UI5 keeps this root listener across rerenders.
+    this.timestripScroll.attachBrowserEvent("scroll", this.onTimestripScroll, this);
     this.statusButton = this.byId("timekeepingStatusButton") as Button;
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.getView()?.addEventDelegate({ onBeforeShow: this.onBeforeShow, onBeforeHide: this.onBeforeHide }, this);
@@ -124,6 +126,7 @@ export default class TimekeepingController extends BaseController {
 
   /** Releases the visible view's resources on destruction and runs any implemented base cleanup. */
   onExit(): void {
+    this.timestripScroll.detachBrowserEvent("scroll", this.onTimestripScroll, this);
     this.onBeforeHide();
     super.onExit?.();
   }
@@ -166,6 +169,10 @@ export default class TimekeepingController extends BaseController {
     this.requestTimestripPage(null);
   }
 
+  private onTimestripScroll(event: Event): void {
+    this.setPageState({ atTop: (event.currentTarget as HTMLElement).scrollTop <= 0 });
+  }
+
   /** Fetch before a growing request exhausts the rows already loaded in JSONModel. */
   onTimestripUpdateStarted(event: ListBase$UpdateStartedEvent): void {
     if (event.getParameter("reason") !== "Growing" || this.socket?.readyState !== WebSocket.OPEN) {
@@ -195,6 +202,7 @@ export default class TimekeepingController extends BaseController {
     // Public binding sort resets growing without destroying the binding-owned template.
     (this.table.getBinding("items") as ListBinding | undefined)?.sort([]);
     this.timestripScroll.scrollTo(0, 0, 0);
+    this.setPageState({ atTop: true });
   }
 
   private setPageState(state: Partial<typeof INITIAL_PAGE_STATE>): void {
@@ -347,7 +355,7 @@ export default class TimekeepingController extends BaseController {
     this.browsingOlder = false;
     this.pageLoadFailed = false;
     this.nextBefore = null;
-    super.getViewJSONModel(TimekeepingController.PAGE_MODEL).setData({ ...INITIAL_PAGE_STATE });
+    this.setPageState({ busy: false });
     this.statusButton?.setIcon("sap-icon://disconnected");
 
     const location: Location = globalThis.location;
