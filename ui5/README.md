@@ -126,14 +126,13 @@ The CLI is the authoritative check and works independently of editor settings.
 
 ## Timekeeping recovery
 
-The timestrip loads 50 persisted timestamps per database page. Scroll to the end
-of the loaded rows to fetch and append the next older page. UI5 growing renders
-the loaded rows in batches of 30. **Latest** or **Refresh** returns to the latest
-database page and scrolls to the top. The live window starts at 50 rows and stays
-bounded to the prefetched viewport window. Scrolling down pauses prepending of new
-confirmed rows until Latest/Refresh;
-once you browse older rows, loaded pages are retained until Latest/Refresh.
-When all loaded rows fit onscreen, the table requests another page to make scrolling possible.
+The timestrip loads 50 persisted timestamps per database page. UI5 growing renders
+rows in batches of 30 and requests the next older database page before exhausting
+the loaded rows. Scroll to load more; when the content fits onscreen, use UI5's
+native **More** trigger. **Latest** or **Refresh** returns to the latest database
+page and scrolls to the top. The live window stays bounded to 50 persisted rows.
+Growing pauses prepending of unrelated confirmed rows until Latest/Refresh;
+loaded older pages are retained until then.
 Unconfirmed captures remain visible separately and are never dropped by paging.
 Original timestamp strings are used as cursors, preserving sub-millisecond precision.
 While browsing older rows, unrelated new confirmations are deferred. Pressing
@@ -149,9 +148,12 @@ The WebSocket request is `GetTimestripPage: { before, request_id }`; `before` is
 page. `TimeStripPage` replies include `request_id`, `time_stamps`, and `next_before`.
 A `null` cursor marks the final page; a non-null cursor allows loading older rows.
 Page errors use `TimeStripPageError` with the same request ID.
+The server runs one page read at a time and retains only the newest pending request,
+without blocking WebSocket heartbeat processing.
 Obsolete replies are ignored, and known capture/edit/delete acknowledgements are
 merged into an in-flight page so a slow read cannot undo confirmed changes.
-The legacy `GetTimestrip: null` request still returns the latest bounded page.
+The server still supports legacy `GetTimestrip: null` requests from older clients;
+the current frontend uses only the paged protocol.
 
 If a capture remains **Not confirmed**, reconnect using the header connection-status
 button, then use **Retry save** on that row. This resends the original timestamp and
@@ -164,7 +166,7 @@ The row stays unconfirmed until the server acknowledges persistence; retries are
 never automatic. Pending original times and Start/Finish types are buffered in
 browser session storage, separately for each regatta. They survive a reload and
 re-login in the same tab and are restored when the Timekeeping view opens. A server
-acknowledgement or persisted snapshot removes confirmed entries from the buffer.
+acknowledgement or persisted page row removes confirmed entries from the buffer.
 Closing the tab or clearing browser storage removes the buffer. If buffering fails,
 the app warns you to keep the page open and copy the times before reloading. Captures
 already lost before this buffering feature was installed cannot be recovered from it.

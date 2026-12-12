@@ -2,8 +2,9 @@ import Button, { Button$PressEvent } from "sap/m/Button";
 import { ComboBox$ChangeEvent } from "sap/m/ComboBox";
 import { ComboBoxBase$LoadItemsEvent } from "sap/m/ComboBoxBase";
 import InstanceManager from "sap/m/InstanceManager";
-import type { ListBase$UpdateFinishedEvent } from "sap/m/ListBase";
+import type { ListBase$UpdateStartedEvent } from "sap/m/ListBase";
 import MessageBox from "sap/m/MessageBox";
+import ScrollContainer from "sap/m/ScrollContainer";
 import Table from "sap/m/Table";
 import Control from "sap/ui/core/Control";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
@@ -49,7 +50,6 @@ type TimekeepingCommand =
   | { RetryTimestamp: { time: string; split: TimekeepingSplit } }
   | { DeleteTimestamp: { time: string } }
   | { UpdateTimestamp: { time: string; heat_nr: number } }
-  | { GetTimestrip: null }
   | { GetTimestripPage: { before: string | null; request_id: number } }
   | { GetHeatsReadyToStart: null };
 
@@ -59,7 +59,6 @@ type TimekeepingServerEvent =
   | { AquariusHeats: { heats: unknown[] } }
   | { Timestamp: { timestamp: TimekeepingTimestamp } }
   | { TimestampDeleted: { time: string } }
-  | { TimeStrip: { time_stamps: TimekeepingTimestamp[] } }
   | { TimeStripPage: TimestripPage }
   | { TimeStripPageError: { request_id: number; error: string } }
   | { HeatsReadyToStart: { heats: unknown[] } };
@@ -78,23 +77,17 @@ export default class TimekeepingController extends BaseController {
 
   readonly formatter: Formatter = Formatter;
   private table: Table;
+  private timestripScroll: ScrollContainer;
   private socket?: WebSocket;
   private statusButton?: Button;
   // Retain captures until persistence is confirmed; never replay them automatically after reconnecting.
   private readonly unconfirmedCaptures = new Map<string, TimekeepingTimestamp>();
   private captureStorageKey?: string;
-  // Reject legacy cached snapshots after a failed write; paged replies are fresh database reads.
-  private timestripNeedsReload = false;
   private browsingOlder = false;
-  private liveRowLimit = PAGE_SIZE;
   private pageLoadFailed = false;
   private nextBefore: string | null = null;
   private pageRequest?: PageRequest;
   private pageRequestId = 0;
-  private viewVisible = false;
-  private scrollRoot?: Element;
-  private scrollTarget?: HTMLElement;
-  private readonly scrollListener = (event: Event): void => this.onTableScroll(event);
   // Keep bound handlers stable for listener registration and removal.
   private readonly keyListener: (event: KeyboardEvent) => void = this.onKeyDown.bind(this);
   private readonly keyUpListener: (event: KeyboardEvent) => void = this.onKeyUp.bind(this);
@@ -103,6 +96,7 @@ export default class TimekeepingController extends BaseController {
   /** Registers timekeeping models, visibility-scoped keyboard shortcuts, and route connection. */
   onInit(): void {
     this.table = this.byId("timestripTable") as Table;
+    this.timestripScroll = this.byId("timestripScroll") as ScrollContainer;
     this.statusButton = this.byId("timekeepingStatusButton") as Button;
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.getView()?.addEventDelegate({ onBeforeShow: this.onBeforeShow, onBeforeHide: this.onBeforeHide }, this);
@@ -135,16 +129,12 @@ export default class TimekeepingController extends BaseController {
   }
 
   private onBeforeShow(): void {
-    this.viewVisible = true;
-    this.attachTableScrolling();
     globalThis.addEventListener("keydown", this.keyListener, true);
     globalThis.addEventListener("keyup", this.keyUpListener, true);
   }
 
   /** Removes timekeeping shortcuts and closes the socket when the page is hidden. */
   private onBeforeHide(): void {
-    this.viewVisible = false;
-    this.detachTableScrolling();
     globalThis.removeEventListener("keydown", this.keyListener, true);
     globalThis.removeEventListener("keyup", this.keyUpListener, true);
     this.captureKeysDown.clear();
@@ -176,81 +166,15 @@ export default class TimekeepingController extends BaseController {
     this.requestTimestripPage(null);
   }
 
-  onAfterRendering(): void {
-    if (this.viewVisible) {
-      this.attachTableScrolling();
-    }
-  }
-
-  /** Fill unusually tall viewports so users can reach the next page by scrolling. */
-  onTimestripUpdateFinished(_event: ListBase$UpdateFinishedEvent): void {
-    const table = this.table.getDomRef();
-    const loadedRows = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL).getData().length;
-    if (
-      !this.scrollRoot ||
-      !table?.getClientRects().length ||
-      this.pageRequest ||
-      this.pageLoadFailed ||
-      this.nextBefore === null ||
-      this.table.getItems().length < loadedRows
-    ) {
+  /** Fetch before a growing request exhausts the rows already loaded in JSONModel. */
+  onTimestripUpdateStarted(event: ListBase$UpdateStartedEvent): void {
+    if (event.getParameter("reason") !== "Growing" || this.socket?.readyState !== WebSocket.OPEN) {
       return;
     }
-    const parent = this.findTableScrollContainer();
-    if (parent && parent.clientHeight > 0 && parent.scrollHeight <= parent.clientHeight) {
-      this.scrollTarget = parent;
-      this.loadOlderTimestamps();
-    }
-  }
-
-  private findTableScrollContainer(): HTMLElement | undefined {
-    const root = this.scrollRoot ?? super.getView()?.getDomRef();
-    for (let parent = this.table.getDomRef()?.parentElement; root && parent && root.contains(parent); parent = parent.parentElement) {
-      const overflow = globalThis.getComputedStyle(parent).overflowY;
-      if (overflow === "auto" || overflow === "scroll") {
-        return parent;
-      }
-    }
-    return undefined;
-  }
-
-  private attachTableScrolling(): void {
-    this.detachTableScrolling();
-    this.scrollRoot = super.getView()?.getDomRef() ?? undefined;
-    this.scrollRoot?.addEventListener("scroll", this.scrollListener, { capture: true, passive: true });
-  }
-
-  private detachTableScrolling(): void {
-    this.scrollRoot?.removeEventListener("scroll", this.scrollListener, true);
-    this.scrollRoot = undefined;
-    this.scrollTarget = undefined;
-  }
-
-  private onTableScroll(event: Event): void {
-    const target = event.target;
-    const table = this.table.getDomRef();
-    if (
-      !(target instanceof Element) ||
-      !this.scrollRoot?.contains(target) ||
-      !table ||
-      !target.contains(table) ||
-      !table.getClientRects().length
-    ) {
-      return;
-    }
-    const scroll = target as HTMLElement;
-    this.scrollTarget = scroll;
-    if (scroll.scrollTop > 0 && !this.browsingOlder) {
-      this.browsingOlder = true;
-      this.setPageState({ latest: false });
-    }
+    this.browsingOlder = true;
+    this.setPageState({ latest: false });
     const loadedRows = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL).getData().length;
-    if (
-      this.table.getItems().length >= loadedRows &&
-      scroll.clientHeight > 0 &&
-      scroll.scrollHeight > scroll.clientHeight &&
-      scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 100
-    ) {
+    if ((event.getParameter("actual") ?? 0) + this.table.getGrowingThreshold() >= loadedRows) {
       this.loadOlderTimestamps();
     }
   }
@@ -265,6 +189,12 @@ export default class TimekeepingController extends BaseController {
     if (!this.pageRequest) {
       this.requestTimestripPage(null);
     }
+  }
+
+  private resetTimestripView(): void {
+    // Public binding sort resets growing without destroying the binding-owned template.
+    (this.table.getBinding("items") as ListBinding | undefined)?.sort([]);
+    this.timestripScroll.scrollTo(0, 0, 0);
   }
 
   private setPageState(state: Partial<typeof INITIAL_PAGE_STATE>): void {
@@ -299,46 +229,23 @@ export default class TimekeepingController extends BaseController {
         rows = rows.filter((timestamp) => this.timestampKey(timestamp.time) !== key);
       } else if (index >= 0) {
         rows[index] = update;
-      } else if (request.before === null || this.belongsToLoadedRows(update, rows)) {
+      } else {
         rows.push(update);
       }
     }
     if (request.before === null) {
-      // Public binding sort resets UI5's growing window without rebinding or
-      // destroying the binding-owned row template. Rows are already sorted.
-      (this.table.getBinding("items") as ListBinding | undefined)?.sort([]);
-      if (this.scrollTarget) {
-        this.scrollTarget.scrollTop = 0;
-      }
+      this.resetTimestripView();
     }
     this.pageRequest = undefined;
     if (request.before === null) {
       this.browsingOlder = false;
-      this.liveRowLimit = PAGE_SIZE;
-    } else if (!this.browsingOlder) {
-      // Viewport filling keeps the view live, with a bounded window sized to
-      // the prefetched rows. User scrolling, unlike filling, pauses prepending.
-      this.liveRowLimit = Math.max(
-        PAGE_SIZE,
-        new Set(rows.filter((row) => row.persisted !== false).map((row) => this.timestampKey(row.time))).size
-      );
     }
     this.nextBefore = page.next_before;
-    this.timestripNeedsReload = false;
     this.setPageState({
       busy: false,
       latest: !this.browsingOlder
     });
     this.replaceTimestrip(rows);
-  }
-
-  private belongsToLoadedRows(timestamp: TimekeepingTimestamp, rows: TimekeepingTimestamp[]): boolean {
-    const persisted = rows.filter((row) => row.persisted);
-    if (!persisted.length) return false;
-    return (
-      persisted.some((row) => this.compareTimes(timestamp.time, row.time) >= 0) &&
-      persisted.some((row) => this.compareTimes(timestamp.time, row.time) <= 0)
-    );
   }
 
   /** Compare UTC wire values without rounding away sub-millisecond precision. */
@@ -440,9 +347,7 @@ export default class TimekeepingController extends BaseController {
    */
   private connect() {
     this.disconnect();
-    this.timestripNeedsReload = false;
     this.browsingOlder = false;
-    this.liveRowLimit = PAGE_SIZE;
     this.pageLoadFailed = false;
     this.nextBefore = null;
     super.getViewJSONModel(TimekeepingController.PAGE_MODEL).setData({ ...INITIAL_PAGE_STATE });
@@ -481,7 +386,6 @@ export default class TimekeepingController extends BaseController {
       }
       const data: TimekeepingServerEvent = JSON.parse(msgEvent.data);
       if ("Error" in data) {
-        this.timestripNeedsReload = true;
         console.error("Timekeeping WebSocket error:", data.Error.error);
         super.showErrorMessageToast(data.Error.error);
       } else if ("AquariusConnectionStatus" in data) {
@@ -508,10 +412,6 @@ export default class TimekeepingController extends BaseController {
           this.setPageState({ busy: false });
           super.showErrorMessageToast(data.TimeStripPageError.error);
         }
-      } else if ("TimeStrip" in data) {
-        if (!this.timestripNeedsReload && !this.browsingOlder) {
-          this.replaceTimestrip(data.TimeStrip.time_stamps);
-        }
       } else if ("HeatsReadyToStart" in data) {
         const heats = data.HeatsReadyToStart.heats;
         const heatsModel = super.getViewJSONModel(TimekeepingController.HEATS_MODEL);
@@ -534,14 +434,17 @@ export default class TimekeepingController extends BaseController {
     if (timestamp.persisted && capture && capture.split !== timestamp.split) {
       return;
     }
-    if (timestamp.persisted && this.unconfirmedCaptures.delete(key)) {
-      this.storeUnconfirmedCaptures();
-    }
     const timestripModel: JSONModel = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL);
     const existingTimestamps: TimekeepingTimestamp[] = (timestripModel.getData() || []).filter(
       (timestamp: TimekeepingTimestamp) => timestamp.persisted !== false
     );
     const timestampIndex: number = existingTimestamps.findIndex((t) => this.timestampKey(t.time) === key);
+    if (timestamp.persisted && timestampIndex < 0 && !capture && (this.browsingOlder || this.pageRequest?.before)) {
+      return;
+    }
+    if (timestamp.persisted && this.unconfirmedCaptures.delete(key)) {
+      this.storeUnconfirmedCaptures();
+    }
     if (timestamp.persisted) {
       this.pageRequest?.updates.set(key, timestamp);
     } else if (!this.unconfirmedCaptures.has(key)) {
@@ -550,10 +453,7 @@ export default class TimekeepingController extends BaseController {
     }
     if (timestamp.persisted && timestampIndex >= 0) {
       existingTimestamps[timestampIndex] = timestamp;
-    } else if (
-      timestamp.persisted &&
-      (capture !== undefined || (!this.browsingOlder && !this.pageRequest?.before) || this.belongsToLoadedRows(timestamp, existingTimestamps))
-    ) {
+    } else if (timestamp.persisted) {
       existingTimestamps.unshift(timestamp);
     }
     this.replaceTimestrip(existingTimestamps);
@@ -584,10 +484,10 @@ export default class TimekeepingController extends BaseController {
     );
     const rows = Array.from(unique.values()).sort((left, right) => this.compareTimes(right.time, left.time));
     const browsing = this.browsingOlder || !!this.pageRequest?.before;
-    if (!browsing && (this.nextBefore !== null || rows.length > this.liveRowLimit)) {
-      this.nextBefore = rows[Math.min(rows.length, this.liveRowLimit) - 1]?.time ?? this.nextBefore;
+    if (!browsing && (this.nextBefore !== null || rows.length > PAGE_SIZE)) {
+      this.nextBefore = rows[Math.min(rows.length, PAGE_SIZE) - 1]?.time ?? this.nextBefore;
     }
-    if (!browsing) rows.splice(this.liveRowLimit);
+    if (!browsing) rows.splice(PAGE_SIZE);
     const unconfirmed = Array.from(this.unconfirmedCaptures.values()).reverse();
     super
       .getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL)
@@ -718,7 +618,7 @@ export default class TimekeepingController extends BaseController {
   /**
    * Sends a JSON-encoded command only when connected; failed sends are reported rather than silently discarded.
    *
-   * @param command - Protocol object containing a command name and its payload, such as `AddStart` or `GetTimestrip`.
+   * @param command - Protocol object containing a command name and its payload, such as `AddStart` or `GetTimestripPage`.
    */
   private sendCommand(command: TimekeepingCommand): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN) {
@@ -753,11 +653,7 @@ export default class TimekeepingController extends BaseController {
     this.unconfirmedCaptures.set(this.timestampKey(time), timestamp);
     this.storeUnconfirmedCaptures();
     this.updateTimestamp(timestamp);
-    const scroll = this.scrollTarget ?? this.findTableScrollContainer();
-    if (scroll) {
-      this.scrollTarget = scroll;
-      scroll.scrollTop = 0;
-    }
+    this.resetTimestripView();
     this.sendCommand(split === SPLIT_START ? { AddStart: { time } } : { AddFinish: { time } });
   }
 

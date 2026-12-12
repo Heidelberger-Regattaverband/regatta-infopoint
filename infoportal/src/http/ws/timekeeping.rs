@@ -180,6 +180,30 @@ struct GetTimestrip {
     request_id: Option<u32>,
 }
 
+/// One active page read and at most one replaceable newest request.
+#[derive(Default)]
+struct PageReads {
+    active: bool,
+    pending: Option<GetTimestrip>,
+}
+
+impl PageReads {
+    fn start_or_queue(&mut self, request: GetTimestrip) -> Option<GetTimestrip> {
+        if self.active {
+            self.pending = Some(request);
+            None
+        } else {
+            self.active = true;
+            Some(request)
+        }
+    }
+
+    fn finish(&mut self) -> Option<GetTimestrip> {
+        self.active = false;
+        self.pending.take()
+    }
+}
+
 /// Message to trigger loading the current heats ready to start from Aquarius and sending them back to the client
 /// Direction: Server -> Server
 #[derive(ActixMessage)]
@@ -194,6 +218,7 @@ struct TimekeepingActor {
     heats: Arc<RwLock<Vec<AquariusHeat>>>,
     event_receiver: Option<Receiver<AquariusEvent>>,
     time_strip: Arc<TimeStrip>,
+    page_reads: PageReads,
 }
 
 impl TimekeepingActor {
@@ -216,6 +241,7 @@ impl TimekeepingActor {
             heats: Arc::new(RwLock::new(Vec::new())),
             event_receiver: Some(event_receiver),
             time_strip: Arc::new(TimeStrip::new(aquarius_db.active_regatta_id(), pool)),
+            page_reads: PageReads::default(),
             aquarius_db,
         }
     }
@@ -411,11 +437,16 @@ impl Handler<GetTimestrip> for TimekeepingActor {
     type Result = ();
 
     fn handle(&mut self, msg: GetTimestrip, ctx: &mut Self::Context) -> Self::Result {
+        let Some(msg) = self.page_reads.start_or_queue(msg) else {
+            return;
+        };
         let time_strip = self.time_strip.clone();
         let request_id = msg.request_id;
         ctx.spawn(
             actix::fut::wrap_future(async move { time_strip.page(msg.before).await }).map(
-                move |result: Result<TimeStripPage, DbError>, _actor, ctx: &mut WebsocketContext<TimekeepingActor>| {
+                move |result: Result<TimeStripPage, DbError>,
+                      actor: &mut TimekeepingActor,
+                      ctx: &mut WebsocketContext<TimekeepingActor>| {
                     let event = match (result, request_id) {
                         (Ok(page), Some(request_id)) => ServerEvent::TimeStripPage { request_id, page },
                         (Ok(page), None) => ServerEvent::TimeStrip {
@@ -431,6 +462,9 @@ impl Handler<GetTimestrip> for TimekeepingActor {
                         }
                     };
                     ctx.address().do_send(event);
+                    if let Some(pending) = actor.page_reads.finish() {
+                        <TimekeepingActor as Handler<GetTimestrip>>::handle(actor, pending, ctx);
+                    }
                 },
             ),
         );
@@ -549,6 +583,8 @@ fn receive_aquarius_events(
 
 #[cfg(test)]
 mod tests {
+    use super::GetTimestrip;
+    use super::PageReads;
     use super::ServerEvent;
     use super::TimekeepingCommand;
     use super::receive_aquarius_events;
@@ -574,6 +610,30 @@ mod tests {
     use ::std::time::Instant;
 
     const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn page_reads_keep_only_the_newest_pending_request_while_a_read_is_active() {
+        let mut reads = PageReads::default();
+        let request = |id| GetTimestrip {
+            before: None,
+            request_id: Some(id),
+        };
+        assert_eq!(reads.start_or_queue(request(1)).unwrap().request_id, Some(1));
+        for id in 2..=1000 {
+            assert!(reads.start_or_queue(request(id)).is_none());
+        }
+        assert!(reads.active);
+        let newest = reads.finish().unwrap();
+        assert_eq!(newest.request_id, Some(1000));
+        assert!(reads.pending.is_none());
+        assert_eq!(reads.start_or_queue(newest).unwrap().request_id, Some(1000));
+        assert!(reads.start_or_queue(request(1001)).is_none());
+        let next = reads.finish().unwrap();
+        assert_eq!(next.request_id, Some(1001));
+        assert!(reads.start_or_queue(next).is_some());
+        assert!(reads.finish().is_none());
+        assert!(!reads.active);
+    }
 
     struct EventCollector(mpsc::Sender<ServerEvent>);
 

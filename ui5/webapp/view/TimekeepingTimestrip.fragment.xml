@@ -8,7 +8,7 @@
     growing="true"
     growingScrollToLoad="true"
     growingThreshold="30"
-    updateFinished=".onTimestripUpdateFinished"
+    updateStarted=".onTimestripUpdateStarted"
     mode="SingleSelectMaster"
     sticky="HeaderToolbar,ColumnHeaders"
     class="sapUiNoContentPadding"

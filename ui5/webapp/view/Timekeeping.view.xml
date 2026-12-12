@@ -28,7 +28,7 @@
           <items>
             <IconTabFilter text="{i18n>common.timestrip}">
               <content>
-                <ScrollContainer horizontal="false" vertical="true" height="100%" width="100%">
+                <ScrollContainer id="timestripScroll" horizontal="false" vertical="true" height="100%" width="100%">
                   <core:Fragment fragmentName="de.regatta_hd.infoportal.view.TimekeepingTimestrip" type="XML" />
                 </ScrollContainer>
               </content>
