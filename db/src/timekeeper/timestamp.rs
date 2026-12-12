@@ -1,3 +1,4 @@
+use crate::aquarius::model::get_row;
 use crate::aquarius::model::get_rows;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
@@ -39,7 +40,8 @@ pub struct Timestamp {
 }
 
 impl Timestamp {
-    pub(crate) fn from_time(time: DateTime<Utc>, split: Split) -> Timestamp {
+    /// Create an unconfirmed capture, retaining its original time and split for explicit retry.
+    pub fn from_time(time: DateTime<Utc>, split: Split) -> Timestamp {
         Timestamp {
             time,
             split,
@@ -55,11 +57,6 @@ impl Timestamp {
 
     pub fn is_persisted(&self) -> bool {
         self.persisted
-    }
-
-    pub(crate) fn set_heat_nr(&mut self, heat_nr: i16) {
-        self.heat_nr = Some(heat_nr);
-        self.persisted = false;
     }
 
     pub fn heat_nr(&self) -> Option<i16> {
@@ -79,35 +76,74 @@ impl Timestamp {
         self.bib
     }
 
-    pub(crate) async fn query_all_for_regatta(
+    pub(crate) async fn query_page(
         regatta_id: i32,
-        offset: Option<i32>,
-        top: Option<i32>,
+        before: Option<DateTime<Utc>>,
+        limit: i32,
         client: &mut TiberiusClient,
     ) -> Result<Vec<Timestamp>, DbError> {
-        let mut query = Query::new(format!(
-            "SELECT {TIMESTAMP}, {EVENT_ID}, {SPLIT_NR}, {HEAT_NR}, {BIB} FROM HRV_Timestamp \
-            WHERE {EVENT_ID} = @P1 ORDER BY {TIMESTAMP} DESC \
-            OFFSET @P2 ROWS FETCH NEXT @P3 ROWS ONLY"
-        ));
+        let mut query = Query::new(Self::page_statement(before.is_some()));
         query.bind(regatta_id);
-        query.bind(offset.unwrap_or(0)); // OFFSET
-        query.bind(top.unwrap_or(30)); // FETCH NEXT
-
-        let stream = query.query(client).await?;
-        let time_stamps = get_rows(stream).await?;
-        Ok(time_stamps.into_iter().map(|row| Timestamp::from(&row)).collect())
+        query.bind(limit);
+        if let Some(before) = before {
+            query.bind(before);
+        }
+        let rows = get_rows(query.query(client).await?).await?;
+        Ok(rows.iter().map(Timestamp::from).collect())
     }
 
-    pub(crate) async fn delete(&self, client: &mut TiberiusClient) -> Result<(), DbError> {
-        let mut query = Query::new(format!("DELETE FROM HRV_Timestamp WHERE {TIMESTAMP} = @P1"));
-        query.bind(self.time);
+    fn page_statement(has_cursor: bool) -> String {
+        let cursor = if has_cursor {
+            format!(" AND {TIMESTAMP} < @P3")
+        } else {
+            String::new()
+        };
+        format!(
+            "SELECT TOP (@P2) {TIMESTAMP}, {SPLIT_NR}, {HEAT_NR}, {BIB} FROM HRV_Timestamp \
+             WHERE {EVENT_ID} = @P1{cursor} ORDER BY {TIMESTAMP} DESC"
+        )
+    }
 
-        let result = query.execute(client).await?;
-        if result.rows_affected().iter().sum::<u64>() == 0 {
-            return Err(DbError::NotFound(format!("Timestamp {} not found", self.time)));
-        }
-        Ok(())
+    pub(crate) async fn update_heat_by_time(
+        regatta_id: i32,
+        time: DateTime<Utc>,
+        heat_nr: i16,
+        client: &mut TiberiusClient,
+    ) -> Result<Timestamp, DbError> {
+        let mut query = Query::new(Self::update_heat_statement());
+        query.bind(time);
+        query.bind(regatta_id);
+        query.bind(heat_nr);
+        let row = get_row(query.query(client).await?).await?;
+        Ok(Timestamp::from(&row))
+    }
+
+    fn update_heat_statement() -> String {
+        format!(
+            "UPDATE HRV_Timestamp SET {HEAT_NR} = @P3 \
+             OUTPUT INSERTED.{TIMESTAMP}, INSERTED.{SPLIT_NR}, INSERTED.{HEAT_NR}, INSERTED.{BIB} \
+             WHERE {TIMESTAMP} = @P1 AND {EVENT_ID} = @P2"
+        )
+    }
+
+    pub(crate) async fn delete_by_time(
+        regatta_id: i32,
+        time: DateTime<Utc>,
+        client: &mut TiberiusClient,
+    ) -> Result<Timestamp, DbError> {
+        let mut query = Query::new(Self::delete_statement());
+        query.bind(time);
+        query.bind(regatta_id);
+        let row = get_row(query.query(client).await?).await?;
+        Ok(Timestamp::from(&row))
+    }
+
+    fn delete_statement() -> String {
+        format!(
+            "DELETE FROM HRV_Timestamp \
+             OUTPUT DELETED.{TIMESTAMP}, DELETED.{SPLIT_NR}, DELETED.{HEAT_NR}, DELETED.{BIB} \
+             WHERE {TIMESTAMP} = @P1 AND {EVENT_ID} = @P2"
+        )
     }
 
     pub(crate) async fn persist(&mut self, regatta_id: i32, client: &mut TiberiusClient) -> Result<(), DbError> {
@@ -159,21 +195,21 @@ impl Timestamp {
         )
     }
 
-    pub(crate) async fn update(&mut self, client: &mut TiberiusClient) -> Result<(), DbError> {
-        if !self.persisted {
-            let mut query = Query::new(format!(
-                "UPDATE HRV_Timestamp SET {HEAT_NR} = @P2, {BIB} = @P3 WHERE {TIMESTAMP} = @P1"
-            ));
-            query.bind(self.time);
-            query.bind(self.heat_nr);
-            query.bind(self.bib);
-            let result = query.execute(client).await?;
-            if result.rows_affected().iter().sum::<u64>() == 0 {
-                return Err(DbError::NotFound(format!("Timestamp {} not found", self.time)));
-            }
-            self.persisted = true;
-        }
-        Ok(())
+    pub(crate) async fn update_bib(&self, regatta_id: i32, client: &mut TiberiusClient) -> Result<Timestamp, DbError> {
+        let mut query = Query::new(Self::update_bib_statement());
+        query.bind(self.time);
+        query.bind(regatta_id);
+        query.bind(self.bib);
+        let row = get_row(query.query(client).await?).await?;
+        Ok(Timestamp::from(&row))
+    }
+
+    fn update_bib_statement() -> String {
+        format!(
+            "UPDATE HRV_Timestamp SET {BIB} = @P3 \
+             OUTPUT INSERTED.{TIMESTAMP}, INSERTED.{SPLIT_NR}, INSERTED.{HEAT_NR}, INSERTED.{BIB} \
+             WHERE {TIMESTAMP} = @P1 AND {EVENT_ID} = @P2"
+        )
     }
 }
 
@@ -194,7 +230,7 @@ const SPLIT_START: u8 = 0;
 const SPLIT_FINISH: u8 = 64;
 
 /// The type of a time stamp.
-#[derive(Debug, Clone, Display, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Display, Deserialize, Serialize, ToSchema)]
 pub enum Split {
     /// A start time stamp.
     #[strum(to_string = "Start")]
@@ -308,5 +344,32 @@ mod tests {
         assert!(sql.contains("SELECT timestamp, splitNr, heatNr, bib FROM HRV_Timestamp"));
         assert!(!sql.contains("UPDATE "));
         assert!(!sql.contains("DELETE "));
+    }
+
+    #[test]
+    fn page_queries_use_an_exclusive_indexable_cursor_without_offsets() {
+        for has_cursor in [false, true] {
+            let sql = Timestamp::page_statement(has_cursor);
+            assert!(sql.contains("SELECT TOP (@P2)"));
+            assert!(sql.contains("WHERE eventId = @P1"));
+            assert!(sql.ends_with("ORDER BY timestamp DESC"));
+            assert_eq!(sql.contains("AND timestamp < @P3"), has_cursor);
+            assert!(!sql.contains("OFFSET"));
+        }
+    }
+
+    #[test]
+    fn paged_row_mutations_are_scoped_by_time_and_regatta_and_do_not_overwrite_bibs() {
+        let update = Timestamp::update_heat_statement();
+        let update_bib = Timestamp::update_bib_statement();
+        let delete = Timestamp::delete_statement();
+        assert!(update.contains("SET heatNr = @P3"));
+        assert!(!update.contains("bib ="));
+        assert!(update_bib.contains("SET bib = @P3"));
+        assert!(!update_bib.contains("heatNr ="));
+        for sql in [update, update_bib, delete] {
+            assert!(sql.contains("WHERE timestamp = @P1 AND eventId = @P2"));
+            assert!(sql.contains("OUTPUT"));
+        }
     }
 }
