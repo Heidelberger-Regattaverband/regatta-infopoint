@@ -196,16 +196,22 @@ export default class TimekeepingController extends BaseController {
     ) {
       return;
     }
-    for (let parent = table.parentElement; parent && this.scrollRoot.contains(parent); parent = parent.parentElement) {
+    const parent = this.findTableScrollContainer();
+    if (parent && parent.clientHeight > 0 && parent.scrollHeight <= parent.clientHeight) {
+      this.scrollTarget = parent;
+      this.loadOlderTimestamps();
+    }
+  }
+
+  private findTableScrollContainer(): HTMLElement | undefined {
+    const root = this.scrollRoot ?? super.getView()?.getDomRef();
+    for (let parent = this.table.getDomRef()?.parentElement; root && parent && root.contains(parent); parent = parent.parentElement) {
       const overflow = globalThis.getComputedStyle(parent).overflowY;
       if (overflow === "auto" || overflow === "scroll") {
-        if (parent.clientHeight > 0 && parent.scrollHeight <= parent.clientHeight) {
-          this.scrollTarget = parent;
-          this.loadOlderTimestamps();
-        }
-        return;
+        return parent;
       }
     }
+    return undefined;
   }
 
   private attachTableScrolling(): void {
@@ -546,7 +552,7 @@ export default class TimekeepingController extends BaseController {
       existingTimestamps[timestampIndex] = timestamp;
     } else if (
       timestamp.persisted &&
-      ((!this.browsingOlder && !this.pageRequest?.before) || this.belongsToLoadedRows(timestamp, existingTimestamps))
+      (capture !== undefined || (!this.browsingOlder && !this.pageRequest?.before) || this.belongsToLoadedRows(timestamp, existingTimestamps))
     ) {
       existingTimestamps.unshift(timestamp);
     }
@@ -737,9 +743,21 @@ export default class TimekeepingController extends BaseController {
   private captureTimestamp(split: TimekeepingSplit): void {
     const time = new Date().toISOString();
     const timestamp: TimekeepingTimestamp = { time, split, heat_nr: null, bib: null, persisted: false };
+    // An explicit capture is a return to live timing, not a history update.
+    // Keep an initial/latest read, but ignore an obsolete older-page reply.
+    if (this.pageRequest?.before) {
+      this.pageRequest = undefined;
+    }
+    this.browsingOlder = false;
+    this.setPageState({ busy: false, latest: true });
     this.unconfirmedCaptures.set(this.timestampKey(time), timestamp);
     this.storeUnconfirmedCaptures();
     this.updateTimestamp(timestamp);
+    const scroll = this.scrollTarget ?? this.findTableScrollContainer();
+    if (scroll) {
+      this.scrollTarget = scroll;
+      scroll.scrollTop = 0;
+    }
     this.sendCommand(split === SPLIT_START ? { AddStart: { time } } : { AddFinish: { time } });
   }
 

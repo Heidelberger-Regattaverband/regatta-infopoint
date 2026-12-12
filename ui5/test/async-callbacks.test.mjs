@@ -2004,7 +2004,86 @@ test("the live timestrip stays at 50 persisted rows without dropping pending cap
   assert.equal(JSON.parse(storage.getItem(controller.captureStorageKey)).length, 1);
 });
 
-test("browsing older rows does not prepend new confirmations and old rows remain editable", () => {
+test("locally captured Start and Finish rows survive acknowledgements even after a scroll event", () => {
+  for (const handler of ["onStartButtonPress", "onFinishButtonPress"]) {
+    const fixture = scrollingTimekeepingFixture();
+    const { controller, root } = fixture;
+    controller.onRefreshButtonPress({});
+    respondTimestripPage(controller, persistedPage(), { hasMore: true });
+    controller[handler]();
+    const capture = controller.models.get("timestrip").getData()[0];
+    assert.equal(capture.persisted, false);
+    root.scrollTop = 10;
+    fireTableScroll(fixture);
+    assert.equal(controller.browsingOlder, true);
+    controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: { ...capture, persisted: true } } }) });
+    const saved = controller.models.get("timestrip").getData().find((row) => row.time === capture.time);
+    assert.ok(saved, "the save acknowledgement must not discard the local capture");
+    assert.equal(saved.persisted, true);
+    assert.equal(controller.unconfirmedCaptures.size, 0);
+  }
+});
+
+test("capturing while browsing returns to the live window and scrolls to the new row without a refresh", () => {
+  const fixture = scrollingTimekeepingFixture();
+  const { controller, root } = fixture;
+  controller.onRefreshButtonPress({});
+  respondTimestripPage(controller, persistedPage(), { hasMore: true });
+  scrollToEnd(fixture);
+  respondTimestripPage(controller, persistedPage(50, 900), { hasMore: true });
+  const requests = controller.socket.sent.length;
+  controller.onFinishButtonPress();
+  const capture = controller.models.get("timestrip").getData()[0];
+  assert.equal(capture.persisted, false);
+  assert.equal(controller.browsingOlder, false);
+  assert.equal(root.scrollTop, 0);
+  assert.equal(controller.socket.sent.length, requests + 1, "capture does not request a fresh page");
+  assert.equal(controller.models.get("timestripPage").getData().busy, false);
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: { ...capture, persisted: true } } }) });
+  const rows = controller.models.get("timestrip").getData();
+  assert.equal(rows[0].time, capture.time);
+  assert.equal(rows[0].persisted, true);
+  assert.equal(rows.length, 50);
+});
+
+test("an obsolete older-page reply cannot hide a capture after returning to the live view", () => {
+  const fixture = scrollingTimekeepingFixture();
+  const { controller } = fixture;
+  controller.onRefreshButtonPress({});
+  respondTimestripPage(controller, persistedPage(), { hasMore: true });
+  scrollToEnd(fixture);
+  const requestId = controller.pageRequest.id;
+  controller.onStartButtonPress();
+  const capture = controller.models.get("timestrip").getData()[0];
+  assert.equal(controller.pageRequest, undefined);
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: { ...capture, persisted: true } } }) });
+  respondTimestripPage(controller, persistedPage(50, 900), { requestId, hasMore: true });
+  const rows = controller.models.get("timestrip").getData();
+  assert.equal(rows[0].time, capture.time);
+  assert.equal(rows[0].persisted, true);
+  assert.equal(rows.length, 50);
+  assert.equal(controller.browsingOlder, false);
+});
+
+test("capturing during initial loading stays visible and retains the latest-page request", () => {
+  const { controller } = timekeepingFixture();
+  controller.socket.readyState = FakeWebSocket.OPEN;
+  controller.socket.onopen({});
+  const requestId = controller.pageRequest.id;
+  controller.onStartButtonPress();
+  const capture = controller.models.get("timestrip").getData()[0];
+  assert.equal(controller.pageRequest.id, requestId);
+  assert.equal(controller.models.get("timestripPage").getData().busy, false);
+  assert.equal(capture.persisted, false);
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: { ...capture, persisted: true } } }) });
+  respondTimestripPage(controller, persistedPage(), { requestId, hasMore: true });
+  const rows = controller.models.get("timestrip").getData();
+  assert.equal(rows[0].time, capture.time);
+  assert.equal(rows[0].persisted, true);
+  assert.equal(rows.length, 50);
+});
+
+test("history browsing defers unrelated confirmations, while explicit capture returns to live timing", () => {
   const fixture = scrollingTimekeepingFixture();
   const { controller } = fixture;
   const latest = persistedPage();
@@ -2013,22 +2092,26 @@ test("browsing older rows does not prepend new confirmations and old rows remain
   scrollToEnd(fixture);
   const older = persistedPage(50, 900);
   respondTimestripPage(controller, older, { hasMore: true });
-  const before = controller.nextBefore;
+  const unrelated = persistedPage(1, 2000)[0];
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: unrelated } }) });
+  assert.equal(controller.models.get("timestrip").getData().length, 100);
+  assert.equal(controller.models.get("timestrip").getData()[0].time, latest[0].time);
   const event = timestampChangeEvent(controller, "12");
   event.getSource().getBindingContext = () => ({ getObject: () => older[0] });
   controller.onHeatChange(event);
   assert.deepEqual(controller.socket.sent.at(-1), { UpdateTimestamp: { time: older[0].time, heat_nr: 12 } });
-  controller.onStartButtonPress();
-  const capture = controller.models.get("timestrip").getData()[0];
-  assert.equal(capture.persisted, false);
-  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: { ...capture, persisted: true } } }) });
-  assert.equal(controller.models.get("timestrip").getData().length, 100);
-  assert.equal(controller.nextBefore, before);
-  assert.equal(controller.models.get("timestrip").getData()[0].time, latest[0].time);
   controller.onDeleteTimestamp(event);
   popupState.dialog = false;
   confirmations.at(-1).onClose("OK");
   assert.deepEqual(controller.socket.sent.at(-1), { DeleteTimestamp: { time: older[0].time } });
+  controller.onStartButtonPress();
+  const capture = controller.models.get("timestrip").getData()[0];
+  assert.equal(capture.persisted, false);
+  controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: { ...capture, persisted: true } } }) });
+  assert.equal(controller.models.get("timestrip").getData().length, 50);
+  assert.equal(controller.browsingOlder, false);
+  assert.equal(controller.models.get("timestrip").getData()[0].time, capture.time);
+  assert.equal(controller.models.get("timestrip").getData()[0].persisted, true);
 });
 
 test("an insertion within loaded older rows retains the tail and the next cursor", () => {

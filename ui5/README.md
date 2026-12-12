@@ -136,8 +136,10 @@ once you browse older rows, loaded pages are retained until Latest/Refresh.
 When all loaded rows fit onscreen, the table requests another page to make scrolling possible.
 Unconfirmed captures remain visible separately and are never dropped by paging.
 Original timestamp strings are used as cursors, preserving sub-millisecond precision.
-While browsing older rows, new captures are shown while unconfirmed; after saving, use
-**Latest** to see them in the live page. Edits and deletes access the database directly
+While browsing older rows, unrelated new confirmations are deferred. Pressing
+**Start** or **Finish** returns to the live window and scrolls to the new capture;
+its save acknowledgement keeps the row visible without requiring Refresh.
+Edits and deletes access the database directly
 and work on older pages without relying on a cached actor snapshot.
 If loading fails, use Refresh after restoring the connection; scrolling does not
 repeatedly retry a failing request.
