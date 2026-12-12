@@ -17,8 +17,11 @@ use ::aquarius::error::AquariusErr;
 use ::aquarius::event::AquariusEvent;
 use ::aquarius::messages::EventHeatChanged;
 use ::aquarius::messages::Heat;
+use ::chrono::DateTime;
+use ::chrono::Utc;
 use ::clap::Parser;
 use ::db::aquarius::model::Regatta;
+use ::db::error::DbError;
 use ::db::tiberius::TiberiusPool;
 use ::db::tiberius_client::AuthMethod;
 use ::db::tiberius_client::Config;
@@ -28,6 +31,7 @@ use ::ratatui::DefaultTerminal;
 use ::ratatui::crossterm::event;
 use ::ratatui::crossterm::event::Event;
 use ::ratatui::crossterm::event::KeyCode;
+use ::ratatui::crossterm::event::KeyEvent;
 use ::ratatui::crossterm::event::KeyEventKind;
 use ::ratatui::layout::Constraint;
 use ::ratatui::layout::Constraint::Length;
@@ -48,6 +52,7 @@ use ::std::sync::mpsc::Sender;
 use ::std::thread;
 use ::strum::IntoEnumIterator;
 use ::tracing::debug;
+use ::tracing::info;
 use ::tracing::warn;
 
 pub struct App<'a> {
@@ -67,8 +72,7 @@ pub struct App<'a> {
     // shared context
     client: Rc<RefCell<AquariusClient>>,
     heats: Rc<RefCell<Vec<Heat>>>,
-    time_strip: Rc<RefCell<TimeStrip>>,
-    show_time_strip_popup: Rc<RefCell<bool>>,
+    time_strip: TimeStrip,
 }
 
 impl App<'_> {
@@ -84,7 +88,9 @@ impl App<'_> {
                 Regatta::query_active_regatta(&mut client).await?.id
             }
         };
-        let timestrip = TimeStrip::load(regatta_id, pool).await?;
+        let time_strip = TimeStrip::new(regatta_id, pool);
+        let timestamps = time_strip.page(None).await?.time_stamps;
+        info!(regatta_id, rows = timestamps.len(), "Loaded timekeeping page");
 
         let (aquarius_event_sender, aquarius_event_receiver) = mpsc::channel();
         let (app_event_sender, app_event_receiver) = mpsc::channel();
@@ -98,34 +104,20 @@ impl App<'_> {
         // shared context
         let client_rc = Rc::new(RefCell::new(client));
         let heats = Rc::new(RefCell::new(Vec::new()));
-        let time_strip = Rc::new(RefCell::new(timestrip));
-        let selected_time_stamp = Rc::new(RefCell::new(None));
-        let show_time_strip_popup = Rc::new(RefCell::new(false));
 
         Ok(Self {
             state: AppState::Running,
             selected_tab: SelectedTab::Heats,
             // tabs
             heats_tab: HeatsTab::new(heats.clone()),
-            time_strip_tab: TimeStripTab::new(
-                time_strip.clone(),
-                selected_time_stamp.clone(),
-                show_time_strip_popup.clone(),
-            ),
-            time_strip_popup: TimeStripTabPopup::new(
-                client_rc.clone(),
-                heats.clone(),
-                time_strip.clone(),
-                selected_time_stamp.clone(),
-                show_time_strip_popup.clone(),
-            ),
+            time_strip_tab: TimeStripTab::new(timestamps),
+            time_strip_popup: TimeStripTabPopup::new(heats.clone()),
             logs_tab: LogsTab::default(),
             // shared context
             client: client_rc,
             app_event_receiver,
             heats,
             time_strip,
-            show_time_strip_popup,
         })
     }
 
@@ -134,7 +126,11 @@ impl App<'_> {
         while self.state == AppState::Running {
             let event = self.app_event_receiver.recv()?;
             match event {
-                AppEvent::UI(event) => self.handle_ui_event(event).await,
+                AppEvent::UI { event, time } => {
+                    if let Err(err) = self.handle_ui_event(event, time).await {
+                        warn!(?err, %time, "Timekeeping operation failed; press r to reload persisted times");
+                    }
+                }
                 AppEvent::Aquarius(AquariusEvent::HeatListChanged(event)) => self.handle_aquarius_event(event),
                 AppEvent::Aquarius(AquariusEvent::Client(connected)) => self.handle_client_event(connected),
             }
@@ -162,7 +158,7 @@ impl App<'_> {
                 SelectedTab::Heats => frame.render_widget(&mut self.heats_tab, inner_area),
                 SelectedTab::TimeStrip => {
                     frame.render_widget(&mut self.time_strip_tab, inner_area);
-                    if *self.show_time_strip_popup.borrow() {
+                    if self.time_strip_popup.is_visible() {
                         let popup_area = popup_area(inner_area, 50, 20);
                         frame.render_widget(Clear, popup_area); // this clears out the background
                         frame.render_widget(&mut self.time_strip_popup, popup_area);
@@ -173,7 +169,8 @@ impl App<'_> {
 
             // render footer
             frame.render_widget(
-                Line::raw("◄ ► / tab to change tab | + to start | space to finish | q to quit").centered(),
+                Line::raw("◄ ► / tab to change tab | + to start | space to finish | r to refresh | q to quit")
+                    .centered(),
                 footer_area,
             );
         })?;
@@ -188,8 +185,7 @@ impl App<'_> {
         }
     }
 
-    #[allow(clippy::await_holding_refcell_ref)]
-    async fn handle_ui_event(&mut self, event: Event) {
+    async fn handle_ui_event(&mut self, event: Event, time: DateTime<Utc>) -> Result<(), TimekeeperErr> {
         match event {
             Event::Key(key_event) if key_event.kind == KeyEventKind::Press => match key_event.code {
                 KeyCode::Tab => self.selected_tab = self.selected_tab.next(),
@@ -197,20 +193,21 @@ impl App<'_> {
                 KeyCode::Left => self.selected_tab = self.selected_tab.previous(),
                 KeyCode::Char('q') => self.state = AppState::Quitting,
                 KeyCode::Char('+') => {
-                    self.time_strip.borrow_mut().add_start(None).await.unwrap();
+                    self.time_strip.persist_start(Some(time)).await?;
+                    self.refresh_timestrip().await?;
                 }
                 KeyCode::Char(' ') => {
-                    self.time_strip.borrow_mut().add_finish(None).await.unwrap();
+                    self.time_strip.persist_finish(Some(time)).await?;
+                    self.refresh_timestrip().await?;
                 }
-                KeyCode::Char('r') => self.read_open_heats(),
+                KeyCode::Char('r') => {
+                    self.read_open_heats();
+                    self.refresh_timestrip().await?;
+                }
                 _ => match self.selected_tab {
                     SelectedTab::Heats => self.heats_tab.handle_key_event(key_event),
                     SelectedTab::TimeStrip => {
-                        if *self.show_time_strip_popup.borrow() {
-                            self.time_strip_popup.handle_key_event(key_event).await;
-                        } else {
-                            self.time_strip_tab.handle_key_event(key_event).await;
-                        }
+                        self.handle_timestrip_key(key_event).await?;
                     }
                     SelectedTab::Logs => self.logs_tab.handle_key_event(key_event),
                 },
@@ -220,6 +217,47 @@ impl App<'_> {
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    async fn handle_timestrip_key(&mut self, key: KeyEvent) -> Result<(), TimekeeperErr> {
+        if self.time_strip_popup.is_visible() {
+            if let Some((time, heat_nr)) = self.time_strip_popup.handle_key_event(key) {
+                let timestamp = self.time_strip.update_heat(&time, heat_nr).await?;
+                self.time_strip_popup.close();
+                if let Err(err) = self.client.borrow().send_time(&timestamp, None) {
+                    warn!(?err, "Heat assignment saved, but sending the time to Aquarius failed");
+                }
+                self.refresh_timestrip().await?;
+            }
+        } else {
+            match key.code {
+                KeyCode::Enter => {
+                    if let Some(timestamp) = self.time_strip_tab.selected_timestamp() {
+                        self.time_strip_popup.open(timestamp.clone());
+                    }
+                }
+                KeyCode::Delete => {
+                    if let Some(time) = self.time_strip_tab.selected_timestamp().map(|timestamp| timestamp.time) {
+                        self.time_strip.delete_persisted(&time).await?;
+                        self.refresh_timestrip().await?;
+                    }
+                }
+                _ => self.time_strip_tab.handle_key_event(key),
+            }
+        }
+        Ok(())
+    }
+
+    /// Replace the displayed page only after a successful read; failures keep the last page usable.
+    async fn refresh_timestrip(&mut self) -> Result<(), DbError> {
+        let page = self.time_strip.page(None).await?;
+        self.time_strip_tab.replace_timestamps(page.time_stamps);
+        if self.time_strip_popup.is_visible() {
+            self.time_strip_popup
+                .update_timestamp(self.time_strip_tab.selected_timestamp().cloned());
+        }
+        Ok(())
     }
 
     fn handle_aquarius_event(&mut self, event: EventHeatChanged) {
@@ -276,7 +314,9 @@ fn popup_area(area: Rect, percent_x: u16, percent_y: u16) -> Rect {
 
 fn input_thread(sender: Sender<AppEvent>) {
     while let Ok(event) = event::read() {
-        sender.send(AppEvent::UI(event)).unwrap();
+        // Record before queuing; database writes/refreshes must not move capture times.
+        let time = Utc::now();
+        sender.send(AppEvent::UI { event, time }).unwrap();
     }
 }
 
@@ -299,7 +339,30 @@ enum AppState {
 
 pub(crate) enum AppEvent {
     /// An UI event
-    UI(Event),
+    UI {
+        event: Event,
+        time: DateTime<Utc>,
+    },
 
     Aquarius(AquariusEvent),
+}
+
+#[cfg(test)]
+mod tests {
+    use ::chrono::DateTime;
+    use ::db::tiberius_client::ColumnType;
+    use ::db::tiberius_client::IntoSql;
+    use ::db::tiberius_client::Row;
+    use ::db::timekeeper::Timestamp;
+
+    pub(super) fn timestamp(seconds: i64, nanos: u32, heat_nr: i16) -> Timestamp {
+        let time = DateTime::from_timestamp(seconds, nanos).unwrap();
+        let row = Row::builder()
+            .column("timestamp", ColumnType::Datetime2, time.naive_utc().into_sql())
+            .column("splitNr", ColumnType::Int1, 0_u8.into_sql())
+            .column("heatNr", ColumnType::Int2, heat_nr.into_sql())
+            .column("bib", ColumnType::Int2, 256_i16.into_sql())
+            .build();
+        Timestamp::from(&row)
+    }
 }
