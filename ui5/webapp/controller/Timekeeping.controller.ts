@@ -648,7 +648,7 @@ export default class TimekeepingController extends BaseController {
       const raw = globalThis.sessionStorage.getItem(storageKey);
       const stored: unknown = raw === null ? [] : JSON.parse(raw);
       if (!Array.isArray(stored)) {
-        throw new Error("Invalid pending timestamp buffer");
+        throw new TypeError("Invalid pending timestamp buffer");
       }
       const restored: TimekeepingTimestamp[] = [];
       for (const entry of stored as unknown[]) {
