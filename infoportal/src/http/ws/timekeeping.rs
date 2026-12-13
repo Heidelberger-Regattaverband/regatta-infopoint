@@ -183,7 +183,9 @@ struct UpdateTimestamp {
 #[derive(ActixMessage)]
 #[rtype(result = "()")]
 struct GetTimestripPage {
+    /// The timestamp before which to load the timestrip page. If None, the latest page will be loaded.
     before: Option<DateTime<Utc>>,
+    /// The unique identifier for the request, used to correlate the response.
     request_id: u32,
 }
 
@@ -217,6 +219,8 @@ impl PageReads {
 #[rtype(result = "()")]
 struct GetHeatsReadyToStart;
 
+/// Message to trigger loading the heats that have already started from Aquarius and sending them back to the client.
+/// Direction: Server -> Server
 #[derive(ActixMessage)]
 #[rtype(result = "()")]
 struct GetHeatsStarted;
