@@ -2,8 +2,6 @@ use crate::http::monitoring::Monitoring;
 use ::actix::Actor;
 use ::actix::ActorContext;
 use ::actix::AsyncContext;
-use ::actix::Handler;
-use ::actix::Message as ActixMessage;
 use ::actix::StreamHandler;
 use ::actix_identity::Identity;
 use ::actix_web::Error;
@@ -65,7 +63,7 @@ impl MonitoringActor {
             &self.aquarius_db.get_cache_stats(),
             &self.user_pool_manager,
         );
-        ctx.address().do_send(MonitoringEvent::Update { monitoring });
+        MonitoringEvent::Update { monitoring }.send(ctx);
     }
 }
 
@@ -108,19 +106,15 @@ impl StreamHandler<Result<Message, ProtocolError>> for MonitoringActor {
     }
 }
 
-#[derive(ActixMessage)]
-#[rtype(result = "()")]
 #[derive(Serialize)]
 enum MonitoringEvent {
     /// Event to update the monitoring data on the client.
     Update { monitoring: Monitoring },
 }
 
-impl Handler<MonitoringEvent> for MonitoringActor {
-    type Result = ();
-
-    fn handle(&mut self, event: MonitoringEvent, ctx: &mut Self::Context) -> Self::Result {
-        match serde_json::to_string(&event) {
+impl MonitoringEvent {
+    fn send(self, ctx: &mut WebsocketContext<MonitoringActor>) {
+        match serde_json::to_string(&self) {
             Ok(json) => ctx.text(json),
             Err(err) => error!(?err, "Failed to serialize WebSocket event"),
         }

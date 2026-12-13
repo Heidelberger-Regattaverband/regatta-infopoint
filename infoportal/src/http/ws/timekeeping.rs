@@ -139,50 +139,17 @@ enum ServerEvent {
     },
 }
 
-/// Message to trigger persisting a timestamp and sending it back to the client
-/// Direction: Server -> Server
-#[derive(ActixMessage)]
-#[rtype(result = "()")]
-struct AddTimestamp {
-    /// The time of the timestamp to add (if None, the current time will be used)
-    time: Option<DateTime<Utc>>,
-    /// The capture type, validated when the client command is deserialized.
-    split: Split,
+impl ServerEvent {
+    fn send(self, ctx: &mut WebsocketContext<TimekeepingActor>) {
+        match serde_json::to_string(&self) {
+            Ok(json) => ctx.text(json),
+            Err(err) => error!(?err, "Failed to serialize WebSocket event"),
+        }
+    }
 }
 
-/// An explicit retry of an original capture, never a request to sample a new time.
-#[derive(ActixMessage)]
-#[rtype(result = "()")]
-struct RetryTimestamp {
-    time: DateTime<Utc>,
-    split: Split,
-}
-
-/// Message to trigger deleting a timestamp
-/// Direction: Server -> Server
-#[derive(ActixMessage)]
-#[rtype(result = "()")]
-struct DeleteTimestamp {
-    /// The time of the timestamp to delete
-    time: DateTime<Utc>,
-}
-
-#[derive(ActixMessage)]
-#[rtype(result = "()")]
-struct UpdateTimestamp {
-    /// The time of the timestamp to update
-    time: DateTime<Utc>,
-    /// The new heat, or the expected saved heat when bib is provided.
-    heat_nr: i16,
-    /// The new bib number, if applicable.
-    bib: Option<i16>,
-}
-
-/// Message to load a timestrip page and send its correlated reply.
-/// Direction: Server -> Server
-#[derive(ActixMessage)]
-#[rtype(result = "()")]
-struct GetTimestripPage {
+/// A page read's cursor and response correlation, retained while another read is active.
+struct PageRequest {
     /// The timestamp before which to load the timestrip page. If None, the latest page will be loaded.
     before: Option<DateTime<Utc>>,
     /// The unique identifier for the request, used to correlate the response.
@@ -193,11 +160,11 @@ struct GetTimestripPage {
 #[derive(Default)]
 struct PageReads {
     active: bool,
-    pending: Option<GetTimestripPage>,
+    pending: Option<PageRequest>,
 }
 
 impl PageReads {
-    fn start_or_queue(&mut self, request: GetTimestripPage) -> Option<GetTimestripPage> {
+    fn start_or_queue(&mut self, request: PageRequest) -> Option<PageRequest> {
         if self.active {
             self.pending = Some(request);
             None
@@ -207,23 +174,11 @@ impl PageReads {
         }
     }
 
-    fn finish(&mut self) -> Option<GetTimestripPage> {
+    fn finish(&mut self) -> Option<PageRequest> {
         self.active = false;
         self.pending.take()
     }
 }
-
-/// Message to trigger loading the current heats ready to start from Aquarius and sending them back to the client
-/// Direction: Server -> Server
-#[derive(ActixMessage)]
-#[rtype(result = "()")]
-struct GetHeatsReadyToStart;
-
-/// Message to trigger loading the heats that have already started from Aquarius and sending them back to the client.
-/// Direction: Server -> Server
-#[derive(ActixMessage)]
-#[rtype(result = "()")]
-struct GetHeatsStarted;
 
 /// An actor responsible for handling timekeeping-related messages and events.
 struct TimekeepingActor {
@@ -288,26 +243,23 @@ impl StreamHandler<Result<Message, ProtocolError>> for TimekeepingActor {
             }
             Ok(Message::Text(text)) => match serde_json::from_str::<TimekeepingCommand>(&text) {
                 Ok(cmd_msg) => match cmd_msg {
-                    TimekeepingCommand::AddTimestamp { time, split } => {
-                        ctx.address().do_send(AddTimestamp { time, split })
-                    }
-                    TimekeepingCommand::RetryTimestamp { time, split } => {
-                        ctx.address().do_send(RetryTimestamp { time, split })
-                    }
+                    TimekeepingCommand::AddTimestamp { time, split } => self.add_timestamp(time, split, ctx),
+                    TimekeepingCommand::RetryTimestamp { time, split } => self.retry_timestamp(time, split, ctx),
                     TimekeepingCommand::GetTimestripPage { before, request_id } => {
-                        ctx.address().do_send(GetTimestripPage { before, request_id })
+                        self.load_timestrip_page(PageRequest { before, request_id }, ctx)
                     }
-                    TimekeepingCommand::DeleteTimestamp { time } => ctx.address().do_send(DeleteTimestamp { time }),
+                    TimekeepingCommand::DeleteTimestamp { time } => self.delete_timestamp(time, ctx),
                     TimekeepingCommand::UpdateTimestamp { time, heat_nr, bib } => {
-                        ctx.address().do_send(UpdateTimestamp { time, heat_nr, bib })
+                        self.update_timestamp(time, heat_nr, bib, ctx)
                     }
-                    TimekeepingCommand::GetHeatsReadyToStart => ctx.address().do_send(GetHeatsReadyToStart),
-                    TimekeepingCommand::GetHeatsStarted => ctx.address().do_send(GetHeatsStarted),
+                    TimekeepingCommand::GetHeatsReadyToStart => self.load_heats_ready_to_start(ctx),
+                    TimekeepingCommand::GetHeatsStarted => self.load_started_heats(ctx),
                 },
                 Err(err) => {
-                    ctx.address().do_send(ServerEvent::Error {
+                    ServerEvent::Error {
                         error: format!("Failed to parse command: {err}"),
-                    });
+                    }
+                    .send(ctx);
                 }
             },
             Ok(Message::Close(reason)) => {
@@ -323,21 +275,16 @@ impl Handler<ServerEvent> for TimekeepingActor {
     type Result = ();
 
     fn handle(&mut self, event: ServerEvent, ctx: &mut Self::Context) -> Self::Result {
-        match serde_json::to_string(&event) {
-            Ok(json) => ctx.text(json),
-            Err(err) => error!(?err, "Failed to serialize WebSocket event"),
-        }
+        event.send(ctx);
     }
 }
 
-impl Handler<AddTimestamp> for TimekeepingActor {
-    type Result = ();
-
-    fn handle(&mut self, msg: AddTimestamp, ctx: &mut Self::Context) -> Self::Result {
+impl TimekeepingActor {
+    fn add_timestamp(&mut self, time: Option<DateTime<Utc>>, split: Split, ctx: &mut WebsocketContext<Self>) {
         let time_strip = self.time_strip.clone();
 
         ctx.wait(
-            actix::fut::wrap_future(async move { time_strip.persist_timestamp(msg.split, msg.time).await }).map(
+            actix::fut::wrap_future(async move { time_strip.persist_timestamp(split, time).await }).map(
                 |result: Result<Timestamp, DbError>, _actor, ctx: &mut WebsocketContext<TimekeepingActor>| {
                     let event = match result {
                         Ok(timestamp) => ServerEvent::Timestamp { timestamp },
@@ -348,20 +295,16 @@ impl Handler<AddTimestamp> for TimekeepingActor {
                             }
                         }
                     };
-                    ctx.address().do_send(event);
+                    event.send(ctx);
                 },
             ),
         );
     }
-}
 
-impl Handler<RetryTimestamp> for TimekeepingActor {
-    type Result = ();
-
-    fn handle(&mut self, msg: RetryTimestamp, ctx: &mut Self::Context) -> Self::Result {
+    fn retry_timestamp(&mut self, time: DateTime<Utc>, split: Split, ctx: &mut WebsocketContext<Self>) {
         let time_strip = self.time_strip.clone();
         ctx.wait(
-            actix::fut::wrap_future(async move { time_strip.retry_persist(msg.time, msg.split).await }).map(
+            actix::fut::wrap_future(async move { time_strip.retry_persist(time, split).await }).map(
                 |result: Result<Timestamp, DbError>, _actor, ctx: &mut WebsocketContext<TimekeepingActor>| {
                     let event = match result {
                         Ok(timestamp) => ServerEvent::Timestamp { timestamp },
@@ -372,22 +315,18 @@ impl Handler<RetryTimestamp> for TimekeepingActor {
                             }
                         }
                     };
-                    ctx.address().do_send(event);
+                    event.send(ctx);
                 },
             ),
         );
     }
-}
 
-impl Handler<DeleteTimestamp> for TimekeepingActor {
-    type Result = ();
-
-    fn handle(&mut self, msg: DeleteTimestamp, ctx: &mut Self::Context) -> Self::Result {
+    fn delete_timestamp(&mut self, time: DateTime<Utc>, ctx: &mut WebsocketContext<Self>) {
         let time_strip = self.time_strip.clone();
 
         ctx.wait(
             actix::fut::wrap_future(async move {
-                let timestamp = time_strip.delete_persisted(&msg.time).await.map_err(|err| {
+                let timestamp = time_strip.delete_persisted(&time).await.map_err(|err| {
                     error!(?err, "Failed to delete timestamp");
                     "Failed to delete timestamp".to_string()
                 })?;
@@ -399,23 +338,25 @@ impl Handler<DeleteTimestamp> for TimekeepingActor {
                         Ok(timestamp) => ServerEvent::TimestampDeleted { time: timestamp.time },
                         Err(error) => ServerEvent::Error { error },
                     };
-                    ctx.address().do_send(event);
+                    event.send(ctx);
                 },
             ),
         );
     }
-}
 
-impl Handler<UpdateTimestamp> for TimekeepingActor {
-    type Result = ();
-
-    fn handle(&mut self, msg: UpdateTimestamp, ctx: &mut Self::Context) -> Self::Result {
+    fn update_timestamp(
+        &mut self,
+        time: DateTime<Utc>,
+        heat_nr: i16,
+        bib: Option<i16>,
+        ctx: &mut WebsocketContext<Self>,
+    ) {
         let time_strip = self.time_strip.clone();
         ctx.wait(
             actix::fut::wrap_future(async move {
-                let result = match msg.bib {
-                    Some(bib) => time_strip.set_bib(&msg.time, msg.heat_nr, bib).await,
-                    None => time_strip.update_heat(&msg.time, msg.heat_nr).await,
+                let result = match bib {
+                    Some(bib) => time_strip.set_bib(&time, heat_nr, bib).await,
+                    None => time_strip.update_heat(&time, heat_nr).await,
                 };
                 result.map_err(|err| {
                     error!(?err, "Failed to update timestamp assignment");
@@ -428,34 +369,73 @@ impl Handler<UpdateTimestamp> for TimekeepingActor {
                         Ok(timestamp) => ServerEvent::Timestamp { timestamp },
                         Err(error) => ServerEvent::Error { error },
                     };
-                    ctx.address().do_send(event);
+                    event.send(ctx);
                 },
             ),
         );
     }
-}
 
-impl Handler<GetTimestripPage> for TimekeepingActor {
-    type Result = ();
-
-    fn handle(&mut self, msg: GetTimestripPage, ctx: &mut Self::Context) -> Self::Result {
-        let Some(msg) = self.page_reads.start_or_queue(msg) else {
+    fn load_timestrip_page(&mut self, request: PageRequest, ctx: &mut WebsocketContext<Self>) {
+        let Some(request) = self.page_reads.start_or_queue(request) else {
             return;
         };
         let time_strip = self.time_strip.clone();
-        let request_id = msg.request_id;
+        let request_id = request.request_id;
         ctx.spawn(
             actix::fut::wrap_future(timestrip_page_event(
                 request_id,
-                async move { time_strip.page(msg.before).await },
+                async move { time_strip.page(request.before).await },
                 PAGE_READ_TIMEOUT,
             ))
             .map(
                 |event: ServerEvent, actor: &mut TimekeepingActor, ctx: &mut WebsocketContext<TimekeepingActor>| {
-                    ctx.address().do_send(event);
+                    event.send(ctx);
                     if let Some(pending) = actor.page_reads.finish() {
-                        <TimekeepingActor as Handler<GetTimestripPage>>::handle(actor, pending, ctx);
+                        actor.load_timestrip_page(pending, ctx);
                     }
+                },
+            ),
+        );
+    }
+
+    fn load_heats_ready_to_start(&mut self, ctx: &mut WebsocketContext<Self>) {
+        let aquarius_db = self.aquarius_db.clone();
+
+        ctx.wait(
+            actix::fut::wrap_future(async move {
+                aquarius_db.get_heats_ready_to_start().await.map_err(|err| {
+                    error!(?err, "Failed to read heats ready to start");
+                    "Failed to read heats ready to start".to_string()
+                })
+            })
+            .map(
+                |result: Result<Vec<DbHeat>, String>, _actor, ctx: &mut WebsocketContext<TimekeepingActor>| {
+                    let event = match result {
+                        Ok(heats) => ServerEvent::HeatsReadyToStart { heats },
+                        Err(error) => ServerEvent::Error { error },
+                    };
+                    event.send(ctx);
+                },
+            ),
+        );
+    }
+
+    fn load_started_heats(&mut self, ctx: &mut WebsocketContext<Self>) {
+        let aquarius_db = self.aquarius_db.clone();
+        ctx.spawn(
+            actix::fut::wrap_future(async move {
+                aquarius_db.get_heats_started().await.map_err(|err| {
+                    error!(?err, "Failed to read started heats");
+                    "Failed to read started heats".to_string()
+                })
+            })
+            .map(
+                |result: Result<Vec<DbHeat>, String>, _actor, ctx: &mut WebsocketContext<TimekeepingActor>| {
+                    let event = match result {
+                        Ok(heats) => ServerEvent::HeatsStarted { heats },
+                        Err(error) => ServerEvent::Error { error },
+                    };
+                    event.send(ctx);
                 },
             ),
         );
@@ -484,57 +464,6 @@ async fn timestrip_page_event(
     }
 }
 
-impl Handler<GetHeatsReadyToStart> for TimekeepingActor {
-    type Result = ();
-
-    fn handle(&mut self, _msg: GetHeatsReadyToStart, ctx: &mut Self::Context) -> Self::Result {
-        let aquarius_db = self.aquarius_db.clone();
-
-        ctx.wait(
-            actix::fut::wrap_future(async move {
-                aquarius_db.get_heats_ready_to_start().await.map_err(|err| {
-                    error!(?err, "Failed to read heats ready to start");
-                    "Failed to read heats ready to start".to_string()
-                })
-            })
-            .map(
-                |result: Result<Vec<DbHeat>, String>, _actor, ctx: &mut WebsocketContext<TimekeepingActor>| {
-                    let event = match result {
-                        Ok(heats) => ServerEvent::HeatsReadyToStart { heats },
-                        Err(error) => ServerEvent::Error { error },
-                    };
-                    ctx.address().do_send(event);
-                },
-            ),
-        );
-    }
-}
-
-impl Handler<GetHeatsStarted> for TimekeepingActor {
-    type Result = ();
-
-    fn handle(&mut self, _msg: GetHeatsStarted, ctx: &mut Self::Context) -> Self::Result {
-        let aquarius_db = self.aquarius_db.clone();
-        ctx.spawn(
-            actix::fut::wrap_future(async move {
-                aquarius_db.get_heats_started().await.map_err(|err| {
-                    error!(?err, "Failed to read started heats");
-                    "Failed to read started heats".to_string()
-                })
-            })
-            .map(
-                |result: Result<Vec<DbHeat>, String>, _actor, ctx: &mut WebsocketContext<TimekeepingActor>| {
-                    let event = match result {
-                        Ok(heats) => ServerEvent::HeatsStarted { heats },
-                        Err(error) => ServerEvent::Error { error },
-                    };
-                    ctx.address().do_send(event);
-                },
-            ),
-        );
-    }
-}
-
 impl Actor for TimekeepingActor {
     type Context = WebsocketContext<Self>;
 
@@ -543,8 +472,7 @@ impl Actor for TimekeepingActor {
         self.start_heart_beat(ctx);
 
         // The client connects asynchronously and reports successful connections through AquariusEvent::Client.
-        ctx.address()
-            .do_send(ServerEvent::AquariusConnectionStatus { connected: false });
+        ServerEvent::AquariusConnectionStatus { connected: false }.send(ctx);
 
         if let Some(event_receiver) = self.event_receiver.take()
             && let Some(aquarius_client) = self.aquarius_client.clone()
@@ -621,8 +549,8 @@ fn receive_aquarius_events(
 
 #[cfg(test)]
 mod tests {
-    use super::GetTimestripPage;
     use super::PageReads;
+    use super::PageRequest;
     use super::ServerEvent;
     use super::TimekeepingCommand;
     use super::receive_aquarius_events;
@@ -656,7 +584,7 @@ mod tests {
     #[actix_web::test]
     async fn page_timeout_returns_a_correlated_error_and_releases_the_slot_for_the_newest_request() {
         let mut reads = PageReads::default();
-        let request = |id| GetTimestripPage {
+        let request = |id| PageRequest {
             before: None,
             request_id: id,
         };
@@ -707,7 +635,7 @@ mod tests {
     #[test]
     fn page_reads_keep_only_the_newest_pending_request_while_a_read_is_active() {
         let mut reads = PageReads::default();
-        let request = |id| GetTimestripPage {
+        let request = |id| PageRequest {
             before: None,
             request_id: id,
         };
