@@ -143,10 +143,13 @@ While browsing older rows, unrelated new confirmations are deferred. Pressing
 its save acknowledgement keeps the row visible without requiring Refresh.
 Start timestamps allow only heat assignment. For a confirmed Finish timestamp,
 save the heat first, then enter a bib in the numeric input (0–32767).
+Start heat choices use the seeded/ready-to-start list. Finish heat choices use
+only heats currently in the Started state (2), loaded via `GetHeatsStarted` /
+`HeatsStarted` on the same WebSocket. The two lists are kept separate.
 No boat list is loaded and the bib does not need to match a database entry.
-Changing a Finish timestamp's heat clears its old bib; setting the same heat again
-preserves it. Start timestamps have no boat editor. Existing start bibs remain
-read-only. Edits and deletes work on older pages without a cached actor snapshot.
+Changing a timestamp's heat preserves its bib. Start timestamps have no boat editor.
+Existing start bibs remain read-only. Edits and deletes work on older pages without
+a cached actor snapshot.
 
 Heat assignment sends `UpdateTimestamp: { time, heat_nr }`. Bib editing sends
 `UpdateTimestamp: { time, heat_nr, bib }`, where heat_nr must still equal the saved

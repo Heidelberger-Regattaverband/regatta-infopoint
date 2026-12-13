@@ -47,8 +47,7 @@ impl TimeStrip {
         Timestamp::retry_persist(time, split, self.regatta_id, &mut client).await
     }
 
-    /// Update a persisted heat assignment. Changing a finish's heat clears its
-    /// dependent bib; starts and reassigning the same heat preserve it.
+    /// Update only the persisted heat assignment, preserving the current bib.
     pub async fn update_heat(&self, time: &DateTime<Utc>, heat_nr: i16) -> Result<Timestamp, DbError> {
         if heat_nr < 1 {
             return Err(DbError::Custom("Heat number must be positive".to_owned()));

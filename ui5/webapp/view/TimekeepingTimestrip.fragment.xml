@@ -69,15 +69,28 @@
             icon="{= %{timestrip>split} === 'Start' ? 'sap-icon://media-play' : 'sap-icon://stop' }"
             state="None"
           />
-          <ComboBox
-            value="{timestrip>heat_nr}"
-            enabled="{timestrip>persisted}"
-            items="{path:'heats>/',templateShareable:false}"
-            loadItems=".onLoadHeats"
-            change=".onHeatChange"
-          >
-            <core:ListItem key="{heats>number}" text="{heats>number}" />
-          </ComboBox>
+          <VBox>
+            <ComboBox
+              value="{timestrip>heat_nr}"
+              enabled="{timestrip>persisted}"
+              visible="{= %{timestrip>split} === 'Start' }"
+              items="{path:'heats>/',templateShareable:false}"
+              loadItems=".onLoadHeats"
+              change=".onHeatChange"
+            >
+              <core:ListItem key="{heats>number}" text="{heats>number}" />
+            </ComboBox>
+            <ComboBox
+              value="{timestrip>heat_nr}"
+              enabled="{timestrip>persisted}"
+              visible="{= %{timestrip>split} === 'Finish' }"
+              items="{path:'startedHeats>/',templateShareable:false}"
+              loadItems=".onLoadHeats"
+              change=".onHeatChange"
+            >
+              <core:ListItem key="{startedHeats>number}" text="{startedHeats>number}" />
+            </ComboBox>
+          </VBox>
           <VBox>
             <Text text="{timestrip>bib}" visible="{= %{timestrip>split} === 'Start' }" />
             <Input

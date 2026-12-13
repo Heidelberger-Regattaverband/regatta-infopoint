@@ -89,6 +89,8 @@ enum TimekeepingCommand {
     },
     /// Get the current heats open in Aquarius
     GetHeatsReadyToStart,
+    /// Get heats in the Started state for finish timestamp assignment.
+    GetHeatsStarted,
 }
 
 /// Events sent from the server to the client to update the UI with timekeeping-related information.
@@ -125,6 +127,9 @@ enum ServerEvent {
     },
     /// Event to send the current heats ready to start to the client
     HeatsReadyToStart {
+        heats: Vec<DbHeat>,
+    },
+    HeatsStarted {
         heats: Vec<DbHeat>,
     },
     /// Event to send an error message to the client
@@ -212,6 +217,10 @@ impl PageReads {
 #[rtype(result = "()")]
 struct GetHeatsReadyToStart;
 
+#[derive(ActixMessage)]
+#[rtype(result = "()")]
+struct GetHeatsStarted;
+
 /// An actor responsible for handling timekeeping-related messages and events.
 struct TimekeepingActor {
     heart_beat: Instant,
@@ -289,6 +298,7 @@ impl StreamHandler<Result<Message, ProtocolError>> for TimekeepingActor {
                         ctx.address().do_send(UpdateTimestamp { time, heat_nr, bib })
                     }
                     TimekeepingCommand::GetHeatsReadyToStart => ctx.address().do_send(GetHeatsReadyToStart),
+                    TimekeepingCommand::GetHeatsStarted => ctx.address().do_send(GetHeatsStarted),
                 },
                 Err(err) => {
                     ctx.address().do_send(ServerEvent::Error {
@@ -487,6 +497,31 @@ impl Handler<GetHeatsReadyToStart> for TimekeepingActor {
                 |result: Result<Vec<DbHeat>, String>, _actor, ctx: &mut WebsocketContext<TimekeepingActor>| {
                     let event = match result {
                         Ok(heats) => ServerEvent::HeatsReadyToStart { heats },
+                        Err(error) => ServerEvent::Error { error },
+                    };
+                    ctx.address().do_send(event);
+                },
+            ),
+        );
+    }
+}
+
+impl Handler<GetHeatsStarted> for TimekeepingActor {
+    type Result = ();
+
+    fn handle(&mut self, _msg: GetHeatsStarted, ctx: &mut Self::Context) -> Self::Result {
+        let aquarius_db = self.aquarius_db.clone();
+        ctx.spawn(
+            actix::fut::wrap_future(async move {
+                aquarius_db.get_heats_started().await.map_err(|err| {
+                    error!(?err, "Failed to read started heats");
+                    "Failed to read started heats".to_string()
+                })
+            })
+            .map(
+                |result: Result<Vec<DbHeat>, String>, _actor, ctx: &mut WebsocketContext<TimekeepingActor>| {
+                    let event = match result {
+                        Ok(heats) => ServerEvent::HeatsStarted { heats },
                         Err(error) => ServerEvent::Error { error },
                     };
                     ctx.address().do_send(event);
@@ -871,6 +906,7 @@ mod tests {
             json!({ "UpdateTimestamp": { "time": "2026-05-23T10:00:00Z", "heat_nr": 12 } }),
             json!({ "GetTimestripPage": { "before": null, "request_id": 1 } }),
             json!({ "GetHeatsReadyToStart": null }),
+            json!({ "GetHeatsStarted": null }),
         ] {
             assert!(serde_json::from_value::<TimekeepingCommand>(command).is_ok());
         }
@@ -1039,5 +1075,17 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn started_heats_use_their_own_response_envelope() {
+        assert!(matches!(
+            serde_json::from_value::<TimekeepingCommand>(json!({ "GetHeatsStarted": null })).unwrap(),
+            TimekeepingCommand::GetHeatsStarted
+        ));
+        assert_eq!(
+            serde_json::to_value(ServerEvent::HeatsStarted { heats: Vec::new() }).unwrap(),
+            json!({ "HeatsStarted": { "heats": [] } })
+        );
     }
 }

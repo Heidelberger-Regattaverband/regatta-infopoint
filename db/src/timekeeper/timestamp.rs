@@ -120,9 +120,7 @@ impl Timestamp {
 
     fn update_heat_statement() -> String {
         format!(
-            "UPDATE HRV_Timestamp SET {HEAT_NR} = @P3, \
-                {BIB} = CASE WHEN {SPLIT_NR} = {SPLIT_FINISH} AND ({HEAT_NR} IS NULL OR {HEAT_NR} <> @P3) \
-                    THEN NULL ELSE {BIB} END \
+            "UPDATE HRV_Timestamp SET {HEAT_NR} = @P3 \
               OUTPUT INSERTED.{TIMESTAMP}, INSERTED.{SPLIT_NR}, INSERTED.{HEAT_NR}, INSERTED.{BIB} \
               WHERE {TIMESTAMP} = @P1 AND {EVENT_ID} = @P2 \
                 AND EXISTS (SELECT 1 FROM Comp c WHERE c.Comp_Event_ID_FK = @P2 AND c.Comp_Number = @P3)"
@@ -369,13 +367,12 @@ mod tests {
     }
 
     #[test]
-    fn timestamp_mutations_are_scoped_and_finish_heat_changes_clear_only_the_dependent_bib() {
+    fn timestamp_mutations_are_scoped_and_heat_changes_preserve_bibs() {
         let update = Timestamp::update_heat_statement();
         let update_bib = Timestamp::update_bib_statement();
         let delete = Timestamp::delete_statement();
-        assert!(update.contains("SET heatNr = @P3"));
-        assert!(update.contains("bib = CASE WHEN splitNr = 64 AND (heatNr IS NULL OR heatNr <> @P3)"));
-        assert!(update.contains("THEN NULL ELSE bib END"));
+        assert!(update.starts_with("UPDATE HRV_Timestamp SET heatNr = @P3 OUTPUT"));
+        assert!(!update.contains("bib ="));
         assert!(update.contains("c.Comp_Event_ID_FK = @P2 AND c.Comp_Number = @P3"));
         assert!(update_bib.contains("SET bib = @P4"));
         assert!(!update_bib.contains("SET heatNr"));

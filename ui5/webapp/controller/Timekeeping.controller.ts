@@ -51,6 +51,7 @@ type TimekeepingCommand =
   | { DeleteTimestamp: { time: string } }
   | { UpdateTimestamp: { time: string; heat_nr: number; bib?: number } }
   | { GetTimestripPage: { before: string | null; request_id: number } }
+  | { GetHeatsStarted: null }
   | { GetHeatsReadyToStart: null };
 
 type TimekeepingServerEvent =
@@ -61,6 +62,7 @@ type TimekeepingServerEvent =
   | { TimestampDeleted: { time: string } }
   | { TimeStripPage: TimestripPage }
   | { TimeStripPageError: { request_id: number; error: string } }
+  | { HeatsStarted: { heats: unknown[] } }
   | { HeatsReadyToStart: { heats: unknown[] } };
 
 /**
@@ -73,6 +75,7 @@ export default class TimekeepingController extends BaseController {
   private static readonly AQUARIUS_HEATS_MODEL: string = "aquariusHeats";
   private static readonly AQUARIUS_STATUS_MODEL: string = "aquariusStatus";
   private static readonly HEATS_MODEL: string = "heats";
+  private static readonly STARTED_HEATS_MODEL: string = "startedHeats";
   private static readonly PAGE_MODEL = "timestripPage";
 
   readonly formatter: Formatter = Formatter;
@@ -112,6 +115,7 @@ export default class TimekeepingController extends BaseController {
       TimekeepingController.AQUARIUS_STATUS_MODEL
     );
     super.setViewModel(new JSONModel(), TimekeepingController.HEATS_MODEL);
+    super.setViewModel(new JSONModel(), TimekeepingController.STARTED_HEATS_MODEL);
     super.setViewModel(
       new JSONModel({ ...INITIAL_PAGE_STATE }).setDefaultBindingMode(BindingMode.OneWay),
       TimekeepingController.PAGE_MODEL
@@ -308,12 +312,15 @@ export default class TimekeepingController extends BaseController {
   }
 
   /**
-   * Requests heats ready to start and resumes the combo box's suspended items binding.
+   * Requests seeded heats for Start rows or started heats for Finish rows.
    *
    * @param event - Lazy-load event whose source combo box provides the items binding to resume.
    */
   onLoadHeats(event: ComboBoxBase$LoadItemsEvent): void {
-    this.sendCommand({ GetHeatsReadyToStart: null });
+    const timestamp = event.getSource().getBindingContext(TimekeepingController.TIMESTRIP_MODEL)?.getObject() as
+      TimekeepingTimestamp | undefined;
+    if (!timestamp) return;
+    this.sendCommand(timestamp.split === SPLIT_FINISH ? { GetHeatsStarted: null } : { GetHeatsReadyToStart: null });
     const binding: ListBinding | undefined = event.getSource().getBinding("items") as ListBinding;
     if (binding) {
       binding.resume();
@@ -441,6 +448,11 @@ export default class TimekeepingController extends BaseController {
       } else if ("HeatsReadyToStart" in data) {
         const heats = data.HeatsReadyToStart.heats;
         const heatsModel = super.getViewJSONModel(TimekeepingController.HEATS_MODEL);
+        heatsModel.setSizeLimit(Math.max(1, heats.length));
+        heatsModel.setData(heats);
+      } else if ("HeatsStarted" in data) {
+        const heats = data.HeatsStarted.heats;
+        const heatsModel = super.getViewJSONModel(TimekeepingController.STARTED_HEATS_MODEL);
         heatsModel.setSizeLimit(Math.max(1, heats.length));
         heatsModel.setData(heats);
       } else {

@@ -1882,6 +1882,9 @@ test("the active timekeeping socket still requests and updates data normally", (
   assert.equal(controller.models.get("aquariusHeats").getData()[0].id, 7);
   socket.onmessage({ data: JSON.stringify({ HeatsReadyToStart: { heats: [{ id: 8 }] } }) });
   assert.equal(controller.models.get("heats").getData()[0].id, 8);
+  socket.onmessage({ data: JSON.stringify({ HeatsStarted: { heats: [{ id: 9 }] } }) });
+  assert.equal(controller.models.get("startedHeats").getData()[0].id, 9);
+  assert.equal(controller.models.get("heats").getData()[0].id, 8);
 
   socket.readyState = FakeWebSocket.CLOSED;
   socket.onclose({});
@@ -3146,6 +3149,7 @@ test("timestamp mutation handlers ignore missing binding contexts", () => {
   const confirmationsBefore = confirmations.length;
   const unbound = { getSource: () => ({ getBindingContext: () => undefined }), getParameter: () => "12" };
   controller.onHeatChange(unbound);
+  controller.onLoadHeats(unbound);
   controller.onDeleteTimestamp(unbound);
   controller.onRetryTimestamp(unbound);
   controller.onBibChange(unbound);
@@ -3189,6 +3193,46 @@ test("numeric bib input is finish-only and requires a saved timestamp and heat",
   assert.match(source, /<ColumnListItem[\s\S]*?highlight=/);
   assert.match(source, /press="\.onDeleteTimestamp"/);
   assert.match(source, /enabled="\{timestrip>persisted\}"[\s\S]*?press="\.onDeleteTimestamp"/);
+});
+
+test("heat choice loading requests seeded heats for Start and started heats for Finish", () => {
+  for (const split of ["Start", "Finish"]) {
+    const { controller } = connectedTimekeepingFixture();
+    const timestamp = { ...storedTimestamp, split };
+    let resumed = 0;
+    controller.onLoadHeats({
+      getSource: () => ({
+        getBindingContext: () => ({ getObject: () => timestamp }),
+        getBinding: () => ({ resume: () => resumed++ })
+      })
+    });
+    assert.deepEqual(controller.socket.sent, [
+      split === "Start" ? { GetHeatsReadyToStart: null } : { GetHeatsStarted: null }
+    ]);
+    assert.equal(resumed, 1);
+    assert.equal(controller.models.get("timestrip").getData()[0].bib, 12);
+  }
+});
+
+test("Start and Finish heat ComboBoxes bind separate lists with split-specific visibility", () => {
+  const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
+  const combos = Array.from(source.matchAll(/<ComboBox\b(?:[^>"']|"[^"]*"|'[^']*')*>/g), (match) => match[0]);
+  assert.equal(combos.length, 2);
+  for (const [index, split, model] of [
+    [0, "Start", "heats"],
+    [1, "Finish", "startedHeats"]
+  ]) {
+    assert.match(combos[index], new RegExp(`items="\\{path:'${model}>/',templateShareable:false\\}"`));
+    assert.match(combos[index], /loadItems="\.onLoadHeats"/);
+    assert.match(combos[index], /change="\.onHeatChange"/);
+    const expression = combos[index]
+      .match(/visible="([^"]+)"/)[1]
+      .slice(2, -1)
+      .replaceAll("%{timestrip>split}", "split");
+    for (const actual of ["Start", "Finish"]) {
+      assert.equal(vm.runInNewContext(expression, { split: actual }), actual === split);
+    }
+  }
 });
 
 function bibFixture() {
@@ -3272,16 +3316,16 @@ test("finish heat/bib editing stays acknowledged and a stale page cannot undo th
   assert.equal(controller.models.get("timestrip").getData()[0].heat_nr, 7);
   controller.socket.onmessage({ data: JSON.stringify({ Error: { error: "Heat rejected" } }) });
   assert.equal(controller.models.get("timestrip").getData()[0].bib, 12);
-  const updated = { ...storedTimestamp, split: "Finish", heat_nr: 12, bib: null };
+  const updated = { ...storedTimestamp, split: "Finish", heat_nr: 12 };
   controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: updated } }) });
-  assert.equal(controller.models.get("timestrip").getData()[0].bib, null);
+  assert.equal(controller.models.get("timestrip").getData()[0].bib, 12);
   controller.onRefreshButtonPress({});
   const input = source();
   controller.onBibChange(bibChangeEvent(input, 256));
   assert.deepEqual(controller.socket.sent.at(-1), {
     UpdateTimestamp: { time: storedTimestamp.time, heat_nr: 12, bib: 256 }
   });
-  assert.equal(input.value, "");
+  assert.equal(input.value, "12");
   controller.socket.onmessage({ data: JSON.stringify({ Timestamp: { timestamp: { ...updated, bib: 256 } } }) });
   respondTimestripPage(controller, [updated]);
   assert.equal(controller.models.get("timestrip").getData()[0].bib, 256);
@@ -3323,13 +3367,24 @@ test("offline, failed sends, and rejected bib updates keep the last confirmed va
   }
 });
 
-test("assigning the same finish heat retains the acknowledged bib", () => {
-  const { controller } = bibFixture();
-  controller.onHeatChange(timestampChangeEvent(controller, "7"));
-  controller.socket.onmessage({
-    data: JSON.stringify({ Timestamp: { timestamp: { ...storedTimestamp, split: "Finish" } } })
-  });
-  assert.equal(controller.models.get("timestrip").getData()[0].bib, 12);
+test("assigning the same or a different heat preserves acknowledged bibs for Start and Finish rows", () => {
+  for (const split of ["Start", "Finish"]) {
+    for (const bib of [null, 0, 12, 32767]) {
+      for (const heatNr of [7, 12]) {
+        const { controller } = bibFixture();
+        const timestamp = { ...storedTimestamp, split, bib };
+        controller.models.get("timestrip").setData([timestamp]);
+        controller.onHeatChange(timestampChangeEvent(controller, String(heatNr)));
+        assert.deepEqual(controller.socket.sent, [{ UpdateTimestamp: { time: timestamp.time, heat_nr: heatNr } }]);
+        assert.equal(controller.models.get("timestrip").getData()[0].bib, bib);
+        controller.socket.onmessage({
+          data: JSON.stringify({ Timestamp: { timestamp: { ...timestamp, heat_nr: heatNr } } })
+        });
+        assert.equal(controller.models.get("timestrip").getData()[0].heat_nr, heatNr);
+        assert.equal(controller.models.get("timestrip").getData()[0].bib, bib);
+      }
+    }
+  }
 });
 
 test("timestrip persistence uses row highlights with localized status text instead of a status column", () => {
@@ -3450,14 +3505,14 @@ test("timestrip start and finish labels have neutral icons matching the capture 
   }
 });
 
-test("timekeeping row and heat choice templates have explicit binding-owned lifetimes", () => {
+test("timekeeping row and both heat choice templates have explicit binding-owned lifetimes", () => {
   const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
   const bindings = Array.from(source.matchAll(/\bitems="\{([^"}]+)\}"/g), (match) =>
     vm.runInNewContext(`({${match[1]}})`)
   );
   assert.deepEqual(
     bindings.map((binding) => binding.path),
-    ["timestrip>/", "heats>/"]
+    ["timestrip>/", "heats>/", "startedHeats>/"]
   );
   assert.ok(bindings.every((binding) => binding.templateShareable === false));
 });
@@ -4771,6 +4826,26 @@ test("ready-heat updates expose all choices without expanding the other timekeep
     if (count) assert.equal(model.getData().slice(0, model.iSizeLimit).at(-1).number, count);
     for (const name of ["timestrip", "aquariusHeats"]) {
       assert.equal(controller.models.get(name).iSizeLimit, 100, `${name} must keep its own limit`);
+    }
+  }
+  controller.onExit();
+});
+
+test("started heat responses update only Finish choices and preserve their full size", () => {
+  const { controller } = timekeepingFixture();
+  const ready = [{ id: 7, number: 7, state: 1 }];
+  controller.socket.onmessage({ data: JSON.stringify({ HeatsReadyToStart: { heats: ready } }) });
+  for (const count of [150, 225, 3, 0]) {
+    const heats = Array.from({ length: count }, (_, index) => ({ id: index + 1, number: index + 1, state: 2 }));
+    controller.socket.onmessage({ data: JSON.stringify({ HeatsStarted: { heats } }) });
+    const model = controller.models.get("startedHeats");
+    assert.equal(model.getData().slice(0, model.iSizeLimit).length, count);
+    assert.equal(model.iSizeLimit, Math.max(1, count));
+    assert.deepEqual(JSON.parse(JSON.stringify(controller.models.get("heats").getData())), ready);
+    controller.socket.onmessage({ data: JSON.stringify({ HeatsReadyToStart: { heats: ready } }) });
+    assert.equal(controller.models.get("startedHeats").getData().length, count);
+    for (const name of ["timestrip", "aquariusHeats"]) {
+      assert.equal(controller.models.get(name).iSizeLimit, 100);
     }
   }
   controller.onExit();
