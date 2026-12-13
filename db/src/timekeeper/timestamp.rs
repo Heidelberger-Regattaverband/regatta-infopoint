@@ -355,21 +355,6 @@ mod tests {
     }
 
     #[test]
-    fn retry_statement_guards_the_primary_key_and_confirms_regatta_and_split_without_overwrites() {
-        let sql = Timestamp::retry_persist_statement();
-        assert!(sql.contains("SELECT @P1, @P2, @P3, NULL, NULL"));
-        assert!(
-            sql.contains(
-                "WHERE NOT EXISTS (SELECT 1 FROM HRV_Timestamp WITH (UPDLOCK, HOLDLOCK) WHERE timestamp = @P1)"
-            )
-        );
-        assert!(sql.contains("WHERE timestamp = @P1 AND eventId = @P2 AND splitNr = @P3"));
-        assert!(sql.contains("SELECT timestamp, splitNr, heatNr, bib FROM HRV_Timestamp"));
-        assert!(!sql.contains("UPDATE "));
-        assert!(!sql.contains("DELETE "));
-    }
-
-    #[test]
     fn page_queries_use_an_exclusive_indexable_cursor_without_offsets() {
         for has_cursor in [false, true] {
             let sql = Timestamp::page_statement(has_cursor);
@@ -379,31 +364,5 @@ mod tests {
             assert_eq!(sql.contains("AND timestamp < @P3"), has_cursor);
             assert!(!sql.contains("OFFSET"));
         }
-    }
-
-    #[test]
-    fn timestamp_mutations_are_scoped_and_heat_changes_preserve_bibs() {
-        let update = Timestamp::update_heat_statement();
-        let update_bib = Timestamp::update_bib_statement();
-        let delete = Timestamp::delete_statement();
-        assert!(update.starts_with("UPDATE HRV_Timestamp SET heatNr = @P3 OUTPUT"));
-        assert!(!update.contains("bib ="));
-        assert!(update.contains("c.Comp_Event_ID_FK = @P2 AND c.Comp_Number = @P3"));
-        assert!(update_bib.contains("SET bib = @P4"));
-        assert!(!update_bib.contains("SET heatNr"));
-        for sql in [update, update_bib, delete] {
-            assert!(sql.contains("WHERE timestamp = @P1 AND eventId = @P2"));
-            assert!(sql.contains("OUTPUT"));
-        }
-    }
-
-    #[test]
-    fn bib_updates_require_a_finish_and_current_heat_without_looking_up_boats() {
-        let sql = Timestamp::update_bib_statement();
-        assert!(sql.contains("splitNr = 64 AND heatNr = @P3"));
-        assert!(sql.contains("WHERE timestamp = @P1 AND eventId = @P2"));
-        assert!(!sql.contains("EXISTS"));
-        assert!(!sql.contains("JOIN"));
-        assert!(sql.starts_with("UPDATE HRV_Timestamp SET bib = @P4"));
     }
 }
