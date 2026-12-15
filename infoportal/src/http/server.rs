@@ -40,6 +40,7 @@ use ::prometheus::Encoder;
 use ::prometheus::Registry;
 use ::prometheus::TextEncoder;
 use ::rustls::ServerConfig;
+use ::rustls::crypto::aws_lc_rs;
 use ::rustls_pemfile::certs;
 use ::rustls_pemfile::pkcs8_private_keys;
 use ::rustls_pki_types::PrivateKeyDer;
@@ -322,7 +323,9 @@ impl Server {
                 }
 
                 // init server config builder with safe defaults
-                let config = ServerConfig::builder()
+                let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+                    .with_safe_default_protocol_versions()
+                    .expect("Failed to configure default TLS protocol versions")
                     .with_no_client_auth()
                     .with_single_cert(cert_chain, PrivateKeyDer::Pkcs8(keys.remove(0)))
                     .expect("Failed to build TLS ServerConfig with provided cert/key");
