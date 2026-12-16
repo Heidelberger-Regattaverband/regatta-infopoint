@@ -12,6 +12,7 @@
         <Table
           id="racesTable"
           autoPopinMode="true"
+          hiddenInPopin="Low"
           items="{races>/}"
           itemPress=".onItemPress"
           growing="true"
@@ -75,43 +76,22 @@
                 <Text text="{i18n>common.race}" />
               </header>
             </Column>
-            <Column
-              id="raceDistance"
-              hAlign="Center"
-              width="6rem"
-              importance="Low"
-              popinDisplay="Inline"
-              visible="{=!${device>/system/phone}}"
-            >
+            <Column id="raceDistance" hAlign="Center" width="6rem" importance="Low" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.distance}" />
               </header>
             </Column>
-            <Column
-              id="raceEntries"
-              hAlign="Center"
-              width="7rem"
-              importance="Low"
-              popinDisplay="Inline"
-              visible="{=!${device>/system/phone}}"
-            >
+            <Column id="raceEntries" hAlign="Center" width="7rem" importance="Low" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.entries}" />
               </header>
             </Column>
-            <Column
-              id="raceSeeded"
-              hAlign="Center"
-              width="6rem"
-              importance="Low"
-              popinDisplay="Inline"
-              visible="{=!${device>/system/phone}}"
-            >
+            <Column id="raceSeeded" hAlign="Center" width="6rem" importance="Low" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.seeded}" />
               </header>
             </Column>
-            <Column id="raceState" hAlign="Center" width="5rem" importance="Low" popinDisplay="Inline">
+            <Column id="raceState" hAlign="Center" width="5rem" importance="Medium" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.state}" />
               </header>

@@ -57,6 +57,7 @@
         <Table
           id="athleteEntriesTable"
           autoPopinMode="true"
+          hiddenInPopin="Low"
           items="{path:'entries>/'}"
           growing="true"
           growingThreshold="50"
@@ -76,18 +77,12 @@
                 <Text text="{i18n>common.bib} / {i18n>common.boat}" />
               </header>
             </Column>
-            <Column hAlign="Begin" width="4rem" importance="Low" popinDisplay="Inline">
+            <Column hAlign="Begin" width="4rem" importance="Medium" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.heats}" />
               </header>
             </Column>
-            <Column
-              hAlign="Begin"
-              width="8rem"
-              importance="Low"
-              popinDisplay="Inline"
-              visible="{=!${device>/system/phone}}"
-            >
+            <Column hAlign="Begin" width="8rem" importance="Low" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.clubRegistration}" />
               </header>

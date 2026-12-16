@@ -17,6 +17,7 @@
         <Table
           id="scheduleTable"
           autoPopinMode="true"
+          hiddenInPopin="Low"
           items="{schedule>/entries}"
           growing="true"
           growingScrollToLoad="true"
@@ -51,13 +52,7 @@
                 <Text text="{i18n>common.race}" wrapping="false" />
               </header>
             </Column>
-            <Column
-              hAlign="Center"
-              width="5rem"
-              importance="Low"
-              popinDisplay="Inline"
-              visible="{=!${device>/system/phone}}"
-            >
+            <Column hAlign="Center" width="5rem" importance="Low" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.entries}" wrapping="false" />
               </header>
@@ -72,13 +67,7 @@
                 <Text text="{i18n>common.finals}" wrapping="false" />
               </header>
             </Column>
-            <Column
-              hAlign="Center"
-              width="4rem"
-              importance="Low"
-              popinDisplay="Inline"
-              visible="{=!${device>/system/phone}}"
-            >
+            <Column hAlign="Center" width="4rem" importance="Low" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.distance}" wrapping="false" />
               </header>

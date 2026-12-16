@@ -113,6 +113,7 @@
             <Table
               headerText=""
               autoPopinMode="true"
+              hiddenInPopin="Low"
               growing="true"
               growingThreshold="50"
               growingScrollToLoad="true"
@@ -132,13 +133,7 @@
                     <Text text="{i18n>common.boat}" />
                   </header>
                 </Column>
-                <Column
-                  hAlign="Begin"
-                  width="8rem"
-                  importance="Low"
-                  popinDisplay="Inline"
-                  visible="{=!${device>/system/phone}}"
-                >
+                <Column hAlign="Begin" width="8rem" importance="Low" popinDisplay="Inline">
                   <header>
                     <Text text="{i18n>common.clubRegistration}" />
                   </header>
@@ -146,7 +141,7 @@
                 <Column
                   hAlign="Begin"
                   width="8rem"
-                  importance="Low"
+                  importance="Medium"
                   popinDisplay="Inline"
                   visible="{=${raceEntries>/heatsCount}>0}"
                 >
