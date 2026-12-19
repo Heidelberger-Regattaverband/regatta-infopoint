@@ -21,7 +21,11 @@ import type { Filters, Regatta } from "../model/Types";
  * @namespace de.regatta_hd.infoportal.controller
  */
 export default class BaseController extends Controller {
-  /** Updates one table's details mode from its toggle button's pressed state. */
+  /** Updates one table's details mode from its toggle button's pressed state. *
+   *
+   * @param event - The toggle button press event.
+   * @param tableId - The ID of the table whose details mode is being updated.
+   */
   onTableDetailsPress(event: ToggleButton$PressEvent, tableId: string): void {
     const mode = event.getParameters().pressed ? "show" : "hide";
     this.getComponentJSONModel(ModelNames.TableSettings).setProperty(`/${tableId}`, mode);
