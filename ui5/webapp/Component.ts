@@ -91,6 +91,30 @@ export default class Component extends UIComponent {
     //    bind against any of these models on its first render.
     super.setModel(new JSONModel(Device).setDefaultBindingMode("OneWay"), ModelNames.Device);
 
+    // One model, with independent details selections for each table throughout the component's lifetime.
+    const defaultDetailsMode = Device.system.phone ? "hide" : "show";
+    super.setModel(
+      new JSONModel({
+        racesTable: defaultDetailsMode,
+        heatsTable: defaultDetailsMode,
+        athletesTable: defaultDetailsMode,
+        clubsTable: defaultDetailsMode,
+        scoringTable: defaultDetailsMode,
+        scheduleTable: defaultDetailsMode,
+        athleteEntriesTable: defaultDetailsMode,
+        clubEntriesTable: defaultDetailsMode,
+        raceEntriesTable: defaultDetailsMode,
+        heatEntriesTable: defaultDetailsMode,
+        notificationsTable: defaultDetailsMode,
+        problemsTable: defaultDetailsMode,
+        statisticsTable: defaultDetailsMode,
+        monitoringTable: defaultDetailsMode,
+        timestripTable: defaultDetailsMode,
+        aquariusHeatsTable: defaultDetailsMode
+      }).setDefaultBindingMode("TwoWay"),
+      ModelNames.TableSettings
+    );
+
     const identityModel: JSONModel = new JSONModel({
       authenticated: false,
       username: "anonymous",

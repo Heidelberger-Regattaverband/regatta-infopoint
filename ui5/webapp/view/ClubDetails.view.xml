@@ -66,7 +66,7 @@
         <Table
           id="clubEntriesTable"
           autoPopinMode="true"
-          hiddenInPopin="Low"
+          hiddenInPopin="{= %{tableSettings>/clubEntriesTable} === 'hide' ? ['Low'] : [] }"
           items="{path:'entries>/'}"
           growing="true"
           growingThreshold="50"
@@ -86,6 +86,12 @@
                   placeholder="{i18n>search.athletes}"
                 />
                 <ToolbarSpacer />
+                <SegmentedButton selectedKey="{tableSettings>/clubEntriesTable}" tooltip="{i18n>common.tableDetails}">
+                  <items>
+                    <SegmentedButtonItem key="hide" icon="sap-icon://detail-less" tooltip="{i18n>common.hideDetails}" />
+                    <SegmentedButtonItem key="show" icon="sap-icon://detail-more" tooltip="{i18n>common.showDetails}" />
+                  </items>
+                </SegmentedButton>
                 <Button
                   tooltip="{i18n>common.refresh}"
                   text="{=!${device>/system/phone}?${i18n>common.refresh}:''}"

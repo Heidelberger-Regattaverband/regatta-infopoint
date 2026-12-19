@@ -20,7 +20,7 @@
         <Table
           id="scoringTable"
           autoPopinMode="true"
-          hiddenInPopin="Low"
+          hiddenInPopin="{= %{tableSettings>/scoringTable} === 'hide' ? ['Low'] : [] }"
           items="{scoring>/}"
           growing="true"
           growingScrollToLoad="true"
@@ -34,6 +34,12 @@
               <content>
                 <SearchField width="12rem" liveChange=".onSearchFieldLiveChange" showSearchButton="false" />
                 <ToolbarSpacer />
+                <SegmentedButton selectedKey="{tableSettings>/scoringTable}" tooltip="{i18n>common.tableDetails}">
+                  <items>
+                    <SegmentedButtonItem key="hide" icon="sap-icon://detail-less" tooltip="{i18n>common.hideDetails}" />
+                    <SegmentedButtonItem key="show" icon="sap-icon://detail-more" tooltip="{i18n>common.showDetails}" />
+                  </items>
+                </SegmentedButton>
                 <Button
                   text="{=!${device>/system/phone}?${i18n>common.refresh}:''}"
                   tooltip="{i18n>common.refresh}"

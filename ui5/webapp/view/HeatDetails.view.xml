@@ -85,6 +85,12 @@
                 </VBox>
               </f:snappedHeading>
               <f:actions>
+                <SegmentedButton selectedKey="{tableSettings>/heatEntriesTable}" tooltip="{i18n>common.tableDetails}">
+                  <items>
+                    <SegmentedButtonItem key="hide" icon="sap-icon://detail-less" tooltip="{i18n>common.hideDetails}" />
+                    <SegmentedButtonItem key="show" icon="sap-icon://detail-more" tooltip="{i18n>common.showDetails}" />
+                  </items>
+                </SegmentedButton>
                 <Button
                   tooltip="{i18n>common.refresh}"
                   icon="sap-icon://refresh"
@@ -130,11 +136,12 @@
           <!-- DynamicPage Content -->
           <f:content>
             <Table
+              id="heatEntriesTable"
               autoPopinMode="true"
               growing="true"
               growingThreshold="50"
               growingScrollToLoad="true"
-              sticky="HeaderToolbar,InfoToolbar,ColumnHeaders"
+              sticky="ColumnHeaders"
               class="sapUiNoContentPadding"
               items="{path:'heatEntries>/entries/',sorter:[{path:'result/rankSort',descending:false},{path:'bib',descending:false}]}"
             >

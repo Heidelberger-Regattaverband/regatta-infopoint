@@ -16,6 +16,12 @@
             <Title text="{athlete>/lastName}, {athlete>/firstName}" wrapping="true" />
           </f:heading>
           <f:actions>
+            <SegmentedButton selectedKey="{tableSettings>/athleteEntriesTable}" tooltip="{i18n>common.tableDetails}">
+              <items>
+                <SegmentedButtonItem key="hide" icon="sap-icon://detail-less" tooltip="{i18n>common.hideDetails}" />
+                <SegmentedButtonItem key="show" icon="sap-icon://detail-more" tooltip="{i18n>common.showDetails}" />
+              </items>
+            </SegmentedButton>
           </f:actions>
           <f:navigationActions>
             <Button
@@ -57,7 +63,7 @@
         <Table
           id="athleteEntriesTable"
           autoPopinMode="true"
-          hiddenInPopin="Low"
+          hiddenInPopin="{= %{tableSettings>/athleteEntriesTable} === 'hide' ? ['Low'] : [] }"
           items="{path:'entries>/'}"
           growing="true"
           growingThreshold="50"
@@ -77,7 +83,7 @@
                 <Text text="{i18n>common.bib} / {i18n>common.boat}" />
               </header>
             </Column>
-            <Column hAlign="Begin" width="4rem" importance="Medium" popinDisplay="Inline">
+            <Column hAlign="Begin" width="4rem" importance="Low" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.heats}" />
               </header>

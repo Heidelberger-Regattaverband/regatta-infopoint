@@ -120,6 +120,19 @@ class JSONModel {
   getData() {
     return this.data;
   }
+  getProperty(path) {
+    return path
+      .split("/")
+      .filter(Boolean)
+      .reduce((value, key) => value?.[key], this.data);
+  }
+  setProperty(path, value) {
+    const keys = path.split("/").filter(Boolean);
+    const key = keys.pop();
+    const parent = keys.reduce((current, name) => current[name], this.data);
+    parent[key] = value;
+    return true;
+  }
   setData(data) {
     this.data = data;
   }
@@ -3301,7 +3314,7 @@ function loadComponent(options = {}) {
             }
           };
         }
-        if (id === "sap/ui/Device") return { support: { touch: false } };
+        if (id === "sap/ui/Device") return { support: { touch: false }, system: { phone: options.phone ?? false } };
         if (id === "sap/ui/core/IconPool") return { registerFont() {} };
         if (id === "./model/ModelNames") return modelNamesModule;
         if (id === "./model/Formatter") return { init: (bundle) => options.onFormatterInit?.(bundle) };
@@ -3323,6 +3336,7 @@ test("shared model names retain their values without component/detail imports of
     {
       Identity: "identity",
       Device: "device",
+      TableSettings: "tableSettings",
       Regatta: "regatta",
       Filters: "filters",
       Race: "race",
@@ -4514,6 +4528,133 @@ test("controller navigation and route lookups do not use string literals", () =>
     visit(source);
   }
   assert.ok(checked >= 40, "expected all controller routing calls to be checked");
+});
+
+function tableSettingsFixture(phone = false) {
+  const Component = loadComponent({ phone, loadData: async () => ({ id: 7 }) });
+  const component = new Component();
+  component.init();
+  return component;
+}
+
+// Evaluate XML expressions against model data; this is not a browser/UI5 rendering fixture.
+function detailsPopins(binding, model, tableId) {
+  if (!binding) return [];
+  const expression = binding.slice(2, -1).replaceAll(`%{tableSettings>/${tableId}}`, "mode");
+  return Array.from(vm.runInNewContext(expression, { mode: model.getProperty(`/${tableId}`) }));
+}
+
+test("all 16 tables bind separate keys in one two-way model with phone defaults and icon-only toggles", async () => {
+  const directory = new URL("../webapp/view/", import.meta.url);
+  const hideLow = new Set([
+    "athleteEntriesTable",
+    "athletesTable",
+    "clubEntriesTable",
+    "clubsTable",
+    "heatsTable",
+    "raceEntriesTable",
+    "racesTable",
+    "scheduleTable",
+    "scoringTable"
+  ]);
+  for (const phone of [true, false]) {
+    const component = tableSettingsFixture(phone);
+    try {
+      const model = component.getModel(ModelNames.TableSettings);
+      assert.ok(model instanceof JSONModel);
+      assert.equal(model.bindingMode, "TwoWay");
+      const tableIds = new Set();
+      for (const file of readdirSync(directory).filter((name) => name.endsWith(".xml"))) {
+        const source = readFileSync(new URL(file, directory), "utf8").replace(/<!--[\s\S]*?-->/g, "");
+        for (const [tableSource] of source.matchAll(/<Table\b[\s\S]*?<\/Table>/g)) {
+          const tableId = tableSource.match(/<Table\s+id="([^"]+)"/)?.[1];
+          assert.ok(tableId, file);
+          tableIds.add(tableId);
+          const inTitle = ["athleteEntriesTable", "raceEntriesTable", "heatEntriesTable"].includes(tableId);
+          const toggleContainer = inTitle
+            ? source.match(/<f:actions>[\s\S]*?<\/f:actions>/)?.[0]
+            : tableSource.match(/<headerToolbar>[\s\S]*?<\/headerToolbar>/)?.[0];
+          if (inTitle) assert.doesNotMatch(tableSource, /<headerToolbar>/);
+          const segments = [...(toggleContainer ?? "").matchAll(/<SegmentedButton\b[\s\S]*?<\/SegmentedButton>/g)];
+          assert.equal(segments.length, 1, file);
+          const [toggle] = segments[0];
+          assert.ok(toggle.includes(`selectedKey="{tableSettings>/${tableId}}"`), file);
+          assert.match(toggle, /tooltip="\{i18n>common.tableDetails\}"/);
+          assert.match(
+            toggle,
+            /<SegmentedButtonItem\s+key="hide"\s+icon="sap-icon:\/\/detail-less"\s+tooltip="\{i18n>common.hideDetails\}"\s*\/>/
+          );
+          assert.match(
+            toggle,
+            /<SegmentedButtonItem\s+key="show"\s+icon="sap-icon:\/\/detail-more"\s+tooltip="\{i18n>common.showDetails\}"\s*\/>/
+          );
+          assert.doesNotMatch(toggle, /\btext="|selectionChange=|device>/);
+          const binding = tableSource.match(/hiddenInPopin="([^"]+)"/)?.[1];
+          assert.equal(
+            binding,
+            hideLow.has(tableId) ? `{= %{tableSettings>/${tableId}} === 'hide' ? ['Low'] : [] }` : undefined,
+            file
+          );
+          const priorities = hideLow.has(tableId) ? ["Low"] : [];
+          assert.equal(model.getProperty(`/${tableId}`), phone ? "hide" : "show");
+          assert.deepEqual(detailsPopins(binding, model, tableId), phone ? priorities : []);
+          for (let cycle = 0; cycle < 3; cycle++) {
+            for (const mode of phone ? ["show", "hide"] : ["hide", "show"]) {
+              model.setProperty(`/${tableId}`, mode);
+              assert.deepEqual(detailsPopins(binding, model, tableId), mode === "hide" ? priorities : []);
+            }
+          }
+          model.setProperty(`/${tableId}`, phone ? "hide" : "show");
+        }
+      }
+      assert.equal(tableIds.size, 16);
+      assert.deepEqual(Object.keys(model.getData()).sort(), [...tableIds].sort());
+      const controllers = new URL("../webapp/controller/", import.meta.url);
+      for (const file of readdirSync(controllers).filter((name) => name.endsWith(".ts"))) {
+        assert.doesNotMatch(readFileSync(new URL(file, controllers), "utf8"), /initTableSettings|onTableDetailsChange/);
+      }
+    } finally {
+      component.exit();
+      await setImmediate();
+    }
+  }
+});
+
+test("changing one table setting leaves other tables and backend refreshes independent", async () => {
+  const component = tableSettingsFixture();
+  try {
+    const model = component.getModel(ModelNames.TableSettings);
+    model.setProperty("/racesTable", "hide");
+    assert.equal(model.getProperty("/heatsTable"), "show");
+    model.setProperty("/timestripTable", "hide");
+    assert.equal(model.getProperty("/aquariusHeatsTable"), "show");
+    component.getModel(ModelNames.Race).setData({ id: 47 });
+    component.getModel(ModelNames.Heat).setData({ id: 18 });
+    assert.equal(component.getModel(ModelNames.TableSettings), model);
+    assert.equal(model.getProperty("/racesTable"), "hide");
+    assert.equal(model.getProperty("/timestripTable"), "hide");
+  } finally {
+    component.exit();
+    await setImmediate();
+  }
+});
+
+test("table selections persist for one component lifetime and new components get fresh device defaults", async () => {
+  const first = tableSettingsFixture();
+  const second = tableSettingsFixture();
+  try {
+    const firstModel = first.getModel(ModelNames.TableSettings);
+    firstModel.setProperty("/racesTable", "hide");
+    assert.equal(first.getModel(ModelNames.TableSettings), firstModel);
+    const secondModel = second.getModel(ModelNames.TableSettings);
+    assert.notEqual(firstModel, secondModel);
+    assert.equal(secondModel.getProperty("/racesTable"), "show");
+    assert.equal(firstModel.getProperty("/racesTable"), "hide");
+  } finally {
+    first.exit();
+    second.exit();
+    await setImmediate();
+  }
 });
 
 test("notification translation keys are migrated consistently in every locale", () => {

@@ -4,6 +4,8 @@ export const ModelNames = {
   Identity: "identity",
   /** UI5 device capabilities used by responsive layout and visibility bindings. */
   Device: "device",
+  /** Independent table details selections, retained while the application component is alive. */
+  TableSettings: "tableSettings",
   /** Active-regatta metadata shared across application views. */
   Regatta: "regatta",
   /** Backend-provided filter choices for the active regatta. */
