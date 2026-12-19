@@ -5146,30 +5146,31 @@ test("entry navigation keeps race/heat selections and back targets in the shared
   }
 });
 
-test("component destruction detaches its unload handler and preserves other live component instances", async () => {
+test("component initialization does not request reload confirmation or alter unrelated browser listeners", async () => {
   const Component = loadComponent();
   const first = new Component();
   const second = new Component();
-  // Exercise initialization and cleanup without starting unrelated backend requests.
+  const unrelatedHandler = () => {};
+  addBrowserListener("beforeunload", unrelatedHandler);
+  const handlersBefore = new Set(browserListeners.get("beforeunload"));
+  // Exercise initialization and inherited cleanup without starting backend requests.
   first.bootstrap = second.bootstrap = async () => {};
-  first.init();
-  second.init();
-  const firstHandler = first.beforeUnloadListener;
-  const secondHandler = second.beforeUnloadListener;
-  assert.notEqual(firstHandler, secondHandler);
-  let prevented = 0;
-  firstHandler({ preventDefault: () => prevented++ });
-  assert.equal(prevented, 1);
-  first.exit();
-  assert.equal(first.baseExitCalls, 1);
-  assert.equal(browserListeners.get("beforeunload").has(firstHandler), false);
-  assert.equal(browserListeners.get("beforeunload").has(secondHandler), true);
-  secondHandler({ preventDefault: () => prevented++ });
-  assert.equal(prevented, 2);
-  second.exit();
-  assert.equal(browserListeners.get("beforeunload").has(secondHandler), false);
-  first.exit(); // Repeated removal must not affect another instance or require a retained callback.
-  await setImmediate();
+  try {
+    first.init();
+    second.init();
+    assert.deepEqual(browserListeners.get("beforeunload"), handlersBefore);
+    let prevented = 0;
+    for (const handler of browserListeners.get("beforeunload")) handler({ preventDefault: () => prevented++ });
+    assert.equal(prevented, 0, "reloading must not be cancelled to display a confirmation");
+    first.exit();
+    second.exit();
+    assert.equal(first.baseExitCalls, 1);
+    assert.equal(second.baseExitCalls, 1);
+    assert.deepEqual(browserListeners.get("beforeunload"), handlersBefore);
+    await setImmediate();
+  } finally {
+    removeBrowserListener("beforeunload", unrelatedHandler);
+  }
 });
 
 test("i18n loads asynchronously and routing waits for the cached bundle and formatter initialization", async () => {
