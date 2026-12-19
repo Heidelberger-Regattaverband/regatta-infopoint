@@ -17,6 +17,7 @@
         <Table
           id="scheduleTable"
           autoPopinMode="true"
+          popinChanged=".onTablePopinChanged($event, 'scheduleTable')"
           hiddenInPopin="{= %{tableSettings>/scheduleTable} === 'hide' ? ['Low'] : [] }"
           items="{schedule>/entries}"
           growing="true"
@@ -35,6 +36,7 @@
                   icon="{= %{tableSettings>/scheduleTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
                   tooltip="{= %{tableSettings>/scheduleTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
                   type="Transparent"
+                  visible="{= %{tableSettings>/required/scheduleTable} === true }"
                   pressed="{= %{tableSettings>/scheduleTable} === 'show' }"
                   press=".onTableDetailsPress($event, 'scheduleTable')"
                 />

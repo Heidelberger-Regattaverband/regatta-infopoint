@@ -76,6 +76,7 @@
                   icon="{= %{tableSettings>/raceEntriesTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
                   tooltip="{= %{tableSettings>/raceEntriesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
                   type="Transparent"
+                  visible="{= %{tableSettings>/required/raceEntriesTable} === true }"
                   pressed="{= %{tableSettings>/raceEntriesTable} === 'show' }"
                   press=".onTableDetailsPress($event, 'raceEntriesTable')"
                 />
@@ -121,6 +122,7 @@
               id="raceEntriesTable"
               headerText=""
               autoPopinMode="true"
+              popinChanged=".onTablePopinChanged($event, 'raceEntriesTable')"
               hiddenInPopin="{= %{tableSettings>/raceEntriesTable} === 'hide' ? ['Low'] : [] }"
               growing="true"
               growingThreshold="50"

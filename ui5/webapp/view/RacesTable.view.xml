@@ -12,6 +12,7 @@
         <Table
           id="racesTable"
           autoPopinMode="true"
+          popinChanged=".onTablePopinChanged($event, 'racesTable')"
           hiddenInPopin="{= %{tableSettings>/racesTable} === 'hide' ? ['Low'] : [] }"
           items="{races>/}"
           itemPress=".onItemPress"
@@ -43,6 +44,7 @@
                   icon="{= %{tableSettings>/racesTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
                   tooltip="{= %{tableSettings>/racesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
                   type="Transparent"
+                  visible="{= %{tableSettings>/required/racesTable} === true }"
                   pressed="{= %{tableSettings>/racesTable} === 'show' }"
                   press=".onTableDetailsPress($event, 'racesTable')"
                 />

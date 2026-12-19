@@ -95,6 +95,8 @@ export default class Component extends UIComponent {
     const defaultDetailsMode = Device.system.phone ? "hide" : "show";
     super.setModel(
       new JSONModel({
+        // Filled by popinChanged; toggles stay hidden until the table reports a pop-in.
+        required: {},
         racesTable: defaultDetailsMode,
         heatsTable: defaultDetailsMode,
         athletesTable: defaultDetailsMode,

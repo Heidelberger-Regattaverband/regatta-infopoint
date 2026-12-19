@@ -3,6 +3,7 @@ import $ from "jquery";
 import { LatLng } from "leaflet";
 import Button from "sap/m/Button";
 import MessageToast from "sap/m/MessageToast";
+import type { Table$PopinChangedEvent } from "sap/m/Table";
 import type { ToggleButton$PressEvent } from "sap/m/ToggleButton";
 import EventBus from "sap/ui/core/EventBus";
 import Controller from "sap/ui/core/mvc/Controller";
@@ -21,7 +22,8 @@ import type { Filters, Regatta } from "../model/Types";
  * @namespace de.regatta_hd.infoportal.controller
  */
 export default class BaseController extends Controller {
-  /** Updates one table's details mode from its toggle button's pressed state. *
+  /**
+   * Updates one table's details mode from its toggle button's pressed state. *
    *
    * @param event - The toggle button press event.
    * @param tableId - The ID of the table whose details mode is being updated.
@@ -29,6 +31,20 @@ export default class BaseController extends Controller {
   onTableDetailsPress(event: ToggleButton$PressEvent, tableId: string): void {
     const mode = event.getParameters().pressed ? "show" : "hide";
     this.getComponentJSONModel(ModelNames.TableSettings).setProperty(`/${tableId}`, mode);
+  }
+
+  /**
+   * Shows the details toggle only when responsive columns have left the main table row.
+   *
+   * @param event - The table popin changed event.
+   * @param tableId - The ID of the table whose details toggle visibility is being updated.
+   */
+  onTablePopinChanged(event: Table$PopinChangedEvent, tableId: string): void {
+    const { visibleInPopin = [], hiddenInPopin = [] } = event.getParameters();
+    this.getComponentJSONModel(ModelNames.TableSettings).setProperty(
+      `/required/${tableId}`,
+      visibleInPopin.length > 0 || hiddenInPopin.length > 0
+    );
   }
 
   /**

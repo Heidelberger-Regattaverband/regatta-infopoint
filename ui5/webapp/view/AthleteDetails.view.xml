@@ -20,6 +20,7 @@
               icon="{= %{tableSettings>/athleteEntriesTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
               tooltip="{= %{tableSettings>/athleteEntriesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
               type="Transparent"
+              visible="{= %{tableSettings>/required/athleteEntriesTable} === true }"
               pressed="{= %{tableSettings>/athleteEntriesTable} === 'show' }"
               press=".onTableDetailsPress($event, 'athleteEntriesTable')"
             />
@@ -64,6 +65,7 @@
         <Table
           id="athleteEntriesTable"
           autoPopinMode="true"
+          popinChanged=".onTablePopinChanged($event, 'athleteEntriesTable')"
           hiddenInPopin="{= %{tableSettings>/athleteEntriesTable} === 'hide' ? ['Low'] : [] }"
           items="{path:'entries>/'}"
           growing="true"

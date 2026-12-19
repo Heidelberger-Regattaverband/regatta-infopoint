@@ -4547,11 +4547,13 @@ function detailsPopins(binding, model, tableId) {
 function detailsToggleValue(binding, model, tableId) {
   const expression = binding
     .slice(2, -1)
+    .replaceAll(`%{tableSettings>/required/${tableId}}`, "required")
     .replaceAll(`%{tableSettings>/${tableId}}`, "mode")
     .replaceAll("${i18n>common.hideDetails}", "hideDetails")
     .replaceAll("${i18n>common.showDetails}", "showDetails");
   return vm.runInNewContext(expression, {
     mode: model.getProperty(`/${tableId}`),
+    required: model.getProperty(`/required/${tableId}`),
     hideDetails: "Hide details",
     showDetails: "Show details"
   });
@@ -4578,6 +4580,7 @@ test("all 16 tables have details toggles only when their columns can be hidden",
       controller.component = component;
       assert.ok(model instanceof JSONModel);
       assert.equal(model.bindingMode, "TwoWay");
+      assert.deepEqual(Object.keys(model.getProperty("/required")), []);
       const tableIds = new Set();
       for (const file of readdirSync(directory).filter((name) => name.endsWith(".xml"))) {
         const source = readFileSync(new URL(file, directory), "utf8").replace(/<!--[\s\S]*?-->/g, "");
@@ -4598,6 +4601,7 @@ test("all 16 tables have details toggles only when their columns can be hidden",
           const binding = tableSource.match(/hiddenInPopin="([^"]+)"/)?.[1];
           if (!hideLow.has(tableId)) {
             assert.equal(binding, undefined, file);
+            assert.doesNotMatch(tableSource, /popinChanged=/);
             assert.doesNotMatch(source, /tableSettings>/);
             assert.equal(model.getProperty(`/${tableId}`), undefined, "unused table settings must be removed");
             if (["problemsTable", "statisticsTable", "monitoringTable", "aquariusHeatsTable"].includes(tableId)) {
@@ -4606,6 +4610,7 @@ test("all 16 tables have details toggles only when their columns can be hidden",
             continue;
           }
           assert.match(tableSource, /<Column\b[^>]*importance="Low"/);
+          assert.ok(tableSource.includes(`popinChanged=".onTablePopinChanged($event, '${tableId}')"`), file);
           const [toggle] = toggles;
           const iconBinding = toggle.match(/icon="([^"]+)"/)?.[1];
           assert.equal(
@@ -4617,6 +4622,9 @@ test("all 16 tables have details toggles only when their columns can be hidden",
           assert.doesNotMatch(toggle, /\btext="|selectionChange=|device>/);
           const pressedBinding = toggle.match(/pressed="([^"]+)"/)?.[1];
           assert.equal(pressedBinding, `{= %{tableSettings>/${tableId}} === 'show' }`);
+          const visibleBinding = toggle.match(/visible="([^"]+)"/)?.[1];
+          assert.equal(visibleBinding, `{= %{tableSettings>/required/${tableId}} === true }`);
+          assert.equal(detailsToggleValue(visibleBinding, model, tableId), false, "hide until a pop-in is reported");
           const tooltipBinding = toggle.match(/tooltip="([^"]+)"/)?.[1];
           assert.equal(
             tooltipBinding,
@@ -4653,14 +4661,42 @@ test("all 16 tables have details toggles only when their columns can be hidden",
                 detailsToggleValue(tooltipBinding, model, tableId),
                 pressed ? "Hide details" : "Show details"
               );
+              controller.onTablePopinChanged(
+                {
+                  getParameters: () => ({
+                    hasPopin: pressed,
+                    visibleInPopin: pressed ? [{}] : [],
+                    hiddenInPopin: pressed ? [] : [{}]
+                  })
+                },
+                tableId
+              );
+              assert.equal(
+                detailsToggleValue(visibleBinding, model, tableId),
+                true,
+                "visible and hidden pop-ins count"
+              );
               assert.deepEqual(detailsPopins(binding, model, tableId), mode === "hide" ? priorities : []);
             }
           }
+          const modeBeforeResize = model.getProperty(`/${tableId}`);
+          controller.onTablePopinChanged(
+            { getParameters: () => ({ hasPopin: false, visibleInPopin: [], hiddenInPopin: [] }) },
+            tableId
+          );
+          assert.equal(detailsToggleValue(visibleBinding, model, tableId), false, "hide when every column fits");
+          assert.equal(model.getProperty(`/${tableId}`), modeBeforeResize, "resizing must preserve the details mode");
           model.setProperty(`/${tableId}`, phone ? "hide" : "show");
         }
       }
       assert.equal(tableIds.size, 16);
-      assert.deepEqual(Object.keys(model.getData()).sort(), [...hideLow].sort());
+      assert.deepEqual(
+        Object.keys(model.getData())
+          .filter((name) => name !== "required")
+          .sort(),
+        [...hideLow].sort()
+      );
+      assert.deepEqual(Object.keys(model.getProperty("/required")).sort(), [...hideLow].sort());
       const controllers = new URL("../webapp/controller/", import.meta.url);
       for (const file of readdirSync(controllers).filter((name) => name.endsWith(".ts"))) {
         assert.doesNotMatch(readFileSync(new URL(file, controllers), "utf8"), /initTableSettings|onTableDetailsChange/);
@@ -4669,6 +4705,59 @@ test("all 16 tables have details toggles only when their columns can be hidden",
       component.exit();
       await setImmediate();
     }
+  }
+});
+
+test("popinChanged shows the toggle for visible or hidden pop-ins and hides it again when all columns fit", async () => {
+  const component = tableSettingsFixture();
+  try {
+    const controller = new BaseController();
+    controller.component = component;
+    const model = component.getModel(ModelNames.TableSettings);
+    const states = [
+      { hasPopin: false, visibleInPopin: [], hiddenInPopin: [] },
+      { hasPopin: true, visibleInPopin: [{}], hiddenInPopin: [] },
+      { hasPopin: false, visibleInPopin: [], hiddenInPopin: [{}] },
+      { hasPopin: true, visibleInPopin: [{}], hiddenInPopin: [{}] },
+      { hasPopin: false, visibleInPopin: [], hiddenInPopin: [] }
+    ];
+    for (const state of states) {
+      controller.onTablePopinChanged({ getParameters: () => state }, "racesTable");
+      assert.equal(
+        model.getProperty("/required/racesTable"),
+        state.visibleInPopin.length > 0 || state.hiddenInPopin.length > 0
+      );
+      assert.equal(model.getProperty("/racesTable"), "show", "layout reports must not change the selected mode");
+      assert.equal(model.getProperty("/required/heatsTable"), undefined, "other tables retain their own visibility");
+    }
+  } finally {
+    component.exit();
+    await setImmediate();
+  }
+});
+
+test("resizing preserves the user's fewer-details selection and each table's independent toggle visibility", async () => {
+  const component = tableSettingsFixture();
+  try {
+    const controller = new BaseController();
+    controller.component = component;
+    const model = component.getModel(ModelNames.TableSettings);
+    controller.onTableDetailsPress({ getParameters: () => ({ pressed: false }) }, "racesTable");
+    const narrow = { getParameters: () => ({ hasPopin: false, visibleInPopin: [], hiddenInPopin: [{}] }) };
+    const wide = { getParameters: () => ({ hasPopin: false, visibleInPopin: [], hiddenInPopin: [] }) };
+    controller.onTablePopinChanged(narrow, "racesTable");
+    controller.onTablePopinChanged(narrow, "heatsTable");
+    controller.onTablePopinChanged(wide, "racesTable");
+    assert.equal(model.getProperty("/required/racesTable"), false);
+    assert.equal(model.getProperty("/required/heatsTable"), true);
+    assert.equal(model.getProperty("/racesTable"), "hide");
+    controller.onTablePopinChanged(narrow, "racesTable");
+    assert.equal(model.getProperty("/required/racesTable"), true);
+    assert.equal(model.getProperty("/racesTable"), "hide");
+    assert.equal(model.getProperty("/heatsTable"), "show");
+  } finally {
+    component.exit();
+    await setImmediate();
   }
 });
 

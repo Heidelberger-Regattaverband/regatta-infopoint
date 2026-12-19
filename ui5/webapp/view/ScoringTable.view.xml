@@ -20,6 +20,7 @@
         <Table
           id="scoringTable"
           autoPopinMode="true"
+          popinChanged=".onTablePopinChanged($event, 'scoringTable')"
           hiddenInPopin="{= %{tableSettings>/scoringTable} === 'hide' ? ['Low'] : [] }"
           items="{scoring>/}"
           growing="true"
@@ -38,6 +39,7 @@
                   icon="{= %{tableSettings>/scoringTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
                   tooltip="{= %{tableSettings>/scoringTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
                   type="Transparent"
+                  visible="{= %{tableSettings>/required/scoringTable} === true }"
                   pressed="{= %{tableSettings>/scoringTable} === 'show' }"
                   press=".onTableDetailsPress($event, 'scoringTable')"
                 />

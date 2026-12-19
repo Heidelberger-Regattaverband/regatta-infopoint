@@ -3,6 +3,7 @@
   <Table
     id="heatsTable"
     autoPopinMode="true"
+    popinChanged=".onTablePopinChanged($event, 'heatsTable')"
     hiddenInPopin="{= %{tableSettings>/heatsTable} === 'hide' ? ['Low'] : [] }"
     items="{heats>/}"
     growing="true"
@@ -38,6 +39,7 @@
             icon="{= %{tableSettings>/heatsTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
             tooltip="{= %{tableSettings>/heatsTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
             type="Transparent"
+            visible="{= %{tableSettings>/required/heatsTable} === true }"
             pressed="{= %{tableSettings>/heatsTable} === 'show' }"
             press=".onTableDetailsPress($event, 'heatsTable')"
           />
