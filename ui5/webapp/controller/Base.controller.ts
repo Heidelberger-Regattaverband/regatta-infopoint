@@ -178,7 +178,7 @@ export default class BaseController extends Controller {
    * @returns The existing model, or a new, unattached empty model when no model is registered.
    */
   protected getComponentJSONModel(name: ComponentModelName): JSONModel {
-    return (super.getOwnerComponent()?.getModel(name) as JSONModel) ?? new JSONModel();
+    return (super.getOwnerComponent()?.getModel(name) as JSONModel | undefined) ?? new JSONModel();
   }
 
   /**
@@ -197,7 +197,7 @@ export default class BaseController extends Controller {
    * @returns The existing model, or a new, unattached empty model when no model is available.
    */
   protected getViewJSONModel(name: string): JSONModel {
-    return (super.getView()?.getModel(name) as JSONModel) ?? new JSONModel();
+    return (super.getView()?.getModel(name) as JSONModel | undefined) ?? new JSONModel();
   }
 
   /**
