@@ -17,13 +17,6 @@
       <OverflowToolbar>
         <content>
           <ToolbarSpacer />
-          <ToggleButton
-            icon="{= %{tableSettings>/timestripTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
-            tooltip="{= %{tableSettings>/timestripTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
-            type="Transparent"
-            pressed="{= %{tableSettings>/timestripTable} === 'show' }"
-            press=".onTableDetailsPress($event, 'timestripTable')"
-          />
           <!-- Refresh button -->
           <Button
             text="{=!${device>/system/phone}?${i18n>common.refresh}:''}"

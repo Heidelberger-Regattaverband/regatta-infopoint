@@ -85,13 +85,6 @@
                 </VBox>
               </f:snappedHeading>
               <f:actions>
-                <ToggleButton
-                  icon="{= %{tableSettings>/heatEntriesTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
-                  tooltip="{= %{tableSettings>/heatEntriesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
-                  type="Transparent"
-                  pressed="{= %{tableSettings>/heatEntriesTable} === 'show' }"
-                  press=".onTableDetailsPress($event, 'heatEntriesTable')"
-                />
                 <Button
                   tooltip="{i18n>common.refresh}"
                   icon="sap-icon://refresh"

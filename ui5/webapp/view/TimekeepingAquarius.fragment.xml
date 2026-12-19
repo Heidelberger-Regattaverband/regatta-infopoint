@@ -12,19 +12,6 @@
     class="sapUiNoContentPadding"
   >
 
-    <headerToolbar>
-      <OverflowToolbar>
-        <ToolbarSpacer />
-        <ToggleButton
-          icon="{= %{tableSettings>/aquariusHeatsTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
-          tooltip="{= %{tableSettings>/aquariusHeatsTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
-          type="Transparent"
-          pressed="{= %{tableSettings>/aquariusHeatsTable} === 'show' }"
-          press=".onTableDetailsPress($event, 'aquariusHeatsTable')"
-        />
-      </OverflowToolbar>
-    </headerToolbar>
-
     <columns>
       <Column id="aquariusHeatId" hAlign="Center" width="4rem" importance="High" popinDisplay="Inline">
         <header>

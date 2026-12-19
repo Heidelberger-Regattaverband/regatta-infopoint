@@ -103,14 +103,7 @@ export default class Component extends UIComponent {
         scheduleTable: defaultDetailsMode,
         athleteEntriesTable: defaultDetailsMode,
         clubEntriesTable: defaultDetailsMode,
-        raceEntriesTable: defaultDetailsMode,
-        heatEntriesTable: defaultDetailsMode,
-        notificationsTable: defaultDetailsMode,
-        problemsTable: defaultDetailsMode,
-        statisticsTable: defaultDetailsMode,
-        monitoringTable: defaultDetailsMode,
-        timestripTable: defaultDetailsMode,
-        aquariusHeatsTable: defaultDetailsMode
+        raceEntriesTable: defaultDetailsMode
       }).setDefaultBindingMode("TwoWay"),
       ModelNames.TableSettings
     );

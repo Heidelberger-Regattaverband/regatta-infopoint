@@ -24,19 +24,6 @@
           popinLayout="GridSmall"
         >
 
-          <headerToolbar>
-            <OverflowToolbar>
-              <ToolbarSpacer />
-              <ToggleButton
-                icon="{= %{tableSettings>/problemsTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
-                tooltip="{= %{tableSettings>/problemsTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
-                type="Transparent"
-                pressed="{= %{tableSettings>/problemsTable} === 'show' }"
-                press=".onTableDetailsPress($event, 'problemsTable')"
-              />
-            </OverflowToolbar>
-          </headerToolbar>
-
           <columns>
             <Column hAlign="Center" width="4rem">
               <header>

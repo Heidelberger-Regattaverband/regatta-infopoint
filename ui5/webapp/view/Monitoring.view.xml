@@ -22,18 +22,6 @@
           id="monitoringTable"
           items="{path:'monitoring>/',sorter:{path:'group',descending:false,group:'.getGroup'},groupHeaderFactory:'.getGroupHeader'}"
         >
-          <headerToolbar>
-            <OverflowToolbar>
-              <ToolbarSpacer />
-              <ToggleButton
-                icon="{= %{tableSettings>/monitoringTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
-                tooltip="{= %{tableSettings>/monitoringTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
-                type="Transparent"
-                pressed="{= %{tableSettings>/monitoringTable} === 'show' }"
-                press=".onTableDetailsPress($event, 'monitoringTable')"
-              />
-            </OverflowToolbar>
-          </headerToolbar>
           <columns>
             <Column />
             <Column />

@@ -22,13 +22,6 @@
             <OverflowToolbar>
               <Title text="{i18n>notifications.title}" />
               <ToolbarSpacer />
-              <ToggleButton
-                icon="{= %{tableSettings>/notificationsTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
-                tooltip="{= %{tableSettings>/notificationsTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
-                type="Transparent"
-                pressed="{= %{tableSettings>/notificationsTable} === 'show' }"
-                press=".onTableDetailsPress($event, 'notificationsTable')"
-              />
               <Button
                 icon="sap-icon://add"
                 text="{=!${device>/system/phone}?${i18n>common.add}:''}"

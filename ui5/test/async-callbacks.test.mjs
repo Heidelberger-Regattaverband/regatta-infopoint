@@ -4557,7 +4557,7 @@ function detailsToggleValue(binding, model, tableId) {
   });
 }
 
-test("all 16 tables bind separate keys in one two-way model with phone defaults and icon-only toggles", async () => {
+test("all 16 tables have details toggles only when their columns can be hidden", async () => {
   const directory = new URL("../webapp/view/", import.meta.url);
   const hideLow = new Set([
     "athleteEntriesTable",
@@ -4594,7 +4594,18 @@ test("all 16 tables bind separate keys in one two-way model with phone defaults 
           const toggles = [...(toggleContainer ?? "").matchAll(/<ToggleButton\b[\s\S]*?\/>/g)].map(
             ([toggle]) => toggle
           );
-          assert.equal(toggles.length, 1, file);
+          assert.equal(toggles.length, hideLow.has(tableId) ? 1 : 0, file);
+          const binding = tableSource.match(/hiddenInPopin="([^"]+)"/)?.[1];
+          if (!hideLow.has(tableId)) {
+            assert.equal(binding, undefined, file);
+            assert.doesNotMatch(source, /tableSettings>/);
+            assert.equal(model.getProperty(`/${tableId}`), undefined, "unused table settings must be removed");
+            if (["problemsTable", "statisticsTable", "monitoringTable", "aquariusHeatsTable"].includes(tableId)) {
+              assert.doesNotMatch(tableSource, /<headerToolbar>/);
+            }
+            continue;
+          }
+          assert.match(tableSource, /<Column\b[^>]*importance="Low"/);
           const [toggle] = toggles;
           const iconBinding = toggle.match(/icon="([^"]+)"/)?.[1];
           assert.equal(
@@ -4611,13 +4622,8 @@ test("all 16 tables bind separate keys in one two-way model with phone defaults 
             tooltipBinding,
             `{= %{tableSettings>/${tableId}} === 'show' ? \${i18n>common.hideDetails} : \${i18n>common.showDetails} }`
           );
-          const binding = tableSource.match(/hiddenInPopin="([^"]+)"/)?.[1];
-          assert.equal(
-            binding,
-            hideLow.has(tableId) ? `{= %{tableSettings>/${tableId}} === 'hide' ? ['Low'] : [] }` : undefined,
-            file
-          );
-          const priorities = hideLow.has(tableId) ? ["Low"] : [];
+          assert.equal(binding, `{= %{tableSettings>/${tableId}} === 'hide' ? ['Low'] : [] }`, file);
+          const priorities = ["Low"];
           assert.equal(model.getProperty(`/${tableId}`), phone ? "hide" : "show");
           assert.equal(detailsToggleValue(pressedBinding, model, tableId), !phone);
           assert.equal(
@@ -4629,6 +4635,7 @@ test("all 16 tables bind separate keys in one two-way model with phone defaults 
           for (let cycle = 0; cycle < 3; cycle++) {
             for (const pressed of [phone, !phone]) {
               const event = {
+                getParameters: () => ({ pressed }),
                 getParameter(name) {
                   assert.equal(name, "pressed");
                   return pressed;
@@ -4653,7 +4660,7 @@ test("all 16 tables bind separate keys in one two-way model with phone defaults 
         }
       }
       assert.equal(tableIds.size, 16);
-      assert.deepEqual(Object.keys(model.getData()).sort(), [...tableIds].sort());
+      assert.deepEqual(Object.keys(model.getData()).sort(), [...hideLow].sort());
       const controllers = new URL("../webapp/controller/", import.meta.url);
       for (const file of readdirSync(controllers).filter((name) => name.endsWith(".ts"))) {
         assert.doesNotMatch(readFileSync(new URL(file, controllers), "utf8"), /initTableSettings|onTableDetailsChange/);
@@ -4673,6 +4680,7 @@ test("the single details toggle can be pressed and released without forcing its 
     const model = component.getModel(ModelNames.TableSettings);
     for (const pressed of [true, false, false, true]) {
       const event = {
+        getParameters: () => ({ pressed }),
         getParameter(name) {
           assert.equal(name, "pressed");
           return pressed;
@@ -4697,13 +4705,13 @@ test("changing one table setting leaves other tables and backend refreshes indep
     const model = component.getModel(ModelNames.TableSettings);
     model.setProperty("/racesTable", "hide");
     assert.equal(model.getProperty("/heatsTable"), "show");
-    model.setProperty("/timestripTable", "hide");
-    assert.equal(model.getProperty("/aquariusHeatsTable"), "show");
+    model.setProperty("/athleteEntriesTable", "hide");
+    assert.equal(model.getProperty("/clubEntriesTable"), "show");
     component.getModel(ModelNames.Race).setData({ id: 47 });
     component.getModel(ModelNames.Heat).setData({ id: 18 });
     assert.equal(component.getModel(ModelNames.TableSettings), model);
     assert.equal(model.getProperty("/racesTable"), "hide");
-    assert.equal(model.getProperty("/timestripTable"), "hide");
+    assert.equal(model.getProperty("/athleteEntriesTable"), "hide");
   } finally {
     component.exit();
     await setImmediate();

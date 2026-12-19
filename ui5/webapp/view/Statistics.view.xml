@@ -21,18 +21,6 @@
           id="statisticsTable"
           items="{path:'statistics>/',sorter:{path:'group',descending:false,group:'.getGroup'},groupHeaderFactory:'.getGroupHeader'}"
         >
-          <headerToolbar>
-            <OverflowToolbar>
-              <ToolbarSpacer />
-              <ToggleButton
-                icon="{= %{tableSettings>/statisticsTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
-                tooltip="{= %{tableSettings>/statisticsTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
-                type="Transparent"
-                pressed="{= %{tableSettings>/statisticsTable} === 'show' }"
-                press=".onTableDetailsPress($event, 'statisticsTable')"
-              />
-            </OverflowToolbar>
-          </headerToolbar>
           <columns>
             <Column /> 
             <Column />
