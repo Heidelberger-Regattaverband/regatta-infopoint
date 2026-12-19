@@ -1,4 +1,5 @@
 import { Button$PressEvent } from "sap/m/Button";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Table from "sap/m/Table";
@@ -8,7 +9,7 @@ import FilterOperator from "sap/ui/model/FilterOperator";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import ListBinding from "sap/ui/model/ListBinding";
 import { Routes } from "../model/Routes";
-import type { ClubRow, Regatta } from "../model/Types";
+import type { ClubRow } from "../model/Types";
 import BaseTableController from "./BaseTable.controller";
 
 /**
@@ -16,11 +17,11 @@ import BaseTableController from "./BaseTable.controller";
  *
  * @namespace de.regatta_hd.infoportal.controller
  */
-export default class ClubsTableController extends BaseTableController {
+export default class ClubsTableController extends BaseTableController<ClubRow> {
   private static readonly CLUBS_MODEL: string = "clubs";
 
   /** Registers route-triggered club loading and sorts the table by city initially. */
-  onInit(): void {
+  override onInit(): void {
     super.init(super.getView()?.byId("clubsTable") as Table);
 
     super.getView()?.addStyleClass(super.getContentDensityClass());
@@ -35,6 +36,7 @@ export default class ClubsTableController extends BaseTableController {
     super.sortTable("clubCityCol", false, "city");
   }
 
+  /** Uses browser history to return, falling back to the launchpad. */
   onNavBack(): void {
     super.navBack(Routes.StartPage);
   }
@@ -45,10 +47,10 @@ export default class ClubsTableController extends BaseTableController {
    * @param event - Live-change event containing the new search text; blank text clears search filters.
    */
   onSearchFieldLiveChange(event: SearchField$LiveChangeEvent): void {
-    const query: string | undefined = event.getParameters().newValue?.trim();
-    const searchFilters: Filter[] = query ? this.createSearchFilters(query) : [];
+    const query = event.getParameters().newValue?.trim();
+    const searchFilters = query ? this.createSearchFilters(query) : [];
 
-    const binding: ListBinding = this.table.getBinding("items") as ListBinding;
+    const binding = this.table.getBinding("items") as ListBinding;
     binding.filter(searchFilters);
   }
 
@@ -74,12 +76,21 @@ export default class ClubsTableController extends BaseTableController {
   }
 
   /**
+   * Starts asynchronous club reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
+    void super.refreshWithFeedback(event.getSource(), () => this.loadModel(), "Failed to refresh clubs:");
+  }
+
+  /**
    * Opens details for the selected participating club.
    *
    * @param event - Selection event whose list item is bound to a club with a backend ID.
    */
   onItemPress(event: ListBase$SelectionChangeEvent): void {
-    const club = event.getParameter("listItem")?.getBindingContext(ClubsTableController.CLUBS_MODEL)?.getObject() as
+    const club = event.getParameters().listItem?.getBindingContext(ClubsTableController.CLUBS_MODEL)?.getObject() as
       ClubRow | undefined;
     if (!club) {
       return;
@@ -92,7 +103,7 @@ export default class ClubsTableController extends BaseTableController {
    *
    * @param _item - Selected club data; unused because no shared detail state is maintained.
    */
-  protected onItemChanged(_item: any): void {
+  protected onItemChanged(_item: ClubRow): void {
     // nothing to do yet
   }
 
@@ -122,9 +133,9 @@ export default class ClubsTableController extends BaseTableController {
    * @returns Whether the club request succeeded; active-regatta loading failures still reject.
    */
   private async loadModel(): Promise<boolean> {
-    const regatta: Regatta = await super.getActiveRegatta();
-    const url: string = `/api/regattas/${regatta.id}/clubs`;
-    const clubsModel: JSONModel = super.getViewJSONModel(ClubsTableController.CLUBS_MODEL);
+    const regatta = await super.getActiveRegatta();
+    const url = `/api/regattas/${regatta.id}/clubs`;
+    const clubsModel = super.getViewJSONModel(ClubsTableController.CLUBS_MODEL);
     return await super.updateJSONModel(clubsModel, url);
   }
 }

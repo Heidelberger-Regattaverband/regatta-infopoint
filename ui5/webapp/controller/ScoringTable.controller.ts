@@ -1,13 +1,13 @@
 import Table from "sap/m/Table";
 import BaseController from "./Base.controller";
 import { Routes } from "../model/Routes";
-import type { Regatta } from "../model/Types";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
 import ListBinding from "sap/ui/model/ListBinding";
 import { Button$PressEvent } from "sap/m/Button";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 
 /**
@@ -16,12 +16,12 @@ import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
  * @namespace de.regatta_hd.infoportal.controller
  */
 export default class ScoringTableController extends BaseController {
-  private table?: Table;
+  private table: Table | undefined;
   private readonly scoringModel: JSONModel = new JSONModel();
 
   /** Registers the scoring model and refreshes it when the scoring route matches. */
-  onInit(): void {
-    this.table = super.getView()?.byId("scoringTable") as Table;
+  override onInit(): void {
+    this.table = super.getView()?.byId("scoringTable") as Table | undefined;
 
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.setViewModel(this.scoringModel, "scoring");
@@ -33,6 +33,7 @@ export default class ScoringTableController extends BaseController {
       }, this);
   }
 
+  /** Returns to the launchpad. */
   onNavBack(): void {
     super.navToStartPage();
   }
@@ -43,9 +44,9 @@ export default class ScoringTableController extends BaseController {
    * @param event - Live-change event containing new search text; blank text clears search filters.
    */
   onSearchFieldLiveChange(event: SearchField$LiveChangeEvent): void {
-    const query: string | undefined = event.getParameters().newValue?.trim();
-    const searchFilters: Filter[] = query ? this.createSearchFilters(query) : [];
-    const binding: ListBinding | undefined = this.table?.getBinding("items") as ListBinding;
+    const query = event.getParameters().newValue?.trim();
+    const searchFilters = query ? this.createSearchFilters(query) : [];
+    const binding = this.table?.getBinding("items") as ListBinding | undefined;
     binding?.filter(searchFilters);
   }
 
@@ -55,6 +56,15 @@ export default class ScoringTableController extends BaseController {
    * @param event - Press event providing the refresh button to disable during loading.
    */
   onRefreshButtonPress(event: Button$PressEvent): void {
+    void super.refreshWithFeedback(event.getSource(), () => this.loadScoringModel(), "Failed to refresh scoring:");
+  }
+
+  /**
+   * Starts asynchronous scoring reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(event.getSource(), () => this.loadScoringModel(), "Failed to refresh scoring:");
   }
 
@@ -84,7 +94,7 @@ export default class ScoringTableController extends BaseController {
    * @returns Whether the scoring request succeeded; active-regatta loading failures still reject.
    */
   private async loadScoringModel(): Promise<boolean> {
-    const regatta: Regatta = await super.getActiveRegatta();
+    const regatta = await super.getActiveRegatta();
     return await super.updateJSONModel(this.scoringModel, `/api/regattas/${regatta.id}/calculateScoring`);
   }
 }

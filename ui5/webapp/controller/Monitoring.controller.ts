@@ -1,9 +1,11 @@
 import Button from "sap/m/Button";
 import GroupHeaderListItem from "sap/m/GroupHeaderListItem";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
+import type Context from "sap/ui/model/Context";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import BaseController from "./Base.controller";
 import { Routes } from "../model/Routes";
+import type { MetricRow, MonitoringData, MonitoringServerEvent, TableGroup } from "../model/Types";
 
 /**
  * Live monitoring dashboard mapping WebSocket snapshots to localized, grouped metric rows.
@@ -14,10 +16,10 @@ export default class MonitoringController extends BaseController {
   private readonly units = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"];
   private readonly monitoringModel: JSONModel = new JSONModel();
   private socket?: WebSocket;
-  private statusButton?: Button;
+  private statusButton: Button | undefined;
 
   /** Registers the monitoring model, route-triggered connection, and disconnect-on-hide delegate. */
-  onInit(): void {
+  override onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.getView()?.addEventDelegate({ onBeforeHide: this.onBeforeHide }, this);
     super
@@ -28,12 +30,13 @@ export default class MonitoringController extends BaseController {
     this.statusButton = this.byId("statusButton") as Button | undefined;
   }
 
+  /** Closes the monitoring stream when the cached view is hidden. */
   private onBeforeHide(): void {
     this.disconnect();
   }
 
   /** Closes the monitoring stream on view destruction and runs any implemented base cleanup. */
-  onExit(): void {
+  override onExit(): void {
     this.disconnect();
     super.onExit?.();
   }
@@ -45,6 +48,7 @@ export default class MonitoringController extends BaseController {
     this.updateModel({});
   }
 
+  /** Replaces the monitoring connection and waits for the new stream's status callbacks. */
   onStatusButtonPress(): void {
     this.connect();
   }
@@ -55,8 +59,8 @@ export default class MonitoringController extends BaseController {
    * @param monitoring - Monitoring snapshot with optional `db`, `app`, and `sys` categories.
    * An empty object clears the displayed rows.
    */
-  private updateModel(monitoring: any) {
-    const all = [];
+  private updateModel(monitoring: MonitoringData) {
+    const all: MetricRow[] = [];
 
     if (monitoring?.db?.connections) {
       all.push(
@@ -123,7 +127,7 @@ export default class MonitoringController extends BaseController {
     }
 
     if (monitoring?.sys?.cpus) {
-      monitoring.sys.cpus.forEach((cpu: any, _index: number) => {
+      monitoring.sys.cpus.forEach((cpu, _index: number) => {
         all.push({ name: cpu.name, value: this.nicePercent(cpu.usage), group: "6" });
       });
     }
@@ -145,8 +149,8 @@ export default class MonitoringController extends BaseController {
    * @param context - Binding context of the metric row being grouped.
    * @returns The row's `group` category key used by the group-header factory.
    */
-  getGroup(context: any): string {
-    return context.getProperty("group");
+  getGroup(context: Context): string {
+    return context.getProperty("group") as string;
   }
 
   /**
@@ -155,8 +159,8 @@ export default class MonitoringController extends BaseController {
    * @param group - UI5 grouping descriptor whose `key` identifies the metric category.
    * @returns A group-header list item with the localized category title, or an empty title for an unknown key.
    */
-  getGroupHeader(group: any): any {
-    let title: string = "";
+  getGroupHeader(group: TableGroup | null | undefined): GroupHeaderListItem {
+    let title = "";
     switch (group?.key) {
       case "1":
         title = this.i18n("monitoring.dbConnections.title");
@@ -202,7 +206,7 @@ export default class MonitoringController extends BaseController {
    * @returns Rounded byte text followed by a unit from `bytes` through `YiB` for values in the supported range.
    */
   private niceBytes(n: number): string {
-    let l: number = 0;
+    let l = 0;
     while (n >= 1024 && ++l) {
       n = n / 1024;
     }
@@ -216,11 +220,11 @@ export default class MonitoringController extends BaseController {
    * @returns A compact duration such as `1d 2h 3m 4s`, always including the seconds component.
    */
   private niceDuration(seconds: number): string {
-    const days: number = Math.floor(seconds / 60 / 60 / 24);
-    const hours: number = Math.floor((seconds / 60 / 60) % 24);
-    const minutes: number = Math.floor((seconds / 60) % 60);
-    const secs: number = Math.floor(seconds % 60);
-    const duration: string =
+    const days = Math.floor(seconds / 60 / 60 / 24);
+    const hours = Math.floor((seconds / 60 / 60) % 24);
+    const minutes = Math.floor((seconds / 60) % 60);
+    const secs = Math.floor(seconds % 60);
+    const duration =
       (days > 0 ? days + "d " : "") +
       (hours > 0 ? hours + "h " : "") +
       (minutes > 0 ? minutes + "m " : "") +
@@ -239,7 +243,7 @@ export default class MonitoringController extends BaseController {
     this.disconnect();
     this.statusButton?.setIcon("sap-icon://disconnected");
 
-    const location: Location = globalThis.location;
+    const location = globalThis.location;
     const proto = location.protocol.startsWith("https") ? "wss" : "ws";
 
     console.debug("Connecting Monitoring WebSocket ...");
@@ -263,11 +267,11 @@ export default class MonitoringController extends BaseController {
       this.statusButton?.setIcon("sap-icon://disconnected");
       console.debug("Monitoring WebSocket Disconnected");
     };
-    socket.onmessage = (event: MessageEvent) => {
+    socket.onmessage = (event: MessageEvent<string>) => {
       if (this.socket !== socket) {
         return;
       }
-      const monitoring: any = JSON.parse(event.data);
+      const monitoring = JSON.parse(event.data) as MonitoringServerEvent;
       if (monitoring.Update) {
         this.updateModel(monitoring.Update.monitoring);
       } else console.warn("Unknown Monitoring WebSocket Message", monitoring);

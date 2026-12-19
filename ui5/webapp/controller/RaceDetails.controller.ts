@@ -1,12 +1,13 @@
 import { Button$PressEvent } from "sap/m/Button";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Route$PatternMatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData, type EntryRow, type RaceRow } from "../model/Types";
+import { NavigationData, type EntryRow, type IdRouteArguments, type RaceRow } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /**
@@ -20,10 +21,10 @@ export default class RaceDetailsController extends BaseController {
   readonly formatter: Formatter = Formatter;
   // bind keyListener method to this context to have access to navigation methods
   private readonly keyListener: (event: KeyboardEvent) => void = this.onKeyDown.bind(this);
-  private raceId?: number;
+  private raceId?: number | string | undefined;
 
   /** Registers the entries model, visibility delegates, and route-triggered initial loading. */
-  onInit(): void {
+  override onInit(): void {
     // first initialize the view
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.getView()?.addEventDelegate({ onBeforeShow: this.onBeforeShow, onBeforeHide: this.onBeforeHide }, this);
@@ -38,7 +39,7 @@ export default class RaceDetailsController extends BaseController {
   }
 
   /** Releases visibility-scoped navigation listeners on destruction and retains inherited cleanup. */
-  onExit(): void {
+  override onExit(): void {
     this.onBeforeHide();
     super.onExit?.();
   }
@@ -52,7 +53,7 @@ export default class RaceDetailsController extends BaseController {
    * @returns A promise resolving after the initial race-detail request settles.
    */
   private async onPatternMatched(event: Route$PatternMatchedEvent): Promise<void> {
-    this.raceId = (event.getParameter("arguments") as any)?.raceId;
+    this.raceId = (event.getParameters().arguments as IdRouteArguments<"raceId"> | undefined)?.raceId;
     this.updateNavOnPatternMatched();
     await this.loadRaceModel();
   }
@@ -63,9 +64,9 @@ export default class RaceDetailsController extends BaseController {
    */
   private updateNavOnPatternMatched(): void {
     const race = super.getComponentJSONModel(ModelNames.Race).getData() as RaceRow | undefined;
-    const cameFromList: boolean = race?.id != null && String(race.id) === String(this.raceId);
+    const cameFromList = race?.id != null && String(race.id) === String(this.raceId);
     if (!cameFromList) {
-      const navData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: undefined };
+      const navData: NavigationData = { isFirst: false, isLast: false, disabled: true };
       super.getComponentJSONModel(ModelNames.RaceNavigation).setData(navData);
     }
   }
@@ -85,7 +86,7 @@ export default class RaceDetailsController extends BaseController {
 
   /** Uses the stored navigation back target, falling back to the races list when none is set. */
   onNavBack(): void {
-    const navData: NavigationData | undefined = super.getComponentJSONModel(ModelNames.RaceNavigation).getData();
+    const navData = super.getComponentJSONModel(ModelNames.RaceNavigation).getData() as NavigationData | undefined;
     if (navData?.back) {
       super.navBack(navData.back);
     } else {
@@ -93,18 +94,22 @@ export default class RaceDetailsController extends BaseController {
     }
   }
 
+  /** Publishes the race-list command to select its first rendered row. */
   onFirstPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Race, EventBusEvents.First, {});
   }
 
+  /** Publishes the race-list command to select the preceding row. */
   onPreviousPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Race, EventBusEvents.Previous, {});
   }
 
+  /** Publishes the race-list command to select the next row. */
   onNextPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Race, EventBusEvents.Next, {});
   }
 
+  /** Publishes the race-list command to expand its growing threshold and select its last rendered row. */
   onLastPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Race, EventBusEvents.Last, {});
   }
@@ -115,6 +120,15 @@ export default class RaceDetailsController extends BaseController {
    * @param event - Press event providing the refresh button to disable during loading.
    */
   onRefreshButtonPress(event: Button$PressEvent): void {
+    void super.refreshWithFeedback(event.getSource(), () => this.loadRaceModel(), "Failed to refresh race details:");
+  }
+
+  /**
+   * Starts asynchronous race-detail reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(event.getSource(), () => this.loadRaceModel(), "Failed to refresh race details:");
   }
 
@@ -148,7 +162,7 @@ export default class RaceDetailsController extends BaseController {
     if (race?.id) {
       this.raceId = race.id;
     }
-    const url: string = `/api/races/${this.raceId}`;
+    const url = `/api/races/${this.raceId}`;
     const entriesModel = super.getViewJSONModel(RaceDetailsController.RACE_ENTRIES_MODEL);
     return await super.updateJSONModel(entriesModel, url);
   }
@@ -160,7 +174,7 @@ export default class RaceDetailsController extends BaseController {
    * @param _eventId - Event name; unused because this handler only listens to selection changes.
    * @param _parametersMap - Event payload; unused because the selected race is read from the component model.
    */
-  private onItemChanged(_channelId: string, _eventId: string, _parametersMap: any): void {
+  private onItemChanged(_channelId: string, _eventId: string, _parametersMap: unknown): void {
     super.runAsync(this.loadRaceModel(), "Failed to load race details:");
   }
 

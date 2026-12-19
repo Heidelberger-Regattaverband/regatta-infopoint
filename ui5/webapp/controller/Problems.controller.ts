@@ -1,9 +1,10 @@
 import { Button$PressEvent } from "sap/m/Button";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import Table from "sap/m/Table";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { Routes } from "../model/Routes";
-import type { Regatta } from "../model/Types";
+import type { ClubConflictRace, ClubConflictRow } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /**
@@ -14,10 +15,10 @@ import BaseController from "./Base.controller";
 export default class ProblemsController extends BaseController {
   private readonly dataLoader: JSONModel = new JSONModel();
   private readonly problemsModel: JSONModel = new JSONModel();
-  private problemsTable?: Table;
+  private problemsTable: Table | undefined;
 
   /** Registers the conflict display model and loads it when the problems route matches. */
-  onInit(): void {
+  override onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super
       .getRouter()
@@ -29,8 +30,18 @@ export default class ProblemsController extends BaseController {
     this.problemsTable = this.byId("problemsTable") as Table | undefined;
   }
 
+  /** Returns to the launchpad. */
   onNavBack(): void {
     super.navToStartPage();
+  }
+
+  /**
+   * Starts asynchronous conflict reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
+    void super.refreshWithFeedback(event.getSource(), () => this.loadProblems(), "Failed to refresh problems:");
   }
 
   /**
@@ -58,17 +69,14 @@ export default class ProblemsController extends BaseController {
    * @returns Whether the conflict request succeeded; active-regatta loading failures still reject.
    */
   private async loadProblems(): Promise<boolean> {
-    const regatta: Regatta = await super.getActiveRegatta();
-    const succeeded: boolean = await super.updateJSONModel(
-      this.dataLoader,
-      `/api/regattas/${regatta.id}/races/club-conflicts`
-    );
+    const regatta = await super.getActiveRegatta();
+    const succeeded = await super.updateJSONModel(this.dataLoader, `/api/regattas/${regatta.id}/races/club-conflicts`);
 
     if (succeeded) {
-      const conflicts: any[] = this.dataLoader.getData() || [];
+      const conflicts = (this.dataLoader.getData() as ClubConflictRace[] | undefined) || [];
       // Flatten the nested structure into table rows:
       // Each row = one club conflict in one heat of one race
-      const rows: any[] = [];
+      const rows: ClubConflictRow[] = [];
       for (const race of conflicts) {
         for (const heat of race.heats || []) {
           for (const conflict of heat.conflicts || []) {

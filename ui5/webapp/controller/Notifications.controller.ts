@@ -3,12 +3,13 @@ import { Button$PressEvent } from "sap/m/Button";
 import { ComboBox$SelectionChangeEvent } from "sap/m/ComboBox";
 import Dialog from "sap/m/Dialog";
 import MessageBox from "sap/m/MessageBox";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Switch$ChangeEvent } from "sap/m/Switch";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
-import type { Notification, NotificationDraft, Regatta } from "../model/Types";
+import type { Notification, NotificationDraft } from "../model/Types";
 import BaseController from "./Base.controller";
 
 const MODEL_NOTIFICATIONS: string = "notifications";
@@ -22,10 +23,10 @@ export default class NotificationsController extends BaseController {
   readonly formatter: Formatter = Formatter;
   private readonly notificationsModel: JSONModel = new JSONModel();
   private readonly dialogModel: JSONModel = new JSONModel();
-  private currentNotificationId?: number;
+  private currentNotificationId: number | undefined;
 
   /** Registers the notification and dialog models and reloads notifications whenever the route matches. */
-  onInit(): void {
+  override onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.setViewModel(this.notificationsModel, MODEL_NOTIFICATIONS);
     super.setViewModel(this.dialogModel, "dialog");
@@ -37,12 +38,27 @@ export default class NotificationsController extends BaseController {
       }, this);
   }
 
-  navBack(): void {
+  /** Uses browser history to return, falling back to the launchpad. */
+  override navBack(): void {
     super.navBack(Routes.StartPage);
   }
 
+  /** Starts asynchronous reloading of all active-regatta notifications. */
   onRefresh(): void {
     void this.loadNotifications();
+  }
+
+  /**
+   * Keeps the pull indicator active until asynchronous notification loading and its existing error feedback settle.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
+    const control = event.getSource();
+    super.runAsync(
+      this.loadNotifications().finally(() => control.hide()),
+      "Failed to refresh notifications:"
+    );
   }
 
   /** Opens a blank creation form without modifying an existing notification. */
@@ -108,7 +124,7 @@ export default class NotificationsController extends BaseController {
   onVisibilityChange(event: Switch$ChangeEvent): void {
     const notification = event.getSource().getBindingContext(MODEL_NOTIFICATIONS)?.getObject() as
       Notification | undefined;
-    const newState: boolean = event.getParameters().state || false;
+    const newState = event.getParameters().state || false;
 
     if (notification) {
       this.updateNotificationVisibility(notification.id, newState);
@@ -123,7 +139,7 @@ export default class NotificationsController extends BaseController {
   onPriorityChange(event: ComboBox$SelectionChangeEvent): void {
     const notification = event.getSource().getBindingContext(MODEL_NOTIFICATIONS)?.getObject() as
       Notification | undefined;
-    const newPriority: number = Number.parseInt(event.getParameters().selectedItem?.getKey() || "0", 10);
+    const newPriority = Number.parseInt(event.getParameters().selectedItem?.getKey() || "0", 10);
 
     if (notification) {
       this.updateNotification(notification.id, { ...notification, priority: newPriority });
@@ -147,35 +163,38 @@ export default class NotificationsController extends BaseController {
     }
   }
 
+  /** Closes the creation/edit dialog without submitting its changes. */
   onCancelDialog(): void {
     this.closeDialog();
   }
 
   /**
-   * Starts a request for all active-regatta notifications, including invisible ones.
-   * The promise covers regatta lookup and AJAX dispatch only; the list updates in the success callback.
+   * Loads all active-regatta notifications, including invisible ones.
    *
-   * @returns A promise resolving after dispatch, or after a regatta-lookup failure is handled.
-   * It does not wait for the GET request to finish.
+   * @returns A promise resolving after the GET request completes or a loading failure is handled.
    */
   private async loadNotifications(): Promise<void> {
     try {
-      const regatta: Regatta = await super.getActiveRegatta();
+      const regatta = await super.getActiveRegatta();
       const regattaId = regatta.id;
 
       // Load all notifications for admin (including invisible ones)
       const url = `/api/regattas/${regattaId}/notifications`;
 
-      $.ajax({
-        type: "GET",
-        url: url,
-        success: (notifications: Notification[]) => {
-          this.notificationsModel.setData(notifications);
-        },
-        error: (xhr: any) => {
-          console.error("Failed to load notifications:", xhr);
-          super.showErrorMessageToast(super.i18n("notifications.error.loadFailed"));
-        }
+      await new Promise<void>((resolve) => {
+        $.ajax({
+          type: "GET",
+          url: url,
+          success: (notifications: Notification[]) => {
+            this.notificationsModel.setData(notifications);
+            resolve();
+          },
+          error: (xhr: JQuery.jqXHR<unknown>) => {
+            console.error("Failed to load notifications:", xhr);
+            super.showErrorMessageToast(super.i18n("notifications.error.loadFailed"));
+            resolve();
+          }
+        });
       });
     } catch (error) {
       console.error("Failed to get active regatta:", error);
@@ -193,7 +212,7 @@ export default class NotificationsController extends BaseController {
    */
   private async createNotification(data: NotificationDraft): Promise<void> {
     try {
-      const regatta: Regatta = await super.getActiveRegatta();
+      const regatta = await super.getActiveRegatta();
       const regattaId = regatta.id;
 
       $.ajax({
@@ -211,7 +230,7 @@ export default class NotificationsController extends BaseController {
           void this.loadNotifications();
           this.closeDialog();
         },
-        error: (xhr: any) => {
+        error: (xhr: JQuery.jqXHR<unknown>) => {
           console.error("Failed to create notification:", xhr);
           super.showErrorMessageToast(super.i18n("notifications.error.createFailed"));
         }
@@ -244,7 +263,7 @@ export default class NotificationsController extends BaseController {
         void this.loadNotifications();
         this.closeDialog();
       },
-      error: (xhr: any) => {
+      error: (xhr: JQuery.jqXHR<unknown>) => {
         console.error("Failed to update notification:", xhr);
         super.showErrorMessageToast(super.i18n("notifications.error.updateFailed"));
       }
@@ -269,7 +288,7 @@ export default class NotificationsController extends BaseController {
         super.showSuccessMessageToast(super.i18n("notifications.success.visibilityUpdated"));
         void this.loadNotifications();
       },
-      error: (xhr: any) => {
+      error: (xhr: JQuery.jqXHR<unknown>) => {
         console.error("Failed to update notification visibility:", xhr);
         super.showErrorMessageToast(super.i18n("notifications.error.visibilityFailed"));
         void this.loadNotifications().catch((revertError: unknown) => {
@@ -292,20 +311,22 @@ export default class NotificationsController extends BaseController {
         super.showSuccessMessageToast(super.i18n("notifications.success.deleted"));
         void this.loadNotifications();
       },
-      error: (xhr: any) => {
+      error: (xhr: JQuery.jqXHR<unknown>) => {
         console.error("Failed to delete notification:", xhr);
         super.showErrorMessageToast(super.i18n("notifications.error.deleteFailed"));
       }
     });
   }
 
+  /** Opens the notification creation/edit dialog with its current dialog-model values. */
   private openDialog(): void {
-    const dialog: Dialog = super.byId("notificationDialog") as Dialog;
+    const dialog = super.byId("notificationDialog") as Dialog;
     dialog.open();
   }
 
+  /** Closes the notification creation/edit dialog. */
   private closeDialog(): void {
-    const dialog: Dialog = super.byId("notificationDialog") as Dialog;
+    const dialog = super.byId("notificationDialog") as Dialog;
     dialog.close();
   }
 }

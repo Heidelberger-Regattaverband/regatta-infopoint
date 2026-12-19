@@ -1,11 +1,12 @@
 import { Button$PressEvent } from "sap/m/Button";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Route$PatternMatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData, type HeatRow } from "../model/Types";
+import { NavigationData, type HeatRow, type IdRouteArguments } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /**
@@ -19,10 +20,10 @@ export default class HeatDetailsController extends BaseController {
   readonly formatter: Formatter = Formatter;
   // bind keyListener method to this context to have access to navigation methods
   private readonly keyListener: (event: KeyboardEvent) => void = this.onKeyDown.bind(this);
-  private heatId?: number;
+  private heatId?: number | string | undefined;
 
   /** Registers the entries model, visibility delegates, and route-triggered initial loading. */
-  onInit(): void {
+  override onInit(): void {
     // first initialize the view
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.getView()?.addEventDelegate({ onBeforeShow: this.onBeforeShow, onBeforeHide: this.onBeforeHide }, this);
@@ -37,7 +38,7 @@ export default class HeatDetailsController extends BaseController {
   }
 
   /** Releases visibility-scoped navigation listeners on destruction and retains inherited cleanup. */
-  onExit(): void {
+  override onExit(): void {
     this.onBeforeHide();
     super.onExit?.();
   }
@@ -51,7 +52,7 @@ export default class HeatDetailsController extends BaseController {
    * @returns A promise resolving after the initial heat-detail request settles.
    */
   private async onPatternMatched(event: Route$PatternMatchedEvent): Promise<void> {
-    this.heatId = (event.getParameter("arguments") as any)?.heatId;
+    this.heatId = (event.getParameters().arguments as IdRouteArguments<"heatId"> | undefined)?.heatId;
     this.updateNavOnPatternMatched();
     await this.loadHeatModel();
   }
@@ -62,9 +63,9 @@ export default class HeatDetailsController extends BaseController {
    */
   private updateNavOnPatternMatched(): void {
     const heat = super.getComponentJSONModel(ModelNames.Heat).getData() as HeatRow | undefined;
-    const cameFromList: boolean = heat?.id != null && String(heat.id) === String(this.heatId);
+    const cameFromList = heat?.id != null && String(heat.id) === String(this.heatId);
     if (!cameFromList) {
-      const navData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: undefined };
+      const navData: NavigationData = { isFirst: false, isLast: false, disabled: true };
       super.getComponentJSONModel(ModelNames.HeatNavigation).setData(navData);
     }
   }
@@ -84,7 +85,7 @@ export default class HeatDetailsController extends BaseController {
 
   /** Uses the stored navigation back target, falling back to the heats list when none is set. */
   onNavBack(): void {
-    const navData: NavigationData | undefined = super.getComponentJSONModel(ModelNames.HeatNavigation).getData();
+    const navData = super.getComponentJSONModel(ModelNames.HeatNavigation).getData() as NavigationData | undefined;
     if (navData?.back) {
       super.navBack(navData.back);
     } else {
@@ -92,18 +93,22 @@ export default class HeatDetailsController extends BaseController {
     }
   }
 
+  /** Publishes the heat-list command to select its first rendered row. */
   onFirstPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Heat, EventBusEvents.First, {});
   }
 
+  /** Publishes the heat-list command to select the preceding row. */
   onPreviousPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Heat, EventBusEvents.Previous, {});
   }
 
+  /** Publishes the heat-list command to select the next row. */
   onNextPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Heat, EventBusEvents.Next, {});
   }
 
+  /** Publishes the heat-list command to expand its growing threshold and select its last rendered row. */
   onLastPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Heat, EventBusEvents.Last, {});
   }
@@ -119,6 +124,15 @@ export default class HeatDetailsController extends BaseController {
   }
 
   /**
+   * Starts asynchronous heat-detail reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
+    void super.refreshWithFeedback(event.getSource(), () => this.loadHeatModel(), "Failed to refresh heat details:");
+  }
+
+  /**
    * Loads heat entries, preferring a selected heat ID from the component model over the captured route ID.
    *
    * @returns Whether the heat-detail request succeeded.
@@ -128,7 +142,7 @@ export default class HeatDetailsController extends BaseController {
     if (heat?.id) {
       this.heatId = heat.id;
     }
-    const url: string = `/api/heats/${this.heatId}`;
+    const url = `/api/heats/${this.heatId}`;
     return await super.updateJSONModel(super.getViewJSONModel(HeatDetailsController.ENTRIES_MODEL), url);
   }
 
@@ -139,7 +153,7 @@ export default class HeatDetailsController extends BaseController {
    * @param _eventId - Event name; unused because this handler only listens to selection changes.
    * @param _parametersMap - Event payload; unused because the selected heat is read from the component model.
    */
-  private onItemChanged(_channelId: string, _eventId: string, _parametersMap: any): void {
+  private onItemChanged(_channelId: string, _eventId: string, _parametersMap: unknown): void {
     super.runAsync(this.loadHeatModel(), "Failed to load heat details:");
   }
 

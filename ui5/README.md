@@ -19,8 +19,13 @@ TypeScript 6 version.
 | Prettier + XML plugin      | Formatting TypeScript, XML, JSON, CSS, HTML, and project configuration |
 | TypeScript compiler        | Type checking; not replaced by either linter                           |
 
-ESLint uses the recommended JavaScript/TypeScript rules. Existing `any` usage is
-allowed initially. Unused declarations, `const` suggestions, and unsafe promise handling are warnings;
+ESLint uses the recommended JavaScript/TypeScript rules and rejects explicit `any`.
+The type-aware `no-unsafe-assignment`, `no-unsafe-member-access`, `no-unsafe-call`,
+`no-unsafe-return`, and `no-unsafe-argument` rules are errors too. Known model and
+WebSocket payload contracts are asserted at untyped framework/JSON boundaries;
+these assertions are not runtime schema validation. Dynamic custom-data values
+and crew-search inputs use `unknown` and runtime narrowing before use.
+Unused-declaration, `const`, and unsafe-promise checks remain warnings;
 prefix intentionally unused names with `_`. `eslint-config-prettier` disables
 overlapping style rules, so ESLint is not a second formatter.
 
@@ -32,11 +37,29 @@ attribute order, and existing attribute quote styles. The vendored Leaflet style
 dependencies, lockfiles, and local review reports are excluded. Images, SVGs,
 i18n properties, and other non-code assets are not selected by the format scripts.
 
+## Compiler checks
+
+`tsconfig.json` keeps `strict` enabled and additionally checks:
+
+- Missing return paths and accidental switch fallthrough (`noImplicitReturns`, `noFallthroughCasesInSwitch`).
+- Unused local declarations and parameters (`noUnusedLocals`, `noUnusedParameters`); prefix intentionally unused parameters with `_`.
+- Possibly missing array/indexed values (`noUncheckedIndexedAccess`).
+- Property access supplied only by an index signature (`noPropertyAccessFromIndexSignature`); use bracket access for those properties.
+- Unresolved side-effect imports (`noUncheckedSideEffectImports`).
+- Explicit overrides of inherited methods (`noImplicitOverride`).
+- Field initialization (`strictPropertyInitialization`, part of `strict`). Only table references assigned by UI5's `onInit` hook use documented definite-assignment assertions.
+- Omitted optional properties versus properties explicitly set to `undefined` (`exactOptionalPropertyTypes`). Clearable controller state uses explicit `| undefined` types; absent optional data and fragment settings are omitted.
+
+These compiler checks are separate from ESLint. Both build commands
+run type checking first and stop before building if it fails.
+
 ## Everyday commands
 
 | Command                | Behavior                                                        |
 | ---------------------- | --------------------------------------------------------------- |
 | `npm run ts-typecheck` | Check types without emitting application assets                 |
+| `npm run build`        | Type check, then build assets into `dist/`                      |
+| `npm run build:opt`    | Type check, then run the self-contained optimized build         |
 | `npm run lint`         | Run both UI5 Linter and ESLint                                  |
 | `npm run lint:ui5`     | Run only UI5 Linter                                             |
 | `npm run lint:ts`      | Run only ESLint; warnings do not fail the command               |

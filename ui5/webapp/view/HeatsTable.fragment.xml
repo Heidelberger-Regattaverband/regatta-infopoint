@@ -3,6 +3,8 @@
   <Table
     id="heatsTable"
     autoPopinMode="true"
+    popinChanged=".onTablePopinChanged($event, 'heatsTable')"
+    hiddenInPopin="{= %{tableSettings>/heatsTable} === 'hide' ? ['Low'] : [] }"
     items="{heats>/}"
     growing="true"
     growingScrollToLoad="true"
@@ -33,6 +35,15 @@
             press=".onSortButtonPress"
           />
           <ToolbarSpacer />
+          <ToggleButton
+            text="{= %{device>/system/phone} ? '' : %{tableSettings>/heatsTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
+            icon="{= %{tableSettings>/heatsTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
+            tooltip="{= %{tableSettings>/heatsTable} === 'show' ? ${i18n>common.hideDetailsTooltip} : ${i18n>common.showDetailsTooltip} }"
+            type="Transparent"
+            visible="{= %{tableSettings>/required/heatsTable} === true }"
+            pressed="{= %{tableSettings>/heatsTable} === 'show' }"
+            press=".onTableDetailsPress($event, 'heatsTable')"
+          />
           <!-- Refresh button -->
           <Button
             text="{=!${device>/system/phone}?${i18n>common.refresh}:''}"
@@ -71,36 +82,22 @@
           <Text text="{i18n>common.heat}" />
         </header>
       </Column>
-      <Column
-        id="heatDistance"
-        hAlign="Center"
-        width="6rem"
-        importance="Medium"
-        popinDisplay="Inline"
-        visible="{=!${device>/system/phone}}"
-      >
+      <Column id="heatDistance" hAlign="Center" width="6rem" importance="Low" popinDisplay="Inline">
         <header>
           <Text text="{i18n>common.distance}" />
         </header>
       </Column>
-      <Column
-        id="heatNr"
-        hAlign="Center"
-        width="5rem"
-        importance="Low"
-        popinDisplay="Inline"
-        visible="{=!${device>/system/phone}}"
-      >
+      <Column id="heatNr" hAlign="Center" width="5rem" importance="Low" popinDisplay="Inline">
         <header>
           <Text text="{i18n>common.heatNr}" />
         </header>
       </Column>
-      <Column hAlign="Center" width="6rem" importance="Low" popinDisplay="Inline" visible="{=!${device>/system/phone}}">
+      <Column hAlign="Center" width="6rem" importance="Low" popinDisplay="Inline">
         <header>
           <Text text="{i18n>common.seeded}" />
         </header>
       </Column>
-      <Column id="heatState" hAlign="Center" width="5rem" importance="Low" popinDisplay="Inline">
+      <Column id="heatState" hAlign="Center" width="5rem" importance="Medium" popinDisplay="Inline">
         <header>
           <Text text="{i18n>common.state}" />
         </header>
