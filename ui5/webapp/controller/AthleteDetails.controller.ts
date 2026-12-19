@@ -1,5 +1,6 @@
 import { Button$PressEvent } from "sap/m/Button";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Route$PatternMatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
@@ -76,6 +77,22 @@ export default class AthleteDetailsController extends BaseController {
    * @param event - Press event providing the refresh button to disable during loading.
    */
   onRefreshButtonPress(event: Button$PressEvent): void {
+    void super.refreshWithFeedback(
+      event.getSource(),
+      async () => {
+        const [entries, athlete] = await this.loadData();
+        return entries && athlete;
+      },
+      "Failed to refresh athlete details:"
+    );
+  }
+
+  /**
+   * Starts asynchronous athlete/entry reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(
       event.getSource(),
       async () => {

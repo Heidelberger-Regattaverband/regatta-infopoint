@@ -3,6 +3,7 @@
   xmlns="sap.m"
   xmlns:core="sap.ui.core"
   xmlns:f="sap.f"
+  xmlns:control="de.regatta_hd.infoportal.control"
   xmlns:mvc="sap.ui.core.mvc"
 >
   <mvc:content>
@@ -63,118 +64,121 @@
       </f:header>
 
       <f:content>
-        <Table
-          id="clubEntriesTable"
-          autoPopinMode="true"
-          popinChanged=".onTablePopinChanged($event, 'clubEntriesTable')"
-          hiddenInPopin="{= %{tableSettings>/clubEntriesTable} === 'hide' ? ['Low'] : [] }"
-          items="{path:'entries>/'}"
-          growing="true"
-          growingThreshold="50"
-          growingScrollToLoad="true"
-          sticky="ColumnHeaders,HeaderToolbar"
-          class="sapUiNoContentPadding"
-          mode="SingleSelectMaster"
-          itemPress=".onSelectionChange"
-        >
-          <headerToolbar>
-            <OverflowToolbar>
-              <content>
-                <SearchField
-                  width="12rem"
-                  liveChange=".onSearchFieldLiveChange"
-                  showSearchButton="false"
-                  placeholder="{i18n>search.athletes}"
-                />
-                <ToolbarSpacer />
-                <ToggleButton
-                  text="{= %{device>/system/phone} ? '' : %{tableSettings>/clubEntriesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
-                  icon="{= %{tableSettings>/clubEntriesTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
-                  tooltip="{= %{tableSettings>/clubEntriesTable} === 'show' ? ${i18n>common.hideDetailsTooltip} : ${i18n>common.showDetailsTooltip} }"
-                  type="Transparent"
-                  visible="{= %{tableSettings>/required/clubEntriesTable} === true }"
-                  pressed="{= %{tableSettings>/clubEntriesTable} === 'show' }"
-                  press=".onTableDetailsPress($event, 'clubEntriesTable')"
-                />
-                <Button
-                  tooltip="{i18n>common.refresh}"
-                  text="{=!${device>/system/phone}?${i18n>common.refresh}:''}"
-                  icon="sap-icon://refresh"
-                  press=".onRefreshButtonPress"
-                />
-              </content>
-            </OverflowToolbar>
-          </headerToolbar>
-
-          <columns>
-            <Column hAlign="Begin" width="6rem" importance="High" popinDisplay="Inline">
-              <header>
-                <Text text="{i18n>common.race}" />
-              </header>
-            </Column>
-            <Column hAlign="Begin" width="14rem" importance="High" popinDisplay="Inline">
-              <header>
-                <Text text="{i18n>common.bib} / {i18n>common.boat}" />
-              </header>
-            </Column>
-            <Column hAlign="Begin" width="4rem" importance="Medium" popinDisplay="Inline">
-              <header>
-                <Text text="{i18n>common.heats}" />
-              </header>
-            </Column>
-            <Column hAlign="Begin" width="8rem" importance="Low" popinDisplay="Inline">
-              <header>
-                <Text text="{i18n>common.clubRegistration}" />
-              </header>
-            </Column>
-          </columns>
-
-          <items>
-            <ColumnListItem
-              type="Navigation"
-              vAlign="{=${device>/system/phone}?'Top':'Inherit'}"
-              highlight="{parts:[{path:'entries>race'},{path:'entries>'}],formatter:'.formatter.raceEntryHighlight'}"
-            >
-              <!-- CustomData writes data-cancelled="true/false" as a DOM attribute on the row element.
-                   The CSS rule [data-cancelled="true"] .sapMText then applies strikethrough to all Text cells.
-                   (The class attribute is not a ManagedObject property so it cannot be bound reactively.) -->
-              <customData>
-                <core:CustomData
-                  key="cancelled"
-                  value="{=${entries>cancelled}||${entries>race/cancelled}?'true':'false'}"
-                  writeToDom="true"
-                />
-              </customData>
-              <cells>
-                <Text text="{path:'entries>race',formatter:'.formatter.nrRaceLabel'}" />
-
-                <VBox>
-                  <Text
-                    text="{parts:[{path:'entries>race/groupMode'},{path:'entries>'}],formatter:'.formatter.bibBoatLabel'}"
-                    class="bold"
+        <control:DynamicPageContent renderType="Bare" width="100%">
+          <PullToRefresh visible="{device>/system/phone}" refresh=".onPullToRefresh" />
+          <Table
+            id="clubEntriesTable"
+            autoPopinMode="true"
+            popinChanged=".onTablePopinChanged($event, 'clubEntriesTable')"
+            hiddenInPopin="{= %{tableSettings>/clubEntriesTable} === 'hide' ? ['Low'] : [] }"
+            items="{path:'entries>/'}"
+            growing="true"
+            growingThreshold="50"
+            growingScrollToLoad="true"
+            sticky="ColumnHeaders,HeaderToolbar"
+            class="sapUiNoContentPadding"
+            mode="SingleSelectMaster"
+            itemPress=".onSelectionChange"
+          >
+            <headerToolbar>
+              <OverflowToolbar>
+                <content>
+                  <SearchField
+                    width="12rem"
+                    liveChange=".onSearchFieldLiveChange"
+                    showSearchButton="false"
+                    placeholder="{i18n>search.athletes}"
                   />
-                  <Text text="{path:'entries>crew',formatter:'.formatter.crewLabel'}" />
-                </VBox>
+                  <ToolbarSpacer />
+                  <ToggleButton
+                    text="{= %{device>/system/phone} ? '' : %{tableSettings>/clubEntriesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
+                    icon="{= %{tableSettings>/clubEntriesTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
+                    tooltip="{= %{tableSettings>/clubEntriesTable} === 'show' ? ${i18n>common.hideDetailsTooltip} : ${i18n>common.showDetailsTooltip} }"
+                    type="Transparent"
+                    visible="{= %{tableSettings>/required/clubEntriesTable} === true }"
+                    pressed="{= %{tableSettings>/clubEntriesTable} === 'show' }"
+                    press=".onTableDetailsPress($event, 'clubEntriesTable')"
+                  />
+                  <Button
+                    tooltip="{i18n>common.refresh}"
+                    text="{=!${device>/system/phone}?${i18n>common.refresh}:''}"
+                    icon="sap-icon://refresh"
+                    press=".onRefreshButtonPress"
+                  />
+                </content>
+              </OverflowToolbar>
+            </headerToolbar>
 
-                <Text
-                  text="{path:'entries>race/dateTime',formatter:'.formatter.dayTimeIsoLabel'} ({entries>race/heatsCount})"
-                />
+            <columns>
+              <Column hAlign="Begin" width="6rem" importance="High" popinDisplay="Inline">
+                <header>
+                  <Text text="{i18n>common.race}" />
+                </header>
+              </Column>
+              <Column hAlign="Begin" width="14rem" importance="High" popinDisplay="Inline">
+                <header>
+                  <Text text="{i18n>common.bib} / {i18n>common.boat}" />
+                </header>
+              </Column>
+              <Column hAlign="Begin" width="4rem" importance="Medium" popinDisplay="Inline">
+                <header>
+                  <Text text="{i18n>common.heats}" />
+                </header>
+              </Column>
+              <Column hAlign="Begin" width="8rem" importance="Low" popinDisplay="Inline">
+                <header>
+                  <Text text="{i18n>common.clubRegistration}" />
+                </header>
+              </Column>
+            </columns>
 
-                <HBox alignItems="Center">
-                  <items>
-                    <Image
-                      src="{entries>club/flagUrl}"
-                      width="25px"
-                      height="25px"
-                      class="clubFlag sapUiTinyMarginEnd"
+            <items>
+              <ColumnListItem
+                type="Navigation"
+                vAlign="{=${device>/system/phone}?'Top':'Inherit'}"
+                highlight="{parts:[{path:'entries>race'},{path:'entries>'}],formatter:'.formatter.raceEntryHighlight'}"
+              >
+                <!-- CustomData writes data-cancelled="true/false" as a DOM attribute on the row element.
+                     The CSS rule [data-cancelled="true"] .sapMText then applies strikethrough to all Text cells.
+                     (The class attribute is not a ManagedObject property so it cannot be bound reactively.) -->
+                <customData>
+                  <core:CustomData
+                    key="cancelled"
+                    value="{=${entries>cancelled}||${entries>race/cancelled}?'true':'false'}"
+                    writeToDom="true"
+                  />
+                </customData>
+                <cells>
+                  <Text text="{path:'entries>race',formatter:'.formatter.nrRaceLabel'}" />
+
+                  <VBox>
+                    <Text
+                      text="{parts:[{path:'entries>race/groupMode'},{path:'entries>'}],formatter:'.formatter.bibBoatLabel'}"
+                      class="bold"
                     />
-                    <Text text="{entries>club/shortName}" />
-                  </items>
-                </HBox>
-              </cells>
-            </ColumnListItem>
-          </items>
-        </Table>
+                    <Text text="{path:'entries>crew',formatter:'.formatter.crewLabel'}" />
+                  </VBox>
+
+                  <Text
+                    text="{path:'entries>race/dateTime',formatter:'.formatter.dayTimeIsoLabel'} ({entries>race/heatsCount})"
+                  />
+
+                  <HBox alignItems="Center">
+                    <items>
+                      <Image
+                        src="{entries>club/flagUrl}"
+                        width="25px"
+                        height="25px"
+                        class="clubFlag sapUiTinyMarginEnd"
+                      />
+                      <Text text="{entries>club/shortName}" />
+                    </items>
+                  </HBox>
+                </cells>
+              </ColumnListItem>
+            </items>
+          </Table>
+        </control:DynamicPageContent>
 
       </f:content>
     </f:DynamicPage>

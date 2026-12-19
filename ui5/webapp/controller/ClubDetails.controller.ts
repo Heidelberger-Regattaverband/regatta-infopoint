@@ -1,5 +1,6 @@
 import { Button$PressEvent } from "sap/m/Button";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Table from "sap/m/Table";
 import { Route$PatternMatchedEvent } from "sap/ui/core/routing/Route";
@@ -86,6 +87,22 @@ export default class ClubDetailsController extends BaseController {
    */
   async onRefreshButtonPress(event: Button$PressEvent): Promise<void> {
     await super.refreshWithFeedback(
+      event.getSource(),
+      async () => {
+        const [entries, club] = await this.loadData();
+        return entries && club;
+      },
+      "Failed to refresh club details:"
+    );
+  }
+
+  /**
+   * Starts asynchronous club/entry reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
+    void super.refreshWithFeedback(
       event.getSource(),
       async () => {
         const [entries, club] = await this.loadData();

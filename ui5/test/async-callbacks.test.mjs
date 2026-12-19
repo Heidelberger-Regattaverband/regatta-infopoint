@@ -659,6 +659,127 @@ for (const [name, loader] of [...pullRefreshPages, ...pullRefreshDetails]) {
   });
 }
 
+for (const name of ["ClubDetails", "AthleteDetails"]) {
+  test(`${name} pull refresh waits for both models and resets after success, partial failure, or rejection`, async () => {
+    for (const outcome of [
+      [true, true],
+      [true, false],
+      [false, true],
+      [false, false],
+      new Error("Synthetic detail refresh failure")
+    ]) {
+      const controller = new (loadController(name))();
+      const control = new FakePullToRefresh();
+      let resolve, reject;
+      const pending = new Promise((done, fail) => {
+        resolve = done;
+        reject = fail;
+      });
+      let loads = 0;
+      controller.loadData = () => {
+        loads++;
+        return pending;
+      };
+      const beforeErrors = errors.length;
+      assert.equal(controller.onPullToRefresh({ getSource: () => control }), undefined);
+      assert.equal(loads, 1);
+      assert.equal(control.hidden, 0);
+      assert.deepEqual(controller.feedback, []);
+      if (outcome instanceof Error) reject(outcome);
+      else resolve(outcome);
+      await setImmediate();
+      assert.equal(control.hidden, 1);
+      assert.deepEqual(controller.feedback, [outcome instanceof Error ? false : outcome[0] && outcome[1]]);
+      assert.equal(errors.length - beforeErrors, outcome instanceof Error ? 1 : 0);
+    }
+  });
+}
+
+test("club details pull refresh reloads the current club and entries without changing search or navigation", async () => {
+  const controller = new (loadController("ClubDetails"))();
+  controller.onInit();
+  controller.clubId = "47";
+  controller.component.getActiveRegatta = async () => new JSONModel({ id: 7 });
+  const navigationModels = new Map([
+    [ModelNames.RaceNavigation, new JSONModel({ disabled: true, back: Routes.Clubs })],
+    [ModelNames.HeatNavigation, new JSONModel({ disabled: true, back: Routes.Clubs })]
+  ]);
+  const navigationData = [...navigationModels.values()].map((model) => model.getData());
+  controller.component.getModel = (name) => navigationModels.get(name);
+  const filterCalls = [];
+  controller.table = { getBinding: () => ({ filter: (filters) => filterCalls.push(filters) }) };
+  controller.onSearchFieldLiveChange(controlEvent({ newValue: "Ada" }));
+  const searchFilters = filterCalls[0];
+  const urls = [];
+  const entries = [{ id: 11, race: { id: 101 } }];
+  const club = { id: 47, longName: "Updated club" };
+  for (const [name, data] of [
+    ["entries", entries],
+    ["club", club]
+  ]) {
+    const model = controller.models.get(name);
+    model.loadData = async (url) => {
+      urls.push(url);
+      model.setData(data);
+    };
+  }
+  const control = new FakePullToRefresh();
+  controller.onPullToRefresh({ getSource: () => control });
+  await setImmediate();
+  assert.deepEqual(urls, ["/api/regattas/7/clubs/47/entries", "/api/regattas/7/clubs/47"]);
+  assert.equal(controller.models.get("entries").getData(), entries);
+  assert.equal(controller.models.get("club").getData(), club);
+  assert.equal(filterCalls.length, 1);
+  assert.equal(filterCalls[0], searchFilters);
+  assert.ok([...navigationModels.values()].every((model, index) => model.getData() === navigationData[index]));
+  assert.equal(controller.clubId, "47");
+  assert.equal(control.hidden, 1);
+  assert.deepEqual(controller.feedback, [true]);
+});
+
+test("athlete details pull refresh reloads the current athlete and entries without changing navigation state", async () => {
+  const controller = new (loadController("AthleteDetails"))();
+  controller.onInit();
+  controller.athleteId = "47";
+  controller.component.getActiveRegatta = async () => new JSONModel({ id: 7 });
+  const navigationModels = new Map([
+    [ModelNames.RaceNavigation, new JSONModel({ disabled: true, back: Routes.Athletes })],
+    [ModelNames.HeatNavigation, new JSONModel({ disabled: true, back: Routes.Athletes })]
+  ]);
+  const navigationData = [...navigationModels.values()].map((model) => model.getData());
+  controller.component.getModel = (name) => navigationModels.get(name);
+  const urls = [];
+  const entries = [{ id: 11, race: { id: 101 } }];
+  const athlete = { id: 47, firstName: "Ada", lastName: "Updated", year: 2000, club: { id: 7 } };
+  for (const [name, data] of [
+    ["entries", entries],
+    ["athlete", athlete]
+  ]) {
+    const model = controller.models.get(name);
+    model.loadData = async (url) => {
+      urls.push(url);
+      model.setData(data);
+    };
+  }
+  const control = new FakePullToRefresh();
+  controller.onPullToRefresh({ getSource: () => control });
+  await setImmediate();
+  assert.deepEqual(urls, ["/api/regattas/7/athletes/47/entries", "/api/regattas/7/athletes/47"]);
+  assert.equal(controller.models.get("entries").getData(), entries);
+  assert.equal(controller.models.get("athlete").getData(), athlete);
+  assert.ok([...navigationModels.values()].every((model, index) => model.getData() === navigationData[index]));
+  assert.equal(controller.athleteId, "47");
+  assert.equal(control.hidden, 1);
+  assert.deepEqual(controller.feedback, [true]);
+  const navigations = [];
+  controller.component.getRouter = () => ({ navTo: (route, params) => navigations.push({ route, params }) });
+  controller.onClubPress();
+  assert.deepEqual(
+    navigations.map(({ route, params }) => ({ route, params: { ...params } })),
+    [{ route: Routes.ClubDetails, params: { clubId: 7 } }]
+  );
+});
+
 test("pull refresh helper resets after synchronous loader throws and suppresses late failure feedback", async () => {
   const controller = new BaseController();
   const control = new FakePullToRefresh();
@@ -712,6 +833,28 @@ test("detail views put phone-only pull-to-refresh before their tables inside the
     }
   }
 });
+
+for (const [name, entity, handlers, sticky] of [
+  ["ClubDetails", "club", ["onCityPress", "onAthletesPress"], "ColumnHeaders,HeaderToolbar"],
+  ["AthleteDetails", "athlete", ["onClubPress"], "ColumnHeaders"]
+]) {
+  test(`${name} puts phone-only pull-to-refresh in its existing DynamicPage without another scroller`, () => {
+    const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
+    assert.match(source, /xmlns:control="de\.regatta_hd\.infoportal\.control"/);
+    assert.doesNotMatch(source, /<Page\b|<ScrollContainer\b/);
+    assert.match(
+      source,
+      new RegExp(
+        `<f:content>\\s*<control:DynamicPageContent renderType="Bare" width="100%">\\s*<PullToRefresh visible="\\{device>\\/system\\/phone\\}" refresh="\\.onPullToRefresh"\\s*\\/>\\s*<Table\\s+id="${entity}EntriesTable"`
+      )
+    );
+    for (const handler of ["onRefreshButtonPress", "onNavBack", "onSelectionChange", ...handlers]) {
+      assert.match(source, new RegExp(`(?:press|itemPress)="\\.${handler}"`));
+    }
+    if (entity === "club") assert.match(source, /liveChange="\.onSearchFieldLiveChange"/);
+    assert.ok(source.includes(`sticky="${sticky}"`));
+  });
+}
 
 test("dynamic-page content reuses its parent's scroll delegate without creating a nested scroller", () => {
   class FakeVBox {
