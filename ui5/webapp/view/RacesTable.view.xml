@@ -9,9 +9,12 @@
     <Page title="{i18n>common.offer}" class="sapUiNoContentPadding" showNavButton="true" navButtonPress=".onNavBack">
       <content>
 
+        <PullToRefresh visible="{device>/support/touch}" refresh=".onPullToRefresh" />
         <Table
           id="racesTable"
           autoPopinMode="true"
+          popinChanged=".onTablePopinChanged($event, 'racesTable')"
+          hiddenInPopin="{= %{tableSettings>/racesTable} === 'hide' ? ['Low'] : [] }"
           items="{races>/}"
           itemPress=".onItemPress"
           growing="true"
@@ -38,6 +41,15 @@
                   press=".onSortButtonPress"
                 />
                 <ToolbarSpacer />
+                <ToggleButton
+                  text="{= %{device>/system/phone} ? '' : %{tableSettings>/racesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
+                  icon="{= %{tableSettings>/racesTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
+                  tooltip="{= %{tableSettings>/racesTable} === 'show' ? ${i18n>common.hideDetailsTooltip} : ${i18n>common.showDetailsTooltip} }"
+                  type="Transparent"
+                  visible="{= %{tableSettings>/required/racesTable} === true }"
+                  pressed="{= %{tableSettings>/racesTable} === 'show' }"
+                  press=".onTableDetailsPress($event, 'racesTable')"
+                />
                 <Button
                   text="{=!${device>/system/phone}?${i18n>common.refresh}:''}"
                   tooltip="{i18n>common.refresh}"
@@ -75,43 +87,22 @@
                 <Text text="{i18n>common.race}" />
               </header>
             </Column>
-            <Column
-              id="raceDistance"
-              hAlign="Center"
-              width="6rem"
-              importance="Low"
-              popinDisplay="Inline"
-              visible="{=!${device>/system/phone}}"
-            >
+            <Column id="raceDistance" hAlign="Center" width="6rem" importance="Low" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.distance}" />
               </header>
             </Column>
-            <Column
-              id="raceEntries"
-              hAlign="Center"
-              width="7rem"
-              importance="Low"
-              popinDisplay="Inline"
-              visible="{=!${device>/system/phone}}"
-            >
+            <Column id="raceEntries" hAlign="Center" width="7rem" importance="Low" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.entries}" />
               </header>
             </Column>
-            <Column
-              id="raceSeeded"
-              hAlign="Center"
-              width="6rem"
-              importance="Low"
-              popinDisplay="Inline"
-              visible="{=!${device>/system/phone}}"
-            >
+            <Column id="raceSeeded" hAlign="Center" width="6rem" importance="Low" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.seeded}" />
               </header>
             </Column>
-            <Column id="raceState" hAlign="Center" width="5rem" importance="Low" popinDisplay="Inline">
+            <Column id="raceState" hAlign="Center" width="5rem" importance="Medium" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.state}" />
               </header>

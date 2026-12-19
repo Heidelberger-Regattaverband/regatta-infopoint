@@ -6,13 +6,12 @@ import NotificationList from "sap/m/NotificationList";
 import type { NotificationListBase$CloseEvent } from "sap/m/NotificationListBase";
 import NotificationListItem from "sap/m/NotificationListItem";
 import ResponsivePopover from "sap/m/ResponsivePopover";
-import Control from "sap/ui/core/Control";
 import Fragment from "sap/ui/core/Fragment";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import type { Regatta } from "../model/Types";
+import type { LoginCredentials } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /** Refresh cadence while the launchpad is visible. */
@@ -27,12 +26,12 @@ export default class LaunchpadController extends BaseController {
   readonly formatter: Formatter = Formatter;
   private readonly credentialsModel: JSONModel = new JSONModel({ username: "", password: "" });
   private readonly notificationsModel: JSONModel = new JSONModel([]);
-  private notificationsTimer?: number;
+  private notificationsTimer: number | undefined;
   private popover?: ResponsivePopover;
   private popoverPromise?: Promise<ResponsivePopover>;
 
   /** Registers models, checks session identity, and scopes notification polling to view visibility. */
-  onInit(): void {
+  override onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.getView()?.addEventDelegate({ onBeforeShow: this.onBeforeShow, onBeforeHide: this.onBeforeHide }, this);
     super.setViewModel(this.credentialsModel, "credentials");
@@ -60,31 +59,37 @@ export default class LaunchpadController extends BaseController {
   }
 
   /** Stops polling on destruction and retains any implemented base cleanup. */
-  onExit(): void {
+  override onExit(): void {
     this.onBeforeHide();
     super.onExit?.();
   }
 
+  /** Opens the club-scoring table. */
   onNavToScoring(): void {
     super.getRouter().navTo(Routes.Scoring, {}, false /* history */);
   }
 
+  /** Opens the regatta statistics view. */
   onNavToStatistics(): void {
     super.getRouter().navTo(Routes.Statistics, {}, false /* history */);
   }
 
+  /** Opens the live monitoring dashboard. */
   onNavToMonitoring(): void {
     super.getRouter().navTo(Routes.Monitoring, {}, false /* history */);
   }
 
+  /** Opens the active-regatta schedule. */
   onNavToSchedule(): void {
     super.getRouter().navTo(Routes.Schedule, {}, false /* history */);
   }
 
+  /** Opens the timekeeping view. */
   onNavToTimekeeping(): void {
     super.getRouter().navTo(Routes.Timekeeping, {}, false /* history */);
   }
 
+  /** Opens the club-conflict table. */
   onNavToProblems(): void {
     super.getRouter().navTo(Routes.Problems, {}, false /* history */);
   }
@@ -126,7 +131,7 @@ export default class LaunchpadController extends BaseController {
    */
   onNotificationClose(event: NotificationListBase$CloseEvent): void {
     const item = event.getSource() as NotificationListItem;
-    const notificationId: number = item.getCounter();
+    const notificationId = item.getCounter();
     (item.getParent() as NotificationList).removeItem(item);
     item.destroy();
 
@@ -146,7 +151,7 @@ export default class LaunchpadController extends BaseController {
    */
   private async loadNotifications(): Promise<void> {
     try {
-      const regatta: Regatta = await super.getActiveRegatta();
+      const regatta = await super.getActiveRegatta();
       await this.notificationsModel.loadData(`/api/regattas/${regatta.id}/visible_notifications`);
     } catch (err: unknown) {
       Log.error("Failed to load notifications", err as Error);
@@ -169,7 +174,7 @@ export default class LaunchpadController extends BaseController {
    * @param event - User-button press event whose source anchors the login popover when it opens.
    */
   onShowLoginPress(event: Button$PressEvent): void {
-    const eventSource: Control = event.getSource();
+    const eventSource = event.getSource();
 
     if (this.isAuthenticated()) {
       this.logout();
@@ -180,11 +185,14 @@ export default class LaunchpadController extends BaseController {
     } else {
       // check if fragment is already loaded or not
       // load fragment ...
-      this.popoverPromise ??= Fragment.load({
-        id: this.getView()?.getId(),
-        name: "de.regatta_hd.infoportal.view.LoginPopover",
-        controller: this
-      }).then((popover: any) => {
+      const view = this.getView();
+      this.popoverPromise ??= (
+        Fragment.load({
+          ...(view ? { id: view.getId() } : {}),
+          name: "de.regatta_hd.infoportal.view.LoginPopover",
+          controller: this
+        }) as Promise<ResponsivePopover>
+      ).then((popover) => {
         // ... and initialize
         super.getView()?.addDependent(popover);
         popover.addStyleClass(super.getContentDensityClass());
@@ -210,7 +218,7 @@ export default class LaunchpadController extends BaseController {
 
   /** Submits credentials, updates session identity on success, and clears the password model immediately. */
   private login(): void {
-    const credentials: any = this.credentialsModel.getData();
+    const credentials = this.credentialsModel.getData() as LoginCredentials;
 
     // see: https://api.jquery.com/jquery.ajax/
     $.ajax({
@@ -265,7 +273,7 @@ export default class LaunchpadController extends BaseController {
    * @param scope - Backend-provided authorization scope, or an empty string for an anonymous identity.
    */
   private updateIdentity(authenticated: boolean, name: string, scope: string): void {
-    const identityModel: JSONModel = super.getComponentJSONModel(ModelNames.Identity);
+    const identityModel = super.getComponentJSONModel(ModelNames.Identity);
     identityModel.setProperty("/authenticated", authenticated);
     identityModel.setProperty("/username", name);
     identityModel.setProperty("/scope", scope);
@@ -274,9 +282,9 @@ export default class LaunchpadController extends BaseController {
   /**
    * Reads the session flag used to choose between login and logout actions.
    *
-   * @returns The identity model's authentication flag; it may be unset if the model is unavailable.
+   * @returns Whether the stored authentication flag is truthy; missing or null flags yield false.
    */
   private isAuthenticated(): boolean {
-    return this.getViewJSONModel("identity")?.getProperty("/authenticated");
+    return Boolean(this.getViewJSONModel("identity")?.getProperty("/authenticated"));
   }
 }

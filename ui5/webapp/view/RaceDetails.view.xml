@@ -3,13 +3,20 @@
   controllerName="de.regatta_hd.infoportal.controller.RaceDetails"
   xmlns="sap.m"
   xmlns:f="sap.f"
+  xmlns:control="de.regatta_hd.infoportal.control"
   xmlns:mvc="sap.ui.core.mvc"
 >
   <mvc:content>
 
     <!-- see: https://sapui5.hana.ondemand.com/#/entity/sap.ui.core.ContainerPadding and
     https://sapui5.hana.ondemand.com/#/topic/c71f6df62dae47ca8284310a6f5fc80a -->
-    <Page title="{i18n>common.entries}" class="sapUiNoContentPadding" showNavButton="true" navButtonPress=".onNavBack">
+    <Page
+      title="{i18n>common.entries}"
+      class="sapUiNoContentPadding"
+      showNavButton="true"
+      navButtonPress=".onNavBack"
+      enableScrolling="false"
+    >
       <headerContent>
         <Button
           type="Transparent"
@@ -72,6 +79,15 @@
                 </VBox>
               </f:snappedHeading>
               <f:actions>
+                <ToggleButton
+                  text="{= %{device>/system/phone} ? '' : %{tableSettings>/raceEntriesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
+                  icon="{= %{tableSettings>/raceEntriesTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
+                  tooltip="{= %{tableSettings>/raceEntriesTable} === 'show' ? ${i18n>common.hideDetailsTooltip} : ${i18n>common.showDetailsTooltip} }"
+                  type="Transparent"
+                  visible="{= %{tableSettings>/required/raceEntriesTable} === true }"
+                  pressed="{= %{tableSettings>/raceEntriesTable} === 'show' }"
+                  press=".onTableDetailsPress($event, 'raceEntriesTable')"
+                />
                 <Button
                   tooltip="{i18n>common.refresh}"
                   icon="sap-icon://refresh"
@@ -110,95 +126,95 @@
           </f:header>
 
           <f:content>
-            <Table
-              headerText=""
-              autoPopinMode="true"
-              growing="true"
-              growingThreshold="50"
-              growingScrollToLoad="true"
-              items="{path:'raceEntries>/entries/',sorter:[{path:'result/rankSort',descending:false},{path:'bib',descending:false}]}"
-              sticky="HeaderToolbar,InfoToolbar,ColumnHeaders"
-              class="sapUiNoContentPadding"
-              itemPress=".onEntriesItemPress"
-            >
-              <columns>
-                <Column hAlign="Center" width="3rem" importance="High" popinDisplay="Inline">
-                  <header>
-                    <Text text="{i18n>common.bib}" />
-                  </header>
-                </Column>
-                <Column hAlign="Begin" width="14rem" importance="High" popinDisplay="Inline">
-                  <header>
-                    <Text text="{i18n>common.boat}" />
-                  </header>
-                </Column>
-                <Column
-                  hAlign="Begin"
-                  width="8rem"
-                  importance="Low"
-                  popinDisplay="Inline"
-                  visible="{=!${device>/system/phone}}"
-                >
-                  <header>
-                    <Text text="{i18n>common.clubRegistration}" />
-                  </header>
-                </Column>
-                <Column
-                  hAlign="Begin"
-                  width="8rem"
-                  importance="Low"
-                  popinDisplay="Inline"
-                  visible="{=${raceEntries>/heatsCount}>0}"
-                >
-                  <header>
-                    <Text text="{i18n>common.heat}" />
-                  </header>
-                </Column>
-              </columns>
+            <control:DynamicPageContent renderType="Bare" width="100%">
+              <PullToRefresh visible="{device>/support/touch}" refresh=".onPullToRefresh" />
+              <Table
+                id="raceEntriesTable"
+                headerText=""
+                autoPopinMode="true"
+                popinChanged=".onTablePopinChanged($event, 'raceEntriesTable')"
+                hiddenInPopin="{= %{tableSettings>/raceEntriesTable} === 'hide' ? ['Low'] : [] }"
+                growing="true"
+                growingThreshold="50"
+                growingScrollToLoad="true"
+                items="{path:'raceEntries>/entries/',sorter:[{path:'result/rankSort',descending:false},{path:'bib',descending:false}]}"
+                sticky="ColumnHeaders"
+                class="sapUiNoContentPadding"
+                itemPress=".onEntriesItemPress"
+              >
+                <columns>
+                  <Column hAlign="Center" width="3rem" importance="High" popinDisplay="Inline">
+                    <header>
+                      <Text text="{i18n>common.bib}" />
+                    </header>
+                  </Column>
+                  <Column hAlign="Begin" width="14rem" importance="High" popinDisplay="Inline">
+                    <header>
+                      <Text text="{i18n>common.boat}" />
+                    </header>
+                  </Column>
+                  <Column hAlign="Begin" width="8rem" importance="Low" popinDisplay="Inline">
+                    <header>
+                      <Text text="{i18n>common.clubRegistration}" />
+                    </header>
+                  </Column>
+                  <Column
+                    hAlign="Begin"
+                    width="8rem"
+                    importance="Medium"
+                    popinDisplay="Inline"
+                    visible="{=${raceEntries>/heatsCount}>0}"
+                  >
+                    <header>
+                      <Text text="{i18n>common.heat}" />
+                    </header>
+                  </Column>
+                </columns>
 
-              <items>
-                <ColumnListItem
-                  highlight="{parts:[{path:'race>/'},{path:'raceEntries>'}],formatter:'.formatter.raceEntryHighlight'}"
-                  vAlign="{=${device>/system/phone}?'Top':'Inherit'}"
-                  type="{=${raceEntries>/heatsCount}>0?'Navigation':'Inactive'}"
-                >
-                  <!-- CustomData writes data-cancelled="true/false" as a DOM attribute on the row element.
-                       The CSS rule [data-cancelled="true"] .sapMText then applies strikethrough to all Text cells.
-                       (The class attribute is not a ManagedObject property so it cannot be bound reactively.) -->
-                  <customData>
-                    <core:CustomData
-                      key="cancelled"
-                      value="{=${raceEntries>cancelled}?'true':'false'}"
-                      writeToDom="true"
-                    />
-                  </customData>
-                  <cells>
-                    <Text text="{raceEntries>bib}" />
+                <items>
+                  <ColumnListItem
+                    highlight="{parts:[{path:'race>/'},{path:'raceEntries>'}],formatter:'.formatter.raceEntryHighlight'}"
+                    vAlign="{=${device>/system/phone}?'Top':'Inherit'}"
+                    type="{=${raceEntries>/heatsCount}>0?'Navigation':'Inactive'}"
+                  >
+                    <!-- CustomData writes data-cancelled="true/false" as a DOM attribute on the row element.
+                         The CSS rule [data-cancelled="true"] .sapMText then applies strikethrough to all Text cells.
+                         (The class attribute is not a ManagedObject property so it cannot be bound reactively.) -->
+                    <customData>
+                      <core:CustomData
+                        key="cancelled"
+                        value="{=${raceEntries>cancelled}?'true':'false'}"
+                        writeToDom="true"
+                      />
+                    </customData>
+                    <cells>
+                      <Text text="{raceEntries>bib}" />
 
-                    <VBox>
+                      <VBox>
+                        <Text
+                          text="{parts:[{path:'race>/groupMode'},{path:'raceEntries>'}],formatter:'.formatter.boatLabel'}"
+                          class="bold"
+                        />
+                        <Text text="{path:'raceEntries>crew',formatter: '.formatter.crewLabel'}" />
+                      </VBox>
+
+                      <HBox alignItems="Center">
+                        <Image
+                          src="{raceEntries>club/flagUrl}"
+                          width="25px"
+                          height="25px"
+                          class="clubFlag sapUiTinyMarginEnd"
+                        />
+                        <Text text="{raceEntries>club/shortName}" />
+                      </HBox>
                       <Text
-                        text="{parts:[{path:'race>/groupMode'},{path:'raceEntries>'}],formatter:'.formatter.boatLabel'}"
-                        class="bold"
+                        text="{parts:[{path:'race>/'},{path:'raceEntries>heats'}],formatter:'.formatter.heatsLabel'}"
                       />
-                      <Text text="{path:'raceEntries>crew',formatter: '.formatter.crewLabel'}" />
-                    </VBox>
-
-                    <HBox alignItems="Center">
-                      <Image
-                        src="{raceEntries>club/flagUrl}"
-                        width="25px"
-                        height="25px"
-                        class="clubFlag sapUiTinyMarginEnd"
-                      />
-                      <Text text="{raceEntries>club/shortName}" />
-                    </HBox>
-                    <Text
-                      text="{parts:[{path:'race>/'},{path:'raceEntries>heats'}],formatter:'.formatter.heatsLabel'}"
-                    />
-                  </cells>
-                </ColumnListItem>
-              </items>
-            </Table>
+                    </cells>
+                  </ColumnListItem>
+                </items>
+              </Table>
+            </control:DynamicPageContent>
 
           </f:content>
         </f:DynamicPage>

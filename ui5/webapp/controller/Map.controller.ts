@@ -1,13 +1,10 @@
 import {
-  Circle,
   FitBoundsOptions,
-  LatLng,
   LatLngBounds,
   LayerGroup,
   Map as LeafletMap,
   MapOptions,
   Marker,
-  TileLayer,
   circle,
   control,
   icon,
@@ -25,7 +22,7 @@ import { HTML$AfterRenderingEvent } from "sap/ui/core/HTML";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { Routes } from "../model/Routes";
-import type { Regatta } from "../model/Types";
+import type { MapClub } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /**
@@ -37,24 +34,24 @@ export default class MapController extends BaseController {
   private readonly participatingClubsModel: JSONModel = new JSONModel([]);
   private readonly boundsOpts: FitBoundsOptions = { paddingTopLeft: [0, 0], paddingBottomRight: [0, 0] };
   private readonly clubMarkers: Map<number, Marker> = new Map();
-  private map?: LeafletMap;
-  private clubsLayer?: LayerGroup;
-  private selectedClubId?: number;
+  private map: LeafletMap | undefined;
+  private clubsLayer: LayerGroup | undefined;
+  private selectedClubId: number | undefined;
   private clubBounds?: LatLngBounds;
   private regattaBounds?: LatLngBounds;
-  private centerClubsButton?: MenuItem;
-  private centerRegattaButton?: MenuItem;
+  private centerClubsButton: MenuItem | undefined;
+  private centerRegattaButton: MenuItem | undefined;
 
   /** Registers route-driven club loading; the rendered HTML container initializes the static map independently. */
-  onInit(): void {
+  override onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.getView()?.addEventDelegate({ onAfterShow: this.onAfterShow }, this);
 
     super.getRouter()?.getRoute(Routes.Map)?.attachMatched(this.onRouteMatched, this);
     super.getRouter()?.getRoute(Routes.MapClub)?.attachMatched(this.onRouteMatched, this);
 
-    this.centerClubsButton = this.byId("centerClubsButton") as MenuItem;
-    this.centerRegattaButton = this.byId("centerRegattaButton") as MenuItem;
+    this.centerClubsButton = this.byId("centerClubsButton") as MenuItem | undefined;
+    this.centerRegattaButton = this.byId("centerRegattaButton") as MenuItem | undefined;
   }
 
   /**
@@ -63,7 +60,7 @@ export default class MapController extends BaseController {
    * @param event - Match for the general map or club-map route; `clubId` is optional.
    */
   private onRouteMatched(event: Route$MatchedEvent): void {
-    const args = event.getParameter("arguments") as { clubId?: string } | undefined;
+    const args = event.getParameters().arguments as { clubId?: string } | undefined;
     const clubId = args?.clubId === undefined ? undefined : Number(args.clubId);
     this.selectedClubId = Number.isInteger(clubId) ? clubId : undefined;
     this.updateMapViewport();
@@ -94,7 +91,7 @@ export default class MapController extends BaseController {
   }
 
   /** Unsubscribes route handlers and releases Leaflet's DOM/window listeners on view destruction. */
-  onExit(): void {
+  override onExit(): void {
     for (const route of [Routes.Map, Routes.MapClub]) {
       super.getRouter()?.getRoute(route)?.detachMatched(this.onRouteMatched, this);
     }
@@ -105,6 +102,7 @@ export default class MapController extends BaseController {
     super.onExit?.();
   }
 
+  /** Uses browser history to return, falling back to the launchpad. */
   onNavBack(): void {
     super.navBack(Routes.StartPage);
   }
@@ -131,6 +129,7 @@ export default class MapController extends BaseController {
     }
   }
 
+  /** Fits the fixed regatta-location bounds when valid bounds and an initialized map are available. */
   private centerRegattaMap(): void {
     if (this.regattaBounds?.isValid()) {
       this.map?.fitBounds(this.regattaBounds, this.boundsOpts);
@@ -145,7 +144,7 @@ export default class MapController extends BaseController {
    */
   private async loadModel(): Promise<boolean> {
     const view = super.getView();
-    const regatta: Regatta = await super.getActiveRegatta();
+    const regatta = await super.getActiveRegatta();
     if (view?.isDestroyed() !== false) {
       return false;
     }
@@ -169,19 +168,19 @@ export default class MapController extends BaseController {
       this.map = undefined;
     }
     if (!this.map) {
-      const layerOsm: TileLayer = tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      const layerOsm = tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19,
         attribution: '&copy; <a href="http://www.openstreetmap.org/copyright">OpenStreetMap</a>'
       });
-      const layerOsmHOT: TileLayer = tileLayer("https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png", {
+      const layerOsmHOT = tileLayer("https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png", {
         maxZoom: 19,
         attribution:
           "© OpenStreetMap contributors, Tiles style by Humanitarian OpenStreetMap Team hosted by OpenStreetMap France"
       });
 
-      const regattaLayer: [LayerGroup, LatLngBounds] = this.getRegattaLayerGroup();
+      const regattaLayer = this.getRegattaLayerGroup();
       this.regattaBounds = regattaLayer[1];
-      const clubsLayer: [LayerGroup, LatLngBounds] = this.getClubsLayerGroup();
+      const clubsLayer = this.getClubsLayerGroup();
       this.clubsLayer = clubsLayer[0];
       this.clubBounds = clubsLayer[1];
 
@@ -245,7 +244,7 @@ export default class MapController extends BaseController {
    * @returns A Leaflet layer group containing the radius circle.
    */
   private getCircleLayerGroup(): LayerGroup {
-    const circle250: Circle = circle(latLng(49.41315519733915, 8.691352456928998), { radius: 250000 });
+    const circle250 = circle(latLng(49.41315519733915, 8.691352456928998), { radius: 250000 });
     return layerGroup([circle250]);
   }
 
@@ -255,22 +254,18 @@ export default class MapController extends BaseController {
    * @returns The marker layer and its viewport bounds, in that order.
    */
   private getRegattaLayerGroup(): [LayerGroup, LatLngBounds] {
-    const pos1: LatLng = latLng(49.41294441086431, 8.690510474742936);
-    const posOffice: LatLng = latLng(49.41315519733915, 8.691352456928998);
-    const posFinsih: LatLng = latLng(49.41160717484899, 8.678471999709972);
-    const posStart1000m: LatLng = latLng(49.41216728849354, 8.692195935777665);
-    const posStart1500m: LatLng = latLng(49.41322332864892, 8.700159951566343);
-    const mark1: Marker = marker(pos1).bindPopup(popup().setContent(super.i18n("map.boatArea")));
-    const markOffice: Marker = marker(posOffice).bindPopup(popup().setContent(super.i18n("map.regattaOffice")));
-    const markFinish: Marker = marker(posFinsih).bindPopup(popup().setContent(super.i18n("common.finish")));
-    const markStart1000m: Marker = marker(posStart1000m).bindPopup(
-      popup().setContent(`${super.i18n("common.start")} 1000m`)
-    );
-    const markStart1500m: Marker = marker(posStart1500m).bindPopup(
-      popup().setContent(`${super.i18n("common.start")} 1500m`)
-    );
-    const layer: LayerGroup = layerGroup([mark1, markOffice, markFinish, markStart1000m, markStart1500m]);
-    const bounds: LatLngBounds = latLngBounds([
+    const pos1 = latLng(49.41294441086431, 8.690510474742936);
+    const posOffice = latLng(49.41315519733915, 8.691352456928998);
+    const posFinsih = latLng(49.41160717484899, 8.678471999709972);
+    const posStart1000m = latLng(49.41216728849354, 8.692195935777665);
+    const posStart1500m = latLng(49.41322332864892, 8.700159951566343);
+    const mark1 = marker(pos1).bindPopup(popup().setContent(super.i18n("map.boatArea")));
+    const markOffice = marker(posOffice).bindPopup(popup().setContent(super.i18n("map.regattaOffice")));
+    const markFinish = marker(posFinsih).bindPopup(popup().setContent(super.i18n("common.finish")));
+    const markStart1000m = marker(posStart1000m).bindPopup(popup().setContent(`${super.i18n("common.start")} 1000m`));
+    const markStart1500m = marker(posStart1500m).bindPopup(popup().setContent(`${super.i18n("common.start")} 1500m`));
+    const layer = layerGroup([mark1, markOffice, markFinish, markStart1000m, markStart1500m]);
+    const bounds = latLngBounds([
       mark1.getLatLng(),
       markOffice.getLatLng(),
       markFinish.getLatLng(),
@@ -289,8 +284,8 @@ export default class MapController extends BaseController {
     const marks: Marker[] = [];
     this.clubMarkers.clear();
     const data: unknown = this.participatingClubsModel.getData();
-    const clubs = Array.isArray(data) ? data : [];
-    clubs.forEach((club: any) => {
+    const clubs = Array.isArray(data) ? (data as (MapClub | null)[]) : [];
+    clubs.forEach((club) => {
       const latitude = this.parseCoordinate(club?.latitude);
       const longitude = this.parseCoordinate(club?.longitude);
       if (
@@ -301,8 +296,8 @@ export default class MapController extends BaseController {
         Math.abs(latitude) <= 90 &&
         Math.abs(longitude) <= 180
       ) {
-        const pos: LatLng = latLng(latitude, longitude);
-        const mark: Marker = marker(pos).bindPopup(popup().setContent(this.buildClubPopup(club)));
+        const pos = latLng(latitude, longitude);
+        const mark = marker(pos).bindPopup(popup().setContent(this.buildClubPopup(club)));
         if (club.flagUrl) {
           const iconClub = icon({
             iconUrl: club.flagUrl,
@@ -342,7 +337,7 @@ export default class MapController extends BaseController {
    * @returns An anchor element linking to club details, with name and city separated by a line break.
    */
   private buildClubPopup(club: { id: number | string; longName?: string; city?: string }): HTMLElement {
-    const link: HTMLAnchorElement = document.createElement("a");
+    const link = document.createElement("a");
     // The id is interpolated as a string but only into a hash-route, so it
     // cannot break out of the `href` attribute; still, force a numeric/string
     // representation rather than rich content.

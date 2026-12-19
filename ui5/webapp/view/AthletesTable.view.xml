@@ -9,9 +9,12 @@
     <Page title="{i18n>common.athletes}" class="sapUiNoContentPadding" showNavButton="true" navButtonPress=".onNavBack">
       <content>
 
+        <PullToRefresh visible="{device>/support/touch}" refresh=".onPullToRefresh" />
         <Table
           id="athletesTable"
           autoPopinMode="true"
+          popinChanged=".onTablePopinChanged($event, 'athletesTable')"
+          hiddenInPopin="{= %{tableSettings>/athletesTable} === 'hide' ? ['Low'] : [] }"
           items="{athletes>/}"
           growing="true"
           growingScrollToLoad="true"
@@ -47,6 +50,15 @@
                   press=".onSortButtonPress"
                 />
                 <ToolbarSpacer />
+                <ToggleButton
+                  text="{= %{device>/system/phone} ? '' : %{tableSettings>/athletesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
+                  icon="{= %{tableSettings>/athletesTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
+                  tooltip="{= %{tableSettings>/athletesTable} === 'show' ? ${i18n>common.hideDetailsTooltip} : ${i18n>common.showDetailsTooltip} }"
+                  type="Transparent"
+                  visible="{= %{tableSettings>/required/athletesTable} === true }"
+                  pressed="{= %{tableSettings>/athletesTable} === 'show' }"
+                  press=".onTableDetailsPress($event, 'athletesTable')"
+                />
                 <Button
                   text="{=!${device>/system/phone}?${i18n>common.refresh}:''}"
                   tooltip="{i18n>common.refresh}"
@@ -72,43 +84,22 @@
                 <Text text="{i18n>common.firstName}" wrapping="false" />
               </header>
             </Column>
-            <Column
-              id="athleteGenderCol"
-              hAlign="Center"
-              width="4rem"
-              importance="Low"
-              popinDisplay="Inline"
-              visible="{=!${device>/system/phone}}"
-            >
+            <Column id="athleteGenderCol" hAlign="Center" width="4rem" importance="Low" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.gender}" wrapping="false" />
               </header>
             </Column>
-            <Column
-              id="athleteYearOfBirthCol"
-              hAlign="Center"
-              width="4rem"
-              importance="Low"
-              popinDisplay="Inline"
-              visible="{=!${device>/system/phone}}"
-            >
+            <Column id="athleteYearOfBirthCol" hAlign="Center" width="4rem" importance="Low" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.yearOfBirth}" wrapping="false" />
               </header>
             </Column>
-            <Column
-              id="athleteEntriesCountCol"
-              hAlign="Center"
-              width="4rem"
-              importance="Low"
-              popinDisplay="Inline"
-              visible="{=!${device>/system/phone}}"
-            >
+            <Column id="athleteEntriesCountCol" hAlign="Center" width="4rem" importance="Low" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.entries}" wrapping="false" />
               </header>
             </Column>
-            <Column id="athleteClubCol" hAlign="Begin" width="10rem" importance="Low" popinDisplay="Inline">
+            <Column id="athleteClubCol" hAlign="Begin" width="10rem" importance="Medium" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.club}" wrapping="false" />
               </header>

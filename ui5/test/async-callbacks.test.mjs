@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { ESLint } from "eslint";
 import ts from "typescript";
 
 // Exercise current TS controller code in memory, with no browser, build output,
@@ -120,6 +121,19 @@ class JSONModel {
   getData() {
     return this.data;
   }
+  getProperty(path) {
+    return path
+      .split("/")
+      .filter(Boolean)
+      .reduce((value, key) => value?.[key], this.data);
+  }
+  setProperty(path, value) {
+    const keys = path.split("/").filter(Boolean);
+    const key = keys.pop();
+    const parent = keys.reduce((current, name) => current[name], this.data);
+    parent[key] = value;
+    return true;
+  }
   setData(data) {
     this.data = data;
   }
@@ -166,6 +180,12 @@ const removeBrowserListener = (type, callback, capture = false) => {
 
 const popupState = { dialog: false, popover: false, toast: false };
 class FakeControl {}
+class FakePullToRefresh {
+  hidden = 0;
+  hide() {
+    this.hidden++;
+  }
+}
 class FakePopup {}
 const confirmations = [];
 const fakeMessageBox = {
@@ -380,6 +400,15 @@ class Controller {
   }
 }
 
+// UI5 events support both accessors; fixtures must not depend on which one a handler uses.
+function controlEvent(parameters, source) {
+  return {
+    getSource: () => source,
+    getParameter: (name) => parameters[name],
+    getParameters: () => parameters
+  };
+}
+
 function loadController(name) {
   if (modules.has(name)) return modules.get(name);
   const filename = new URL(`../webapp/controller/${name}.controller.ts`, import.meta.url);
@@ -400,6 +429,7 @@ function loadController(name) {
         }
       };
     if (id === "sap/ui/core/Control") return FakeControl;
+    if (id === "sap/m/PullToRefresh") return FakePullToRefresh;
     if (id === "sap/m/GroupHeaderListItem" || id === "sap/m/Dialog") return class {};
     if (id === "sap/m/ViewSettingsFilterItem" || id === "sap/m/ViewSettingsItem") return FakeViewSettingsItem;
     if (id === "sap/ui/model/Filter") return FakeFilter;
@@ -584,6 +614,391 @@ test("refresh helper handles synchronous loader throws and suppresses late rejec
   assert.equal(errors.length, beforeErrors + 1);
 });
 
+const pullRefreshPages = [
+  ["RacesTable", "loadRacesModel"],
+  ["HeatsTable", "loadHeatsModel"],
+  ["AthletesTable", "loadModel"],
+  ["ClubsTable", "loadModel"],
+  ["ScheduleTable", "loadScheduleModel"],
+  ["ScoringTable", "loadScoringModel"],
+  ["Statistics", "loadStatistics"],
+  ["Problems", "loadProblems"]
+];
+
+const pullRefreshDetails = [
+  ["RaceDetails", "loadRaceModel"],
+  ["HeatDetails", "loadHeatModel"]
+];
+
+for (const [name, loader] of [...pullRefreshPages, ...pullRefreshDetails]) {
+  test(`${name} pull-to-refresh reloads once and resets after success, failure, or rejection`, async () => {
+    for (const outcome of [true, false, new Error("Synthetic pull refresh failure")]) {
+      const controller = new (loadController(name))();
+      const control = new FakePullToRefresh();
+      let resolve, reject;
+      const pending = new Promise((done, fail) => {
+        resolve = done;
+        reject = fail;
+      });
+      let loads = 0;
+      controller[loader] = () => {
+        loads++;
+        return pending;
+      };
+      const beforeErrors = errors.length;
+      assert.equal(controller.onPullToRefresh({ getSource: () => control }), undefined);
+      assert.equal(loads, 1);
+      assert.equal(control.hidden, 0, "indicator stays active while loading");
+      assert.deepEqual(controller.feedback, []);
+      if (outcome instanceof Error) reject(outcome);
+      else resolve(outcome);
+      await setImmediate();
+      assert.equal(control.hidden, 1);
+      assert.deepEqual(controller.feedback, [outcome instanceof Error ? false : outcome]);
+      assert.equal(errors.length - beforeErrors, outcome instanceof Error ? 1 : 0);
+    }
+  });
+}
+
+for (const name of ["ClubDetails", "AthleteDetails"]) {
+  test(`${name} pull refresh waits for both models and resets after success, partial failure, or rejection`, async () => {
+    for (const outcome of [
+      [true, true],
+      [true, false],
+      [false, true],
+      [false, false],
+      new Error("Synthetic detail refresh failure")
+    ]) {
+      const controller = new (loadController(name))();
+      const control = new FakePullToRefresh();
+      let resolve, reject;
+      const pending = new Promise((done, fail) => {
+        resolve = done;
+        reject = fail;
+      });
+      let loads = 0;
+      controller.loadData = () => {
+        loads++;
+        return pending;
+      };
+      const beforeErrors = errors.length;
+      assert.equal(controller.onPullToRefresh({ getSource: () => control }), undefined);
+      assert.equal(loads, 1);
+      assert.equal(control.hidden, 0);
+      assert.deepEqual(controller.feedback, []);
+      if (outcome instanceof Error) reject(outcome);
+      else resolve(outcome);
+      await setImmediate();
+      assert.equal(control.hidden, 1);
+      assert.deepEqual(controller.feedback, [outcome instanceof Error ? false : outcome[0] && outcome[1]]);
+      assert.equal(errors.length - beforeErrors, outcome instanceof Error ? 1 : 0);
+    }
+  });
+}
+
+test("club details pull refresh reloads the current club and entries without changing search or navigation", async () => {
+  const controller = new (loadController("ClubDetails"))();
+  controller.onInit();
+  controller.clubId = "47";
+  controller.component.getActiveRegatta = async () => new JSONModel({ id: 7 });
+  const navigationModels = new Map([
+    [ModelNames.RaceNavigation, new JSONModel({ disabled: true, back: Routes.Clubs })],
+    [ModelNames.HeatNavigation, new JSONModel({ disabled: true, back: Routes.Clubs })]
+  ]);
+  const navigationData = [...navigationModels.values()].map((model) => model.getData());
+  controller.component.getModel = (name) => navigationModels.get(name);
+  const filterCalls = [];
+  controller.table = { getBinding: () => ({ filter: (filters) => filterCalls.push(filters) }) };
+  controller.onSearchFieldLiveChange(controlEvent({ newValue: "Ada" }));
+  const searchFilters = filterCalls[0];
+  const urls = [];
+  const entries = [{ id: 11, race: { id: 101 } }];
+  const club = { id: 47, longName: "Updated club" };
+  for (const [name, data] of [
+    ["entries", entries],
+    ["club", club]
+  ]) {
+    const model = controller.models.get(name);
+    model.loadData = async (url) => {
+      urls.push(url);
+      model.setData(data);
+    };
+  }
+  const control = new FakePullToRefresh();
+  controller.onPullToRefresh({ getSource: () => control });
+  await setImmediate();
+  assert.deepEqual(urls, ["/api/regattas/7/clubs/47/entries", "/api/regattas/7/clubs/47"]);
+  assert.equal(controller.models.get("entries").getData(), entries);
+  assert.equal(controller.models.get("club").getData(), club);
+  assert.equal(filterCalls.length, 1);
+  assert.equal(filterCalls[0], searchFilters);
+  assert.ok([...navigationModels.values()].every((model, index) => model.getData() === navigationData[index]));
+  assert.equal(controller.clubId, "47");
+  assert.equal(control.hidden, 1);
+  assert.deepEqual(controller.feedback, [true]);
+});
+
+test("athlete details pull refresh reloads the current athlete and entries without changing navigation state", async () => {
+  const controller = new (loadController("AthleteDetails"))();
+  controller.onInit();
+  controller.athleteId = "47";
+  controller.component.getActiveRegatta = async () => new JSONModel({ id: 7 });
+  const navigationModels = new Map([
+    [ModelNames.RaceNavigation, new JSONModel({ disabled: true, back: Routes.Athletes })],
+    [ModelNames.HeatNavigation, new JSONModel({ disabled: true, back: Routes.Athletes })]
+  ]);
+  const navigationData = [...navigationModels.values()].map((model) => model.getData());
+  controller.component.getModel = (name) => navigationModels.get(name);
+  const urls = [];
+  const entries = [{ id: 11, race: { id: 101 } }];
+  const athlete = { id: 47, firstName: "Ada", lastName: "Updated", year: 2000, club: { id: 7 } };
+  for (const [name, data] of [
+    ["entries", entries],
+    ["athlete", athlete]
+  ]) {
+    const model = controller.models.get(name);
+    model.loadData = async (url) => {
+      urls.push(url);
+      model.setData(data);
+    };
+  }
+  const control = new FakePullToRefresh();
+  controller.onPullToRefresh({ getSource: () => control });
+  await setImmediate();
+  assert.deepEqual(urls, ["/api/regattas/7/athletes/47/entries", "/api/regattas/7/athletes/47"]);
+  assert.equal(controller.models.get("entries").getData(), entries);
+  assert.equal(controller.models.get("athlete").getData(), athlete);
+  assert.ok([...navigationModels.values()].every((model, index) => model.getData() === navigationData[index]));
+  assert.equal(controller.athleteId, "47");
+  assert.equal(control.hidden, 1);
+  assert.deepEqual(controller.feedback, [true]);
+  const navigations = [];
+  controller.component.getRouter = () => ({ navTo: (route, params) => navigations.push({ route, params }) });
+  controller.onClubPress();
+  assert.deepEqual(
+    navigations.map(({ route, params }) => ({ route, params: { ...params } })),
+    [{ route: Routes.ClubDetails, params: { clubId: 7 } }]
+  );
+});
+
+test("pull refresh helper resets after synchronous loader throws and suppresses late failure feedback", async () => {
+  const controller = new BaseController();
+  const control = new FakePullToRefresh();
+  await controller.refreshWithFeedback(
+    control,
+    () => {
+      throw new Error("Synchronous pull failure");
+    },
+    "Refresh:"
+  );
+  assert.equal(control.hidden, 1);
+  assert.deepEqual(controller.feedback, [false]);
+  controller.view.isDestroyed = () => true;
+  await controller.refreshWithFeedback(control, () => Promise.reject(new Error("Late pull failure")), "Refresh:");
+  assert.equal(control.hidden, 2);
+  assert.deepEqual(controller.feedback, [false]);
+});
+
+test("main table pages put touch-enabled pull-to-refresh first in the page's scrolling content", () => {
+  for (const [name] of [...pullRefreshPages, ["Notifications"]]) {
+    const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
+    assert.match(
+      source,
+      /<content>\s*<PullToRefresh visible="\{device>\/support\/touch\}" refresh="\.onPullToRefresh"\s*\/>/,
+      name
+    );
+    assert.doesNotMatch(source, /enableScrolling="false"|<ScrollContainer/, name);
+    const tableSource =
+      name === "HeatsTable"
+        ? readFileSync(new URL("../webapp/view/HeatsTable.fragment.xml", import.meta.url), "utf8")
+        : source;
+    assert.match(tableSource, /press="\.(?:onRefreshButtonPress|onRefresh)"/, `${name} retains the refresh button`);
+  }
+});
+
+test("detail views put touch-enabled pull-to-refresh before their tables inside the DynamicPage's scrolling content", () => {
+  for (const [name] of pullRefreshDetails) {
+    const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
+    const pageTag = source.match(/<Page\b(?:[^>"']|"[^"]*"|'[^']*')*>/)?.[0];
+    assert.ok(pageTag);
+    assert.match(pageTag, /enableScrolling="false"/);
+    assert.doesNotMatch(source, /<ScrollContainer/);
+    assert.match(source, /xmlns:control="de\.regatta_hd\.infoportal\.control"/);
+    assert.match(
+      source,
+      /<f:content>\s*<control:DynamicPageContent renderType="Bare" width="100%">\s*<PullToRefresh visible="\{device>\/support\/touch\}" refresh="\.onPullToRefresh"\s*\/>\s*<Table/
+    );
+    assert.match(source, /press="\.onRefreshButtonPress"/, `${name} retains the refresh button`);
+    for (const handler of ["onFirstPress", "onPreviousPress", "onNextPress", "onLastPress", "onNavBack"]) {
+      assert.match(source, new RegExp(`(?:press|navButtonPress)="\\.${handler}"`));
+    }
+  }
+});
+
+for (const [name, entity, handlers, sticky] of [
+  ["ClubDetails", "club", ["onCityPress", "onAthletesPress"], "ColumnHeaders,HeaderToolbar"],
+  ["AthleteDetails", "athlete", ["onClubPress"], "ColumnHeaders,HeaderToolbar"]
+]) {
+  test(`${name} puts touch-enabled pull-to-refresh in its existing DynamicPage without another scroller`, () => {
+    const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
+    assert.match(source, /xmlns:control="de\.regatta_hd\.infoportal\.control"/);
+    assert.doesNotMatch(source, /<Page\b|<ScrollContainer\b/);
+    assert.match(
+      source,
+      new RegExp(
+        `<f:content>\\s*<control:DynamicPageContent renderType="Bare" width="100%">\\s*<PullToRefresh visible="\\{device>\\/support\\/touch\\}" refresh="\\.onPullToRefresh"\\s*\\/>\\s*<Table\\s+id="${entity}EntriesTable"`
+      )
+    );
+    for (const handler of ["onRefreshButtonPress", "onNavBack", "onSelectionChange", ...handlers]) {
+      assert.match(source, new RegExp(`(?:press|itemPress)="\\.${handler}"`));
+    }
+    if (entity === "club") assert.match(source, /liveChange="\.onSearchFieldLiveChange"/);
+    assert.ok(source.includes(`sticky="${sticky}"`));
+  });
+
+  test(`${name} keeps table actions together in a right-aligned sticky toolbar, separate from navigation`, () => {
+    const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
+    const title = source.match(/<f:DynamicPageTitle>([\s\S]*?)<\/f:DynamicPageTitle>/)?.[1];
+    const table = source.match(/<Table\b[\s\S]*?<\/Table>/)?.[0];
+    const toolbar = table?.match(/<headerToolbar>([\s\S]*?)<\/headerToolbar>/)?.[1];
+    assert.ok(title);
+    assert.ok(toolbar);
+    assert.doesNotMatch(title, /onRefreshButtonPress|onTableDetailsPress/);
+    assert.match(title, /<f:navigationActions>[\s\S]*?press="\.onNavBack"[\s\S]*?<\/f:navigationActions>/);
+    assert.match(table, /sticky="ColumnHeaders,HeaderToolbar"/);
+    assert.match(toolbar, /<OverflowToolbar>/);
+    const spacer = toolbar.indexOf("<ToolbarSpacer");
+    const toggle = toolbar.indexOf("<ToggleButton");
+    const refresh = toolbar.indexOf('press=".onRefreshButtonPress"');
+    assert.ok(spacer >= 0 && spacer < toggle && toggle < refresh, "spacer, details toggle, then refresh");
+    assert.ok(toolbar.includes(`press=".onTableDetailsPress($event, '${entity}EntriesTable')"`));
+    assert.equal([...source.matchAll(/press="\.onRefreshButtonPress"/g)].length, 1);
+    assert.equal([...source.matchAll(/press="\.onTableDetailsPress\(/g)].length, 1);
+  });
+}
+
+test("dynamic-page content reuses its parent's scroll delegate without creating a nested scroller", () => {
+  class FakeVBox {
+    getParent() {
+      return this.parent;
+    }
+  }
+  const module = { exports: {} };
+  const source = readFileSync(new URL("../webapp/control/DynamicPageContent.ts", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }
+  });
+  vm.runInNewContext(outputText, {
+    module,
+    exports: module.exports,
+    require: (id) => {
+      assert.equal(id, "sap/m/VBox", "no additional scrolling implementation is imported");
+      return FakeVBox;
+    }
+  });
+  const renderer = module.exports.default.renderer;
+  assert.equal(typeof renderer, "object", "declare a renderer that inherits VBox's rendering");
+  assert.notEqual(renderer, null, "null disables rendering, hiding both the table and pull indicator");
+  assert.deepEqual({ ...renderer }, { apiVersion: 2 }, "inherit VBox's render method using the current renderer API");
+  const content = new module.exports.default();
+  const delegate = {};
+  content.parent = { getScrollDelegate: () => delegate };
+  assert.equal(content.getScrollDelegate(), delegate);
+  const replacement = {};
+  content.parent = { getScrollDelegate: () => replacement };
+  assert.equal(content.getScrollDelegate(), replacement, "the current parent supplies the delegate");
+});
+
+test("all 13 refresh views use native UI5 controls with touch-capability visibility rather than phone classification", () => {
+  for (const [name] of [
+    ...pullRefreshPages,
+    ...pullRefreshDetails,
+    ["ClubDetails"],
+    ["AthleteDetails"],
+    ["Notifications"]
+  ]) {
+    const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
+    const tags = source.match(/<PullToRefresh\b(?:[^>"']|"[^"]*"|'[^']*')*\/>/g) ?? [];
+    assert.equal(tags.length, 1, name);
+    const path = tags[0].match(/visible="\{device>([^}]+)\}"/)?.[1];
+    assert.equal(path, "/support/touch");
+    for (const system of [{ phone: true }, { tablet: true }, { desktop: true, combi: true }, { phone: false }]) {
+      for (const touch of [true, false]) {
+        const device = new JSONModel({ support: { touch }, system });
+        assert.equal(device.getProperty(path), touch, `${name}: capability is independent of device classification`);
+      }
+    }
+  }
+});
+
+test("detail pull refresh reloads the current selection or deep link without changing navigation state", async () => {
+  for (const [name, kind, entriesName] of [
+    ["RaceDetails", "race", "raceEntries"],
+    ["HeatDetails", "heat", "heatEntries"]
+  ]) {
+    for (const fromList of [true, false]) {
+      const controller = new (loadController(name))();
+      const selection = new JSONModel(fromList ? { id: 47 } : {});
+      const navigation = new JSONModel({ isFirst: true, isLast: false, disabled: !fromList, back: Routes.Races });
+      const selectionData = selection.getData();
+      const navigationData = navigation.getData();
+      controller.component.getModel = (name) => (name === kind ? selection : navigation);
+      controller[`${kind}Id`] = 7;
+      const entries = new JSONModel();
+      const urls = [];
+      entries.loadData = async (url) => urls.push(url);
+      controller.models.set(entriesName, entries);
+      const control = new FakePullToRefresh();
+      controller.onPullToRefresh({ getSource: () => control });
+      await setImmediate();
+      assert.deepEqual(urls, [`/api/${kind}s/${fromList ? 47 : 7}`]);
+      assert.equal(control.hidden, 1);
+      assert.deepEqual(controller.feedback, [true]);
+      assert.equal(selection.getData(), selectionData);
+      assert.equal(navigation.getData(), navigationData);
+    }
+  }
+});
+
+test("notifications pull refresh waits for AJAX completion and resets after loading failures", async () => {
+  for (const outcome of ["success", "request failure", "regatta failure"]) {
+    const controller = new (loadController("Notifications"))();
+    const control = new FakePullToRefresh();
+    controller.component.getActiveRegatta = () =>
+      outcome === "regatta failure"
+        ? Promise.reject(new Error("Synthetic regatta failure"))
+        : Promise.resolve(new JSONModel({ id: 7 }));
+    const beforeRequests = ajaxRequests.length;
+    assert.equal(controller.onPullToRefresh({ getSource: () => control }), undefined);
+    await setImmediate();
+    if (outcome === "regatta failure") {
+      assert.equal(ajaxRequests.length, beforeRequests);
+    } else {
+      assert.equal(ajaxRequests.length, beforeRequests + 1);
+      const request = ajaxRequests.at(-1);
+      assert.equal(request.type, "GET");
+      assert.equal(request.url, "/api/regattas/7/notifications");
+      assert.equal(control.hidden, 0, "indicator must not reset at AJAX dispatch");
+      if (outcome === "success") {
+        const notifications = [{ id: 47, title: "Updated notification" }];
+        request.success(notifications);
+        assert.equal(controller.notificationsModel.getData(), notifications);
+      } else {
+        request.error({ status: 503 });
+      }
+      await setImmediate();
+    }
+    assert.equal(control.hidden, 1);
+    assert.deepEqual(controller.feedback, [], "notification loader retains its existing feedback");
+    assert.deepEqual(
+      controller.errorToasts,
+      outcome === "success"
+        ? []
+        : [outcome === "regatta failure" ? "notifications.error.regattaFailed" : "notifications.error.loadFailed"]
+    );
+  }
+});
+
 test("shared toast helpers preserve info/error/success styling without opening interactive popups", () => {
   const controller = new BaseController();
   const beforeMessages = toastMessages.length;
@@ -637,12 +1052,12 @@ test("all seven row-selection handlers ignore missing selections, contexts, and 
       { getBindingContext: () => ({ getObject: () => undefined }) },
       { getBindingContext: () => ({ getObject: () => null }) }
     ]) {
-      assert.doesNotThrow(() => controller[handler]({ getParameter: () => item }));
+      assert.doesNotThrow(() => controller[handler](controlEvent({ listItem: item })));
       assert.deepEqual(calls, [], `${name} must not alter state without a bound row`);
     }
     if (name.endsWith("Details")) {
       for (const entry of [{}, { heats: [] }]) {
-        controller[handler]({ getParameter: () => ({ getBindingContext: () => ({ getObject: () => entry }) }) });
+        controller[handler](controlEvent({ listItem: { getBindingContext: () => ({ getObject: () => entry }) } }));
         assert.deepEqual(calls, [], "omitted race/heat links cannot navigate");
       }
     }
@@ -708,14 +1123,14 @@ test("list selections read bound objects directly and preserve IDs, first/last f
         },
         getItems: () => [item, {}]
       };
-      controller.onItemPress({ getParameter: () => item });
+      controller.onItemPress(controlEvent({ listItem: item }));
       assert.equal(reads, 1);
       assert.deepEqual(navigations, [{ route, params: { [param]: id } }]);
       if (target === "race" || target === "heat") {
         assert.equal(models.get(target).getData(), row);
         assert.deepEqual(
           { ...models.get(`${target}Nav`).getData() },
-          { isFirst: index === 0, isLast: index === 1, disabled: false, back: undefined }
+          { isFirst: index === 0, isLast: index === 1, disabled: false }
         );
       }
     }
@@ -732,9 +1147,9 @@ function mapFixture(render = true) {
   const rendered = (element = container) =>
     controller.onMapAfterRendering({ getSource: () => ({ getDomRef: () => element }) });
   const match = (clubId) =>
-    controller.routes.get(clubId === undefined ? Routes.Map : Routes.MapClub)({
-      getParameter: () => (clubId === undefined ? {} : { clubId: String(clubId) })
-    });
+    controller.routes.get(clubId === undefined ? Routes.Map : Routes.MapClub)(
+      controlEvent({ arguments: clubId === undefined ? {} : { clubId: String(clubId) } })
+    );
   if (render) rendered();
   return { controller, container, rendered, match };
 }
@@ -1240,7 +1655,7 @@ test("club title athletes button follows the map button and opens the current cl
   });
   controller.loadData = async () => [true, true];
   for (const clubId of ["7", "47"]) {
-    await controller.onPatternMatched({ getParameter: () => ({ clubId }) });
+    await controller.onPatternMatched(controlEvent({ arguments: { clubId } }));
     controller.onAthletesPress();
     assert.deepEqual(navigations.at(-1), { route: Routes.ClubAthletes, params: { clubId } });
   }
@@ -1978,7 +2393,7 @@ function timestampChangeEvent(controller, value) {
       this.selectedKey = key;
     }
   };
-  return { getSource: () => source, getParameter: () => value };
+  return controlEvent({ value }, source);
 }
 
 function confirmTimestampDeletion(controller, action = "OK") {
@@ -2660,7 +3075,7 @@ test("heat assignment accepts whole-number bounds, leading zeros, and surroundin
 test("timestamp mutation handlers ignore missing binding contexts", () => {
   const { controller } = connectedTimekeepingFixture();
   const confirmationsBefore = confirmations.length;
-  const unbound = { getSource: () => ({ getBindingContext: () => undefined }), getParameter: () => "12" };
+  const unbound = controlEvent({ value: "12" }, { getBindingContext: () => undefined });
   controller.onHeatChange(unbound);
   controller.onDeleteTimestamp(unbound);
   controller.onRetryTimestamp(unbound);
@@ -3301,7 +3716,7 @@ function loadComponent(options = {}) {
             }
           };
         }
-        if (id === "sap/ui/Device") return { support: { touch: false } };
+        if (id === "sap/ui/Device") return { support: { touch: false }, system: { phone: options.phone ?? false } };
         if (id === "sap/ui/core/IconPool") return { registerFont() {} };
         if (id === "./model/ModelNames") return modelNamesModule;
         if (id === "./model/Formatter") return { init: (bundle) => options.onFormatterInit?.(bundle) };
@@ -3323,6 +3738,7 @@ test("shared model names retain their values without component/detail imports of
     {
       Identity: "identity",
       Device: "device",
+      TableSettings: "tableSettings",
       Regatta: "regatta",
       Filters: "filters",
       Race: "race",
@@ -3360,19 +3776,326 @@ test("component JSON model access accepts supported names and preserves its exis
   assert.equal(models.has(ModelNames.Filters), false, "the fallback remains unattached");
 });
 
+test("strict compiler checks are enabled and both frontend builds require type checking", () => {
+  const config = ts.readConfigFile(new URL("../tsconfig.json", import.meta.url).pathname, ts.sys.readFile);
+  assert.equal(config.error, undefined);
+  for (const flag of [
+    "noImplicitReturns",
+    "noFallthroughCasesInSwitch",
+    "noUnusedLocals",
+    "noUnusedParameters",
+    "noUncheckedSideEffectImports",
+    "noPropertyAccessFromIndexSignature",
+    "noUncheckedIndexedAccess",
+    "noImplicitOverride",
+    "strictPropertyInitialization",
+    "exactOptionalPropertyTypes"
+  ]) {
+    assert.equal(config.config.compilerOptions[flag], true, flag);
+  }
+  assert.equal(config.config.compilerOptions.strict, true);
+  // Strict mode and TypeScript 6 interop defaults replace these schema-deprecated options.
+  for (const flag of ["alwaysStrict", "allowSyntheticDefaultImports"]) {
+    assert.equal(Object.hasOwn(config.config.compilerOptions, flag), false, flag);
+  }
+  const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  for (const name of ["build", "build:opt"]) {
+    assert.ok(scripts[name].startsWith("npm run ts-typecheck && ui5 build"), name);
+  }
+  assert.match(scripts["build:opt"], /self-contained/);
+});
+
+test("all five type-aware unsafe rules are errors and detect untyped model usage", async () => {
+  const eslint = new ESLint({ cwd: new URL("../", import.meta.url).pathname });
+  const filePath = new URL("../webapp/Component.ts", import.meta.url).pathname;
+  const rules = [
+    "no-unsafe-assignment",
+    "no-unsafe-member-access",
+    "no-unsafe-call",
+    "no-unsafe-return",
+    "no-unsafe-argument"
+  ].map((name) => `@typescript-eslint/${name}`);
+  const config = await eslint.calculateConfigForFile(filePath);
+  for (const rule of rules) assert.equal(config.rules[rule][0], 2, rule);
+  const [result] = await eslint.lintText(
+    `
+      import JSONModel from "sap/ui/model/json/JSONModel";
+      const model = new JSONModel();
+      const data = model.getData();
+      data.method();
+      function readModel() { return model.getData(); }
+      function consume(value: string): void { console.log(value); }
+      consume(model.getProperty("/id"));
+      readModel();
+    `,
+    { filePath }
+  );
+  const findings = new Set(result.messages.map((message) => message.ruleId));
+  for (const rule of rules) assert.ok(findings.has(rule), `${rule}: ${JSON.stringify(result.messages)}`);
+});
+
+test("custom-data filters accept encoded strings and ignore non-string values", () => {
+  const controller = new (loadController("BaseTable"))();
+  let applied;
+  controller.table = {
+    getBinding: () => ({
+      filter: (filters) => {
+        applied = filters;
+      }
+    }),
+    getInfoToolbar: () => undefined
+  };
+  const item = {
+    getKey: () => "race/number___EQ___115a",
+    getCustomData: () =>
+      ["lane___EQ___1", undefined, null, false, 0, {}].map((value) => ({
+        getKey: () => "filter",
+        getValue: () => value
+      }))
+  };
+  controller.onHandleFilterDialogConfirm(controlEvent({ filterItems: [item], filterString: "Selected" }));
+  assert.deepEqual(
+    Array.from(applied, (filter) => ({ ...filter.info })),
+    [
+      { path: "lane", operator: "EQ", value1: "1", value2: undefined },
+      { path: "race/number", operator: "EQ", value1: "115a", value2: undefined }
+    ]
+  );
+});
+
+test("custom-data sort columns must be nonempty strings", () => {
+  const controller = new (loadController("BaseTable"))();
+  const sorts = [];
+  controller.sortTable = (...args) => sorts.push(args);
+  for (const value of [undefined, null, "", 7, false, {}]) {
+    controller.onSortDialogConfirm(
+      controlEvent({
+        sortItem: { getKey: () => "number", getCustomData: () => [{ getKey: () => "column", getValue: () => value }] },
+        sortDescending: true
+      })
+    );
+  }
+  assert.deepEqual(sorts, []);
+  controller.onSortDialogConfirm(
+    controlEvent({
+      sortItem: {
+        getKey: () => "number",
+        getCustomData: () => [{ getKey: () => "column", getValue: () => "raceNumber" }]
+      },
+      sortDescending: true
+    })
+  );
+  assert.deepEqual(sorts, [["raceNumber", true, "number"]]);
+});
+
+test("athlete club navigation accepts numeric IDs including zero and ignores nonnumeric model values", () => {
+  const controller = new (loadController("AthleteDetails"))();
+  const ids = [];
+  controller.component.getRouter = () => ({
+    navTo: (route, { clubId }) => {
+      assert.equal(route, Routes.ClubDetails);
+      ids.push(clubId);
+    }
+  });
+  const model = new JSONModel();
+  controller.models.set("athlete", model);
+  for (const value of [undefined, null, "7", false, {}]) {
+    model.getProperty = () => value;
+    controller.onClubPress();
+  }
+  assert.deepEqual(ids, []);
+  for (const value of [0, 7]) {
+    model.getProperty = () => value;
+    controller.onClubPress();
+  }
+  assert.deepEqual(ids, [0, 7]);
+});
+
+test("encoded filter decoding preserves first components, boolean conversion, and range values", () => {
+  const controller = new (loadController("BaseTable"))();
+  for (const [key, path, operator, value1, value2] of [
+    ["race/number___EQ___115a", "race/number", "EQ", "115a", undefined],
+    ["cancelled___EQ___true", "cancelled", "EQ", true, undefined],
+    ["cancelled___EQ___false", "cancelled", "EQ", false, undefined],
+    ["year___EQ___2000", "year", "EQ", "2000", undefined],
+    ["dateTime___BT___2026-05-23___2026-05-24", "dateTime", "BT", "2026-05-23", "2026-05-24"],
+    ["active___BT___true___false", "active", "BT", true, "false"],
+    ["", "", undefined, undefined, undefined]
+  ]) {
+    const filter = controller.createFilter(key);
+    assert.deepEqual({ ...filter.info }, { path, operator, value1, value2 }, key);
+  }
+});
+
+for (const name of ["BaseTable", "Launchpad"]) {
+  test(`${name} omits absent fragment IDs and retains view-scoped IDs`, async () => {
+    for (const id of [undefined, `${name}View`]) {
+      const controller = new (loadController(name))();
+      const calls = [];
+      const fragment = { addStyleClass() {}, openBy() {} };
+      controller.loadFragment = async (options) => {
+        calls.push(options);
+        return fragment;
+      };
+      if (id === undefined) {
+        controller.view = undefined;
+      } else {
+        controller.view.getId = () => id;
+        controller.view.addDependent = () => {};
+      }
+      if (name === "BaseTable") {
+        assert.equal(await controller.getViewSettingsDialog("test.Settings"), fragment);
+      } else {
+        controller.onShowLoginPress(controlEvent({}, {}));
+        await setImmediate();
+        assert.equal(controller.popover, fragment);
+      }
+      assert.equal(calls.length, 1);
+      assert.equal(Object.hasOwn(calls[0], "id"), id !== undefined);
+      assert.equal(calls[0].id, id);
+      assert.equal(calls[0].controller, controller);
+    }
+  });
+}
+
+test("unowned controllers retain optional fallbacks and reject required router/backend operations", async () => {
+  const controller = new BaseController();
+  controller.component = undefined;
+  assert.equal(controller.getComponent(), undefined);
+  assert.equal(controller.getContentDensityClass(), "sapUiSizeCozy");
+  assert.equal(controller.getEventBus(), undefined);
+  assert.equal(controller.i18n("msg.dataUpdated"), "");
+  assert.deepEqual(controller.getComponentJSONModel(ModelNames.Race).getData(), {});
+  assert.deepEqual(controller.getViewJSONModel("missing").getData(), {});
+  assert.throws(() => controller.getRouter(), /no owning application component/);
+  await assert.rejects(controller.getActiveRegatta(), /no owning application component/);
+  await assert.rejects(controller.getFilters(), /no owning application component/);
+
+  const owned = new BaseController();
+  const router = {};
+  owned.component.getRouter = () => router;
+  const regatta = { id: 7 };
+  const filters = { dates: ["2026-05-23"] };
+  owned.component.getActiveRegatta = async () => new JSONModel(regatta);
+  owned.component.getFilters = async () => new JSONModel(filters);
+  assert.equal(owned.getComponent(), owned.component);
+  assert.equal(owned.getRouter(), router);
+  assert.equal(await owned.getActiveRegatta(), regatta);
+  assert.equal(await owned.getFilters(), filters);
+});
+
+test("translation lookup tolerates a pending bundle and retains ready-bundle arguments and fallback", () => {
+  const controller = new BaseController();
+  controller.component.getResourceBundle = () => undefined;
+  assert.equal(controller.i18n("msg.dataUpdated"), "");
+  const calls = [];
+  controller.component.getResourceBundle = () => ({
+    getText: (key, args) => {
+      calls.push({ key, args });
+      return key === "missing" ? undefined : `${key}: ${args.join(", ")}`;
+    }
+  });
+  const args = [7, "Regatta"];
+  assert.equal(controller.i18n("title", args), "title: 7, Regatta");
+  assert.deepEqual(calls, [{ key: "title", args }]);
+  assert.equal(controller.i18n("missing"), "");
+});
+
+test("authentication lookup always returns a boolean and preserves the existing login/logout truthiness", () => {
+  for (const flag of [true, false, undefined, null, 1, 0, "", "false"]) {
+    const controller = new (loadController("Launchpad"))();
+    controller.models.set("identity", new JSONModel({ authenticated: flag }));
+    assert.equal(controller.isAuthenticated(), Boolean(flag));
+    const actions = [];
+    controller.logout = () => actions.push("logout");
+    controller.popover = { isOpen: () => true, close: () => actions.push("close login") };
+    controller.onShowLoginPress(controlEvent({}, {}));
+    assert.deepEqual(actions, [flag ? "logout" : "close login"]);
+  }
+  const controller = new (loadController("Launchpad"))();
+  assert.equal(controller.isAuthenticated(), false, "an absent identity model remains unauthenticated");
+});
+
+test("optional control and binding lookups keep their existing missing-value paths", () => {
+  const athletes = new (loadController("AthletesTable"))();
+  athletes.view.byId = () => undefined;
+  athletes.selectedClubId = 7;
+  assert.doesNotThrow(() => athletes.synchronizeClubSelection());
+
+  for (const name of ["ClubDetails", "ScoringTable"]) {
+    const controller = new (loadController(name))();
+    controller.view.byId = () => undefined;
+    controller.onInit();
+    assert.equal(controller.table, undefined);
+    assert.doesNotThrow(() => controller.onSearchFieldLiveChange(controlEvent({ newValue: "47" })));
+    controller.table = { getBinding: () => undefined };
+    assert.doesNotThrow(() => controller.onSearchFieldLiveChange(controlEvent({ newValue: "47" })));
+  }
+
+  const schedule = new (loadController("ScheduleTable"))();
+  schedule.view.byId = () => ({ getBinding: () => undefined });
+  schedule.onInit();
+  assert.doesNotThrow(() => schedule.onSearchFieldLiveChange(controlEvent({ newValue: "47" })));
+
+  const map = new (loadController("Map"))();
+  map.control = undefined;
+  map.onInit();
+  assert.equal(map.centerClubsButton, undefined);
+  assert.equal(map.centerRegattaButton, undefined);
+  assert.doesNotThrow(() => map.onCenterButtonPress(controlEvent({}, {})));
+
+  const timekeeping = new (loadController("Timekeeping"))();
+  timekeeping.byId = (id) => (id === "timestripTable" ? {} : undefined);
+  timekeeping.onInit();
+  assert.equal(timekeeping.statusButton, undefined);
+  const commands = [];
+  timekeeping.sendCommand = (command) => commands.push(command);
+  timekeeping.onLoadHeats(controlEvent({}, { getBinding: () => undefined }));
+  assert.deepEqual(
+    commands.map((command) => ({ ...command })),
+    [{ GetHeatsReadyToStart: null }]
+  );
+});
+
 test("component model and channel signatures reject unsupported names and broad strings while view-local access stays unrestricted", () => {
   const configPath = new URL("../tsconfig.json", import.meta.url).pathname;
   const config = ts.readConfigFile(configPath, ts.sys.readFile);
   const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, new URL("../", import.meta.url).pathname);
-  const options = { ...parsed.options, noEmit: true, composite: false, incremental: false };
+  // Type-probe declarations are intentionally unused; production unused checks run through ts-typecheck.
+  const options = {
+    ...parsed.options,
+    noEmit: true,
+    composite: false,
+    incremental: false,
+    noUnusedLocals: false,
+    noUnusedParameters: false
+  };
   const fixturePath = new URL("../webapp/model/ComponentModelNames.type-test.ts", import.meta.url).pathname;
   const fixture = `
     import BaseController from "../controller/Base.controller";
     import BaseTableController from "../controller/BaseTable.controller";
+    import type Component from "../Component";
+    import type ResourceBundle from "sap/base/i18n/ResourceBundle";
     import type Table from "sap/m/Table";
     import { ModelNames, type ComponentModelName } from "./ModelNames";
     import { EventBusChannels, EventBusEvents, type EventBusChannel, type EventBusEventId } from "./EventBus";
-    import type { RaceRow, Regatta, Filters, Notification, NotificationDraft, AthleteRow, ClubRow, EntryRow } from "./Types";
+    import type { NavigationData, RaceRow, Regatta, Filters, Notification, NotificationDraft, AthleteRow, ClubRow, EntryRow, IdRouteArguments, LoginCredentials, Statistics, MonitoringData, MonitoringServerEvent, MetricRow, ClubConflictRace, ClubConflictRow, MapClub } from "./Types";
+
+    const navigation: NavigationData = { isFirst: false, isLast: false, disabled: true };
+    // @ts-expect-error An omitted back route is not an explicitly undefined route.
+    const undefinedBack: NavigationData = { isFirst: false, isLast: false, disabled: true, back: undefined };
+    // @ts-expect-error Optional domain fields must be omitted when no value is available.
+    const undefinedRaceNumber: RaceRow = { id: 47, number: undefined };
+    class MissingOverrideProbe extends BaseController {
+      // @ts-expect-error Lifecycle overrides require the override modifier.
+      onInit(): void {}
+    }
+    class InitializedFieldsProbe {
+      value = "ready";
+      clearable: string | undefined;
+      // @ts-expect-error Required fields must be initialized, not merely declared.
+      uninitialized: string;
+    }
 
     const race: RaceRow = { id: 47, number: "115a", distance: 1500 };
     // @ts-expect-error Backend race numbers are strings, not numbers.
@@ -3384,6 +4107,50 @@ test("component model and channel signatures reject unsupported names and broad 
     const athlete: AthleteRow = { id: 1, firstName: "Ada", lastName: "Example", year: 2000, club: { shortName: "Club" } };
     const club: ClubRow = { id: 1, shortName: "Club" };
     const entry: EntryRow = { race, heats: [{ id: 2 }] };
+
+    function bundleContract(component: Component): void {
+      const pending: ResourceBundle | undefined = component.getResourceBundle();
+      // @ts-expect-error Resource-bundle readiness must be established before treating it as available.
+      const guaranteed: ResourceBundle = component.getResourceBundle();
+      if (pending) pending.getText("app.title");
+    }
+
+    const route: IdRouteArguments<"raceId"> = { raceId: "47" };
+    // @ts-expect-error UI5 route arguments remain strings until explicitly converted.
+    const numericRoute: IdRouteArguments<"raceId"> = { raceId: 47 };
+    const credentials: LoginCredentials = { username: "operator", password: "test" };
+    // @ts-expect-error Login fields are text, not arbitrary model values.
+    const numericCredentials: LoginCredentials = { username: 47, password: "test" };
+    const statistics: Statistics = { races: { all: 3, driven: 2, cancelled: 1 }, medals: { rowers: 4, coxes: 1 } };
+    // @ts-expect-error Statistics totals are numbers, not display strings.
+    const textStatistics: Statistics = { races: { all: "3", driven: 2, cancelled: 1 } };
+    const monitoring: MonitoringData = { app: { memCurrent: 1024, memMax: 2048 }, sys: { cpus: [{ name: "CPU", usage: 42.5 }] } };
+    const update: MonitoringServerEvent = { Update: { monitoring } };
+    // @ts-expect-error CPU percentages must support numeric formatting.
+    const textMonitoring: MonitoringData = { sys: { cpus: [{ name: "CPU", usage: "42.5" }] } };
+    const metric: MetricRow = { name: "Total", value: 3, group: "1" };
+    // @ts-expect-error Metric values are numeric totals or formatted text, not booleans.
+    const booleanMetric: MetricRow = { name: "Total", value: true, group: "1" };
+    const conflict: ClubConflictRace = { raceId: 47, raceNumber: "115a", raceShortLabel: "Race", raceLongLabel: "Test race", heats: [{ heatNumber: 1, conflicts: [{ clubId: 7, clubName: "Club", bibs: [1, 2] }] }] };
+    const conflictRow: ClubConflictRow = { raceId: 47, raceNumber: "115a", raceShortLabel: "Race", raceLongLabel: "Test race", heatNumber: 1, clubId: 7, clubName: "Club", bibs: "1, 2" };
+    // @ts-expect-error Conflict payload bibs are numeric, not joined display text.
+    const textConflict: ClubConflictRace = { raceId: 47, raceNumber: "115a", raceShortLabel: "Race", raceLongLabel: "Test race", heats: [{ heatNumber: 1, conflicts: [{ clubId: 7, clubName: "Club", bibs: "1, 2" }] }] };
+    // Coordinates stay unknown until the existing runtime parser checks them.
+    const mapClub: MapClub = { id: "7", latitude: "49.4", longitude: null };
+
+    class TypedRaceTableProbe extends BaseTableController<RaceRow> {
+      protected onItemChanged(item: RaceRow): void {
+        const id: number = item.id;
+        // @ts-expect-error The generic row hook preserves the race ID type.
+        const wrongId: string = item.id;
+        // @ts-expect-error Race row data does not expose athlete fields.
+        item.firstName;
+      }
+    }
+    class WrongRowTableProbe extends BaseTableController<RaceRow> {
+      // @ts-expect-error A subclass cannot replace the numeric row identity with text.
+      protected onItemChanged(item: { id: string }): void {}
+    }
 
     const eventIds: EventBusEventId[] = Object.values(EventBusEvents);
     // @ts-expect-error Unknown event IDs are rejected.
@@ -3494,6 +4261,91 @@ test("base-table navigation subscriptions preserve event IDs and cleanup only th
   assert.equal(bus.subscriptions.length, 0);
 });
 
+function tableNavigationFixture(items) {
+  const controller = new (loadController("BaseTable"))();
+  const bus = new FakeEventBus();
+  const initialState = { isFirst: false, isLast: false, disabled: true, back: Routes.Races };
+  const navigation = new JSONModel(initialState);
+  const selections = [];
+  const changes = [];
+  let selected = null;
+  const table = {
+    getBindingInfo: () => ({ model: "races" }),
+    getItems: () => items,
+    getSelectedItem: () => selected,
+    indexOfItem: (item) => items.indexOf(item),
+    setSelectedItem: (item) => {
+      selections.push(item);
+      selected = item;
+    },
+    getGrowingInfo: () => ({ actual: items.length }),
+    setGrowingThreshold() {},
+    getBinding: () => ({ filter() {} })
+  };
+  controller.component.getEventBus = () => bus;
+  controller.component.getModel = () => navigation;
+  controller.init(table, EventBusChannels.Race, ModelNames.RaceNavigation);
+  controller.onItemChanged = (item) => {
+    changes.push(item);
+    bus.publish(EventBusChannels.Race, EventBusEvents.ItemChanged, {});
+  };
+  return { controller, bus, navigation, initialState, selections, changes, table };
+}
+
+test("empty, invalid, and unbound table selections do not dispatch row changes or alter navigation", () => {
+  for (const items of [
+    [],
+    [{ getBindingContext: () => undefined }],
+    [{ getBindingContext: () => ({ getObject: () => undefined }) }],
+    [{ getBindingContext: () => ({ getObject: () => null }) }]
+  ]) {
+    const fixture = tableNavigationFixture(items);
+    for (const event of [EventBusEvents.First, EventBusEvents.Previous, EventBusEvents.Next, EventBusEvents.Last]) {
+      fixture.bus.publish(EventBusChannels.Race, event, {});
+    }
+    for (const index of [-1, 10, 0.5]) fixture.controller.setCurrentItem(index);
+    assert.deepEqual(fixture.selections, []);
+    assert.deepEqual(fixture.changes, []);
+    assert.equal(fixture.navigation.getData(), fixture.initialState);
+    assert.ok(fixture.bus.published.every(({ event }) => event !== EventBusEvents.ItemChanged));
+    fixture.controller.onExit();
+  }
+});
+
+test("valid table navigation preserves first/previous/next/last selection and navigation flags", () => {
+  const data = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  const items = data.map((row) => ({ getBindingContext: () => ({ getObject: () => row }) }));
+  const fixture = tableNavigationFixture(items);
+  for (const [event, index] of [
+    [EventBusEvents.First, 0],
+    [EventBusEvents.Next, 1],
+    [EventBusEvents.Previous, 0],
+    [EventBusEvents.Last, 2],
+    [EventBusEvents.Previous, 1]
+  ]) {
+    fixture.bus.publish(EventBusChannels.Race, event, {});
+    assert.equal(fixture.table.getSelectedItem(), items[index]);
+    assert.equal(fixture.changes.at(-1), data[index]);
+    assert.deepEqual(
+      { ...fixture.navigation.getData() },
+      { isFirst: index === 0, isLast: index === 2, disabled: false }
+    );
+  }
+  assert.deepEqual(fixture.changes, [data[0], data[1], data[0], data[2], data[1]]);
+  fixture.controller.onExit();
+});
+
+test("generic table navigation rejects only missing row data, not valid falsey values", () => {
+  for (const value of [false, 0, ""]) {
+    const item = { getBindingContext: () => ({ getObject: () => value }) };
+    const fixture = tableNavigationFixture([item]);
+    fixture.bus.publish(EventBusChannels.Race, EventBusEvents.First, {});
+    assert.deepEqual(fixture.changes, [value]);
+    assert.deepEqual(fixture.selections, [item]);
+    fixture.controller.onExit();
+  }
+});
+
 for (const [name, channel, load] of [
   ["RaceDetails", EventBusChannels.Race, "loadRaceModel"],
   ["HeatDetails", EventBusChannels.Heat, "loadHeatModel"]
@@ -3537,7 +4389,7 @@ test("component registers separate selection and navigation models under the unc
     for (const name of ["race", "heat"]) assert.deepEqual({ ...component.getModel(name).getData() }, {});
     const raceNav = component.getModel("raceNav").getData();
     const heatNav = component.getModel("heatNav").getData();
-    assert.deepEqual({ ...raceNav }, { isFirst: false, isLast: false, disabled: false, back: undefined });
+    assert.deepEqual({ ...raceNav }, { isFirst: false, isLast: false, disabled: false });
     assert.deepEqual({ ...heatNav }, { ...raceNav });
     assert.notEqual(raceNav, heatNav);
     raceNav.isFirst = true;
@@ -3559,11 +4411,7 @@ test("entry navigation keeps race/heat selections and back targets in the shared
     const navigations = [];
     controller.component.getModel = (key) => models.get(key);
     controller.component.getRouter = () => ({ navTo: (route, params) => navigations.push({ route, params }) });
-    controller[handler]({
-      getParameter: () => ({
-        getBindingContext: () => ({ getObject: () => data })
-      })
-    });
+    controller[handler](controlEvent({ listItem: { getBindingContext: () => ({ getObject: () => data }) } }));
     assert.equal(models.get(target).getData().id, 47);
     assert.deepEqual(
       { ...models.get(`${target}Nav`).getData() },
@@ -3630,10 +4478,13 @@ test("i18n loads asynchronously and routing waits for the cached bundle and form
   component.bootstrap = async () => {
     steps.push("backend");
   };
+  assert.equal(component.getResourceBundle(), undefined, "the bundle is not ready before initialization");
   assert.equal(component.init(), undefined, "the UI5 lifecycle hook must stay synchronous");
   assert.deepEqual(steps, ["backend"]);
+  assert.equal(component.getResourceBundle(), undefined, "the getter exposes the pending bundle state");
   resolve(resolved);
   await setImmediate();
+  assert.equal(component.getResourceBundle(), resolved);
   assert.deepEqual(steps, ["backend", "formatter", "router"]);
   component.exit();
 });
@@ -3859,6 +4710,17 @@ function assertCompleteFilters({ controller, dialog, staticItems }) {
   }
 }
 
+test("heat filter choices use empty text when the round formatter has no label", async () => {
+  const fixture = filterFixture("HeatsTable", { filtersLoader: () => ({ rounds: [{}, { code: "F" }] }) });
+  await fixture.controller.onFilterButtonPress({});
+  const category = fixture.dialog.items.find((item) => item.getKey() === "round");
+  assert.ok(category);
+  assert.deepEqual(
+    Array.from(category.items, (item) => item.settings.text),
+    ["", "Finale"]
+  );
+});
+
 for (const name of ["RacesTable", "HeatsTable"]) {
   test(`${name} keeps selection and list-navigation state in the shared component models`, () => {
     const { controller } = filterFixture(name);
@@ -3871,12 +4733,9 @@ for (const name of ["RacesTable", "HeatsTable"]) {
     assert.equal(controller.channelId, target);
     const selection = { id: 47 };
     controller.onItemChanged(selection);
-    controller.updateNavModel({ isFirst: true, isLast: false, disabled: false, back: undefined });
+    controller.updateNavModel({ isFirst: true, isLast: false, disabled: false });
     assert.equal(models.get(target).getData(), selection);
-    assert.deepEqual(
-      { ...models.get(`${target}Nav`).getData() },
-      { isFirst: true, isLast: false, disabled: false, back: undefined }
-    );
+    assert.deepEqual({ ...models.get(`${target}Nav`).getData() }, { isFirst: true, isLast: false, disabled: false });
     assert.deepEqual(bus.published, [{ channel: target, event: "itemChanged" }]);
   });
 
@@ -4010,9 +4869,9 @@ test("heat route arguments are consumed synchronously, before a pooled event is 
     return Promise.resolve(true);
   };
   controller.onInit();
-  const event = { getParameter: () => ({ heatId: 47 }) };
+  const event = controlEvent({ arguments: { heatId: 47 } });
   assert.equal(controller.routes.get(Routes.HeatDetails)(event), undefined);
-  event.getParameter = () => {
+  event.getParameter = event.getParameters = () => {
     throw new Error("Event was already cleared");
   };
   assert.deepEqual(loads, [47]);
@@ -4030,9 +4889,9 @@ test("club athlete filters capture and apply the club ID before loading", async 
   controller.loadModel = () => loaded;
   controller.applyClubFilter = (id) => filters.push(id);
   controller.onInit();
-  const event = { getParameter: () => ({ clubId: 7 }) };
+  const event = controlEvent({ arguments: { clubId: 7 } });
   assert.equal(controller.routes.get(Routes.ClubAthletes)(event), undefined);
-  event.getParameter = () => {
+  event.getParameter = event.getParameters = () => {
     throw new Error("Event was already cleared");
   };
   assert.deepEqual(filters, [7]);
@@ -4070,9 +4929,9 @@ function athletesFixture(athletes = []) {
     model.setData(athletes);
   };
   const match = (clubId) =>
-    controller.routes.get(clubId === undefined ? Routes.Athletes : Routes.ClubAthletes)({
-      getParameter: () => (clubId === undefined ? {} : { clubId: String(clubId) })
-    });
+    controller.routes.get(clubId === undefined ? Routes.Athletes : Routes.ClubAthletes)(
+      controlEvent({ arguments: clubId === undefined ? {} : { clubId: String(clubId) } })
+    );
   const visibleIds = () =>
     Array.from(model.getData())
       .filter((athlete) => applied.every((filter) => matchesClubSearch(filter, athlete)))
@@ -4246,6 +5105,7 @@ test("club-entry crew search safely rejects omitted, empty, and malformed crews"
     {},
     "not an array",
     [null, undefined, {}],
+    [42, "alice", { athlete: "alice" }, { athlete: [] }],
     [{ athlete: null }],
     [{ athlete: { firstName: 42, lastName: null } }]
   ]) {
@@ -4514,6 +5374,317 @@ test("controller navigation and route lookups do not use string literals", () =>
     visit(source);
   }
   assert.ok(checked >= 40, "expected all controller routing calls to be checked");
+});
+
+function tableSettingsFixture(phone = false) {
+  const Component = loadComponent({ phone, loadData: async () => ({ id: 7 }) });
+  const component = new Component();
+  component.init();
+  return component;
+}
+
+// Evaluate XML expressions against model data; this is not a browser/UI5 rendering fixture.
+function detailsPopins(binding, model, tableId) {
+  if (!binding) return [];
+  const expression = binding.slice(2, -1).replaceAll(`%{tableSettings>/${tableId}}`, "mode");
+  return Array.from(vm.runInNewContext(expression, { mode: model.getProperty(`/${tableId}`) }));
+}
+
+function detailsToggleValue(binding, model, tableId, phone = false) {
+  const expression = binding
+    .slice(2, -1)
+    .replaceAll("%{device>/system/phone}", "phone")
+    .replaceAll(`%{tableSettings>/required/${tableId}}`, "required")
+    .replaceAll(`%{tableSettings>/${tableId}}`, "mode")
+    .replaceAll("${i18n>common.hideDetails}", "hideDetails")
+    .replaceAll("${i18n>common.showDetails}", "showDetails")
+    .replaceAll("${i18n>common.hideDetailsTooltip}", "hideDetailsTooltip")
+    .replaceAll("${i18n>common.showDetailsTooltip}", "showDetailsTooltip");
+  return vm.runInNewContext(expression, {
+    phone,
+    mode: model.getProperty(`/${tableId}`),
+    required: model.getProperty(`/required/${tableId}`),
+    hideDetails: "Less",
+    showDetails: "More",
+    hideDetailsTooltip: "Hide details",
+    showDetailsTooltip: "Show details"
+  });
+}
+
+test("all 16 tables have details toggles only when their columns can be hidden", async () => {
+  const directory = new URL("../webapp/view/", import.meta.url);
+  const hideLow = new Set([
+    "athleteEntriesTable",
+    "athletesTable",
+    "clubEntriesTable",
+    "clubsTable",
+    "heatsTable",
+    "raceEntriesTable",
+    "racesTable",
+    "scheduleTable",
+    "scoringTable"
+  ]);
+  for (const phone of [true, false]) {
+    const component = tableSettingsFixture(phone);
+    try {
+      const model = component.getModel(ModelNames.TableSettings);
+      const controller = new BaseController();
+      controller.component = component;
+      assert.ok(model instanceof JSONModel);
+      assert.equal(model.bindingMode, "TwoWay");
+      assert.deepEqual(Object.keys(model.getProperty("/required")), []);
+      const tableIds = new Set();
+      for (const file of readdirSync(directory).filter((name) => name.endsWith(".xml"))) {
+        const source = readFileSync(new URL(file, directory), "utf8").replace(/<!--[\s\S]*?-->/g, "");
+        for (const [tableSource] of source.matchAll(/<Table\b[\s\S]*?<\/Table>/g)) {
+          const tableId = tableSource.match(/<Table\s+id="([^"]+)"/)?.[1];
+          assert.ok(tableId, file);
+          tableIds.add(tableId);
+          const inTitle = ["raceEntriesTable", "heatEntriesTable"].includes(tableId);
+          const toggleContainer = inTitle
+            ? source.match(/<f:actions>[\s\S]*?<\/f:actions>/)?.[0]
+            : tableSource.match(/<headerToolbar>[\s\S]*?<\/headerToolbar>/)?.[0];
+          if (inTitle) assert.doesNotMatch(tableSource, /<headerToolbar>/);
+          assert.doesNotMatch(source, /<SegmentedButton\b/);
+          const toggles = [...(toggleContainer ?? "").matchAll(/<ToggleButton\b[\s\S]*?\/>/g)].map(
+            ([toggle]) => toggle
+          );
+          assert.equal(toggles.length, hideLow.has(tableId) ? 1 : 0, file);
+          const binding = tableSource.match(/hiddenInPopin="([^"]+)"/)?.[1];
+          if (!hideLow.has(tableId)) {
+            assert.equal(binding, undefined, file);
+            assert.doesNotMatch(tableSource, /popinChanged=/);
+            assert.doesNotMatch(source, /tableSettings>/);
+            assert.equal(model.getProperty(`/${tableId}`), undefined, "unused table settings must be removed");
+            if (["problemsTable", "statisticsTable", "monitoringTable", "aquariusHeatsTable"].includes(tableId)) {
+              assert.doesNotMatch(tableSource, /<headerToolbar>/);
+            }
+            continue;
+          }
+          assert.match(tableSource, /<Column\b[^>]*importance="Low"/);
+          assert.ok(tableSource.includes(`popinChanged=".onTablePopinChanged($event, '${tableId}')"`), file);
+          const [toggle] = toggles;
+          const iconBinding = toggle.match(/icon="([^"]+)"/)?.[1];
+          assert.equal(
+            iconBinding,
+            `{= %{tableSettings>/${tableId}} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }`
+          );
+          assert.ok(toggle.includes('type="Transparent"'), file);
+          assert.ok(toggle.includes(`press=".onTableDetailsPress($event, '${tableId}')"`), file);
+          assert.doesNotMatch(toggle, /selectionChange=/);
+          const textBinding = toggle.match(/text="([^"]+)"/)?.[1];
+          assert.equal(
+            textBinding,
+            `{= %{device>/system/phone} ? '' : %{tableSettings>/${tableId}} === 'show' ? \${i18n>common.hideDetails} : \${i18n>common.showDetails} }`
+          );
+          const pressedBinding = toggle.match(/pressed="([^"]+)"/)?.[1];
+          assert.equal(pressedBinding, `{= %{tableSettings>/${tableId}} === 'show' }`);
+          const visibleBinding = toggle.match(/visible="([^"]+)"/)?.[1];
+          assert.equal(visibleBinding, `{= %{tableSettings>/required/${tableId}} === true }`);
+          assert.equal(detailsToggleValue(visibleBinding, model, tableId), false, "hide until a pop-in is reported");
+          const tooltipBinding = toggle.match(/tooltip="([^"]+)"/)?.[1];
+          assert.equal(
+            tooltipBinding,
+            `{= %{tableSettings>/${tableId}} === 'show' ? \${i18n>common.hideDetailsTooltip} : \${i18n>common.showDetailsTooltip} }`
+          );
+          assert.equal(binding, `{= %{tableSettings>/${tableId}} === 'hide' ? ['Low'] : [] }`, file);
+          const priorities = ["Low"];
+          assert.equal(model.getProperty(`/${tableId}`), phone ? "hide" : "show");
+          assert.equal(detailsToggleValue(pressedBinding, model, tableId), !phone);
+          assert.equal(
+            detailsToggleValue(iconBinding, model, tableId),
+            phone ? "sap-icon://detail-more" : "sap-icon://detail-less"
+          );
+          assert.equal(detailsToggleValue(tooltipBinding, model, tableId), phone ? "Show details" : "Hide details");
+          assert.equal(detailsToggleValue(textBinding, model, tableId, phone), phone ? "" : "Less");
+          assert.deepEqual(detailsPopins(binding, model, tableId), phone ? priorities : []);
+          for (let cycle = 0; cycle < 3; cycle++) {
+            for (const pressed of [phone, !phone]) {
+              const event = {
+                getParameters: () => ({ pressed }),
+                getParameter(name) {
+                  assert.equal(name, "pressed");
+                  return pressed;
+                }
+              };
+              controller.onTableDetailsPress(event, tableId);
+              const mode = pressed ? "show" : "hide";
+              assert.equal(model.getProperty(`/${tableId}`), mode);
+              assert.equal(detailsToggleValue(pressedBinding, model, tableId), pressed);
+              assert.equal(
+                detailsToggleValue(iconBinding, model, tableId),
+                pressed ? "sap-icon://detail-less" : "sap-icon://detail-more"
+              );
+              assert.equal(
+                detailsToggleValue(tooltipBinding, model, tableId),
+                pressed ? "Hide details" : "Show details"
+              );
+              assert.equal(
+                detailsToggleValue(textBinding, model, tableId, phone),
+                phone ? "" : pressed ? "Less" : "More"
+              );
+              controller.onTablePopinChanged(
+                {
+                  getParameters: () => ({
+                    hasPopin: pressed,
+                    visibleInPopin: pressed ? [{}] : [],
+                    hiddenInPopin: pressed ? [] : [{}]
+                  })
+                },
+                tableId
+              );
+              assert.equal(
+                detailsToggleValue(visibleBinding, model, tableId),
+                true,
+                "visible and hidden pop-ins count"
+              );
+              assert.deepEqual(detailsPopins(binding, model, tableId), mode === "hide" ? priorities : []);
+            }
+          }
+          const modeBeforeResize = model.getProperty(`/${tableId}`);
+          controller.onTablePopinChanged(
+            { getParameters: () => ({ hasPopin: false, visibleInPopin: [], hiddenInPopin: [] }) },
+            tableId
+          );
+          assert.equal(detailsToggleValue(visibleBinding, model, tableId), false, "hide when every column fits");
+          assert.equal(model.getProperty(`/${tableId}`), modeBeforeResize, "resizing must preserve the details mode");
+          model.setProperty(`/${tableId}`, phone ? "hide" : "show");
+        }
+      }
+      assert.equal(tableIds.size, 16);
+      assert.deepEqual(
+        Object.keys(model.getData())
+          .filter((name) => name !== "required")
+          .sort(),
+        [...hideLow].sort()
+      );
+      assert.deepEqual(Object.keys(model.getProperty("/required")).sort(), [...hideLow].sort());
+      const controllers = new URL("../webapp/controller/", import.meta.url);
+      for (const file of readdirSync(controllers).filter((name) => name.endsWith(".ts"))) {
+        assert.doesNotMatch(readFileSync(new URL(file, controllers), "utf8"), /initTableSettings|onTableDetailsChange/);
+      }
+    } finally {
+      component.exit();
+      await setImmediate();
+    }
+  }
+});
+
+test("popinChanged shows the toggle for visible or hidden pop-ins and hides it again when all columns fit", async () => {
+  const component = tableSettingsFixture();
+  try {
+    const controller = new BaseController();
+    controller.component = component;
+    const model = component.getModel(ModelNames.TableSettings);
+    const states = [
+      { hasPopin: false, visibleInPopin: [], hiddenInPopin: [] },
+      { hasPopin: true, visibleInPopin: [{}], hiddenInPopin: [] },
+      { hasPopin: false, visibleInPopin: [], hiddenInPopin: [{}] },
+      { hasPopin: true, visibleInPopin: [{}], hiddenInPopin: [{}] },
+      { hasPopin: false, visibleInPopin: [], hiddenInPopin: [] }
+    ];
+    for (const state of states) {
+      controller.onTablePopinChanged({ getParameters: () => state }, "racesTable");
+      assert.equal(
+        model.getProperty("/required/racesTable"),
+        state.visibleInPopin.length > 0 || state.hiddenInPopin.length > 0
+      );
+      assert.equal(model.getProperty("/racesTable"), "show", "layout reports must not change the selected mode");
+      assert.equal(model.getProperty("/required/heatsTable"), undefined, "other tables retain their own visibility");
+    }
+  } finally {
+    component.exit();
+    await setImmediate();
+  }
+});
+
+test("resizing preserves the user's fewer-details selection and each table's independent toggle visibility", async () => {
+  const component = tableSettingsFixture();
+  try {
+    const controller = new BaseController();
+    controller.component = component;
+    const model = component.getModel(ModelNames.TableSettings);
+    controller.onTableDetailsPress({ getParameters: () => ({ pressed: false }) }, "racesTable");
+    const narrow = { getParameters: () => ({ hasPopin: false, visibleInPopin: [], hiddenInPopin: [{}] }) };
+    const wide = { getParameters: () => ({ hasPopin: false, visibleInPopin: [], hiddenInPopin: [] }) };
+    controller.onTablePopinChanged(narrow, "racesTable");
+    controller.onTablePopinChanged(narrow, "heatsTable");
+    controller.onTablePopinChanged(wide, "racesTable");
+    assert.equal(model.getProperty("/required/racesTable"), false);
+    assert.equal(model.getProperty("/required/heatsTable"), true);
+    assert.equal(model.getProperty("/racesTable"), "hide");
+    controller.onTablePopinChanged(narrow, "racesTable");
+    assert.equal(model.getProperty("/required/racesTable"), true);
+    assert.equal(model.getProperty("/racesTable"), "hide");
+    assert.equal(model.getProperty("/heatsTable"), "show");
+  } finally {
+    component.exit();
+    await setImmediate();
+  }
+});
+
+test("the single details toggle can be pressed and released without forcing its state or changing another table", async () => {
+  const component = tableSettingsFixture();
+  try {
+    const controller = new BaseController();
+    controller.component = component;
+    const model = component.getModel(ModelNames.TableSettings);
+    for (const pressed of [true, false, false, true]) {
+      const event = {
+        getParameters: () => ({ pressed }),
+        getParameter(name) {
+          assert.equal(name, "pressed");
+          return pressed;
+        },
+        getSource() {
+          throw new Error("The handler must not override the button's pressed state");
+        }
+      };
+      controller.onTableDetailsPress(event, "racesTable");
+      assert.equal(model.getProperty("/racesTable"), pressed ? "show" : "hide");
+      assert.equal(model.getProperty("/heatsTable"), "show");
+    }
+  } finally {
+    component.exit();
+    await setImmediate();
+  }
+});
+
+test("changing one table setting leaves other tables and backend refreshes independent", async () => {
+  const component = tableSettingsFixture();
+  try {
+    const model = component.getModel(ModelNames.TableSettings);
+    model.setProperty("/racesTable", "hide");
+    assert.equal(model.getProperty("/heatsTable"), "show");
+    model.setProperty("/athleteEntriesTable", "hide");
+    assert.equal(model.getProperty("/clubEntriesTable"), "show");
+    component.getModel(ModelNames.Race).setData({ id: 47 });
+    component.getModel(ModelNames.Heat).setData({ id: 18 });
+    assert.equal(component.getModel(ModelNames.TableSettings), model);
+    assert.equal(model.getProperty("/racesTable"), "hide");
+    assert.equal(model.getProperty("/athleteEntriesTable"), "hide");
+  } finally {
+    component.exit();
+    await setImmediate();
+  }
+});
+
+test("table selections persist for one component lifetime and new components get fresh device defaults", async () => {
+  const first = tableSettingsFixture();
+  const second = tableSettingsFixture();
+  try {
+    const firstModel = first.getModel(ModelNames.TableSettings);
+    firstModel.setProperty("/racesTable", "hide");
+    assert.equal(first.getModel(ModelNames.TableSettings), firstModel);
+    const secondModel = second.getModel(ModelNames.TableSettings);
+    assert.notEqual(firstModel, secondModel);
+    assert.equal(secondModel.getProperty("/racesTable"), "show");
+    assert.equal(firstModel.getProperty("/racesTable"), "hide");
+  } finally {
+    first.exit();
+    second.exit();
+    await setImmediate();
+  }
 });
 
 test("notification translation keys are migrated consistently in every locale", () => {

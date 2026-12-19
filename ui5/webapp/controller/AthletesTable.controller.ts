@@ -1,4 +1,5 @@
 import { Button$PressEvent } from "sap/m/Button";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import ComboBox, { ComboBox$SelectionChangeEvent } from "sap/m/ComboBox";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
@@ -8,7 +9,7 @@ import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { Routes } from "../model/Routes";
-import type { AthleteRow, Regatta } from "../model/Types";
+import type { AthleteRow, IdRouteArguments } from "../model/Types";
 import BaseTableController from "./BaseTable.controller";
 
 /**
@@ -16,19 +17,19 @@ import BaseTableController from "./BaseTable.controller";
  *
  * @namespace de.regatta_hd.infoportal.controller
  */
-export default class AthletesTable extends BaseTableController {
+export default class AthletesTable extends BaseTableController<AthleteRow> {
   private static readonly ATHLETES_MODEL: string = "athletes";
   private static readonly CLUB_FILTER_MODEL: string = "clubFilter";
 
-  private clubFilter?: Filter;
-  private selectedClubId?: number;
+  private clubFilter: Filter | undefined;
+  private selectedClubId: number | undefined;
   private textSearchFilters: Filter[] = [];
 
   /**
    * Registers list models and both athlete routes.
    * Club restrictions are applied synchronously, even if the requested club has no loaded athletes.
    */
-  onInit(): void {
+  override onInit(): void {
     super.init(super.getView()?.byId("athletesTable") as Table);
 
     super.getView()?.addStyleClass(super.getContentDensityClass());
@@ -46,7 +47,7 @@ export default class AthletesTable extends BaseTableController {
       .getRouter()
       ?.getRoute(Routes.ClubAthletes)
       ?.attachMatched((event: Route$MatchedEvent) => {
-        const clubId: number = Number((event.getParameter("arguments") as any)?.clubId);
+        const clubId = Number((event.getParameters().arguments as IdRouteArguments<"clubId"> | undefined)?.clubId);
         this.applyClubFilter(clubId);
         super.runAsync(this.loadModel(), "Failed to load club athletes:");
       }, this);
@@ -54,6 +55,7 @@ export default class AthletesTable extends BaseTableController {
     super.sortTable("athleteLastNameCol", false, "lastName");
   }
 
+  /** Uses browser history to return, falling back to the launchpad. */
   onNavBack(): void {
     super.navBack(Routes.StartPage);
   }
@@ -64,7 +66,7 @@ export default class AthletesTable extends BaseTableController {
    * @param event - Live-change event containing the new search text; blank text clears the text constraint.
    */
   onSearchFieldLiveChange(event: SearchField$LiveChangeEvent): void {
-    const query: string | undefined = event.getParameters().newValue?.trim();
+    const query = event.getParameters().newValue?.trim();
     this.textSearchFilters = query ? this.createSearchFilters(query) : [];
     this.applyAllFilters();
   }
@@ -75,7 +77,7 @@ export default class AthletesTable extends BaseTableController {
    * @param event - Selection event providing a club ID key; no selection removes the club constraint.
    */
   onClubSelectionChange(event: ComboBox$SelectionChangeEvent): void {
-    const key: string = event.getParameters().selectedItem?.getKey() ?? "";
+    const key = event.getParameters().selectedItem?.getKey() ?? "";
     this.applyClubFilter(key ? Number(key) : undefined);
   }
 
@@ -105,12 +107,21 @@ export default class AthletesTable extends BaseTableController {
   }
 
   /**
+   * Starts asynchronous athlete reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
+    void super.refreshWithFeedback(event.getSource(), () => this.loadModel(), "Failed to refresh athletes:");
+  }
+
+  /**
    * Opens details for the selected athlete.
    *
    * @param event - Selection event whose list item is bound to an athlete with a backend ID.
    */
   onItemPress(event: ListBase$SelectionChangeEvent): void {
-    const athlete = event.getParameter("listItem")?.getBindingContext(AthletesTable.ATHLETES_MODEL)?.getObject() as
+    const athlete = event.getParameters().listItem?.getBindingContext(AthletesTable.ATHLETES_MODEL)?.getObject() as
       AthleteRow | undefined;
     if (!athlete) {
       return;
@@ -123,7 +134,7 @@ export default class AthletesTable extends BaseTableController {
    *
    * @param _item - Selected athlete data; unused because no shared detail state is maintained.
    */
-  protected onItemChanged(_item: any): void {
+  protected onItemChanged(_item: AthleteRow): void {
     // nothing to do yet
   }
 
@@ -141,7 +152,7 @@ export default class AthletesTable extends BaseTableController {
 
   /** Uses the current selection, not a completed request's route, when club choices change. */
   private synchronizeClubSelection(): void {
-    const comboBox = super.getView()?.byId("clubComboBox") as ComboBox;
+    const comboBox = super.getView()?.byId("clubComboBox") as ComboBox | undefined;
     // A nonexistent key alone leaves the previous visual selection intact in UI5.
     comboBox?.setSelectedKey("");
     if (this.selectedClubId !== undefined) {
@@ -151,7 +162,7 @@ export default class AthletesTable extends BaseTableController {
 
   /** Applies text-search alternatives and the optional club constraint together through the base table binding. */
   private applyAllFilters(): void {
-    const allFilters: Filter[] = [...this.textSearchFilters];
+    const allFilters = [...this.textSearchFilters];
     if (this.clubFilter) {
       allFilters.push(this.clubFilter);
     }
@@ -190,10 +201,10 @@ export default class AthletesTable extends BaseTableController {
    * @param athletesModel - Model containing the athlete array from which club choices are derived.
    */
   private populateClubFilterModel(athletesModel: JSONModel): void {
-    const data: any = athletesModel.getData();
-    const athletes: any[] = Array.isArray(data) ? data : [];
+    const data: unknown = athletesModel.getData();
+    const athletes = Array.isArray(data) ? (data as (AthleteRow | null)[]) : [];
     const clubs = new Map<number, string>();
-    athletes.forEach((athlete: any) => {
+    athletes.forEach((athlete) => {
       const club = athlete?.club;
       if (club?.id != null) {
         clubs.set(club.id as number, club.shortName || club.longName || String(club.id));
@@ -220,13 +231,13 @@ export default class AthletesTable extends BaseTableController {
    */
   private async loadModel(): Promise<boolean> {
     const view = super.getView();
-    const regatta: Regatta = await super.getActiveRegatta();
+    const regatta = await super.getActiveRegatta();
     if (view?.isDestroyed() !== false) {
       return false;
     }
     const url = `/api/regattas/${regatta.id}/athletes`;
-    const athletesModel: JSONModel = super.getViewJSONModel(AthletesTable.ATHLETES_MODEL);
-    const succeeded: boolean = await super.updateJSONModel(athletesModel, url);
+    const athletesModel = super.getViewJSONModel(AthletesTable.ATHLETES_MODEL);
+    const succeeded = await super.updateJSONModel(athletesModel, url);
 
     if (succeeded && !view.isDestroyed()) {
       this.populateClubFilterModel(athletesModel);

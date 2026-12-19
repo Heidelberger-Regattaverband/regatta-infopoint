@@ -3,6 +3,9 @@ import $ from "jquery";
 import { LatLng } from "leaflet";
 import Button from "sap/m/Button";
 import MessageToast from "sap/m/MessageToast";
+import PullToRefresh from "sap/m/PullToRefresh";
+import type { Table$PopinChangedEvent } from "sap/m/Table";
+import type { ToggleButton$PressEvent } from "sap/m/ToggleButton";
 import EventBus from "sap/ui/core/EventBus";
 import Controller from "sap/ui/core/mvc/Controller";
 import View from "sap/ui/core/mvc/View";
@@ -10,7 +13,7 @@ import History from "sap/ui/core/routing/History";
 import Router from "sap/ui/core/routing/Router";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { Model$RequestFailedEventParameters } from "sap/ui/model/Model";
-import type { ComponentModelName } from "../model/ModelNames";
+import { ModelNames, type ComponentModelName } from "../model/ModelNames";
 import { Routes, type RouteName } from "../model/Routes";
 import type { Filters, Regatta } from "../model/Types";
 
@@ -20,6 +23,31 @@ import type { Filters, Regatta } from "../model/Types";
  * @namespace de.regatta_hd.infoportal.controller
  */
 export default class BaseController extends Controller {
+  /**
+   * Updates one table's details mode from its toggle button's pressed state.
+   *
+   * @param event - The toggle button press event.
+   * @param tableId - The ID of the table whose details mode is being updated.
+   */
+  onTableDetailsPress(event: ToggleButton$PressEvent, tableId: string): void {
+    const mode = event.getParameters().pressed ? "show" : "hide";
+    this.getComponentJSONModel(ModelNames.TableSettings).setProperty(`/${tableId}`, mode);
+  }
+
+  /**
+   * Shows the details toggle only when responsive columns have left the main table row.
+   *
+   * @param event - The table popin changed event.
+   * @param tableId - The ID of the table whose details toggle visibility is being updated.
+   */
+  onTablePopinChanged(event: Table$PopinChangedEvent, tableId: string): void {
+    const { visibleInPopin = [], hiddenInPopin = [] } = event.getParameters();
+    this.getComponentJSONModel(ModelNames.TableSettings).setProperty(
+      `/required/${tableId}`,
+      visibleInPopin.length > 0 || hiddenInPopin.length > 0
+    );
+  }
+
   /**
    * Shows a message toast with the result of a data update operation.
    *
@@ -70,19 +98,33 @@ export default class BaseController extends Controller {
     $(".sapMMessageToast").addClass("sapMMessageToastDanger");
   }
 
-  /** Shows a nonblocking success toast with the application's existing success styling. */
+  /**
+   * Shows a nonblocking success toast with the application's existing success styling.
+   *
+   * @param message - Text to display.
+   */
   protected showSuccessMessageToast(message: string): void {
     MessageToast.show(message);
     $(".sapMMessageToast").addClass("sapMMessageToastSuccess");
   }
 
-  /** Disables a refresh button until loading and feedback settle, handling rejection once. */
+  /**
+   * Loads data with update feedback and restores the refresh button or pull indicator when loading settles.
+   * Loader errors are logged and reported while the view is alive, rather than propagated to the caller.
+   *
+   * @param control - Refresh button to disable during loading, or pull indicator to reset afterward.
+   * @param load - Loader resolving to `true` on success or `false` on a handled loading failure.
+   * @param errorContext - Console prefix used when the loader throws or rejects.
+   * @returns A promise resolving after loading, feedback, and control restoration, including handled loader failures.
+   */
   protected async refreshWithFeedback(
-    button: Button,
+    control: Button | PullToRefresh,
     load: () => Promise<boolean>,
     errorContext: string
   ): Promise<void> {
-    button.setEnabled(false);
+    if (!(control instanceof PullToRefresh)) {
+      control.setEnabled(false);
+    }
     try {
       this.showDataUpdatedMessage(await load());
     } catch (error) {
@@ -93,7 +135,11 @@ export default class BaseController extends Controller {
         this.showDataUpdatedMessage(false);
       }
     } finally {
-      button.setEnabled(true);
+      if (control instanceof PullToRefresh) {
+        control.hide();
+      } else {
+        control.setEnabled(true);
+      }
     }
   }
 
@@ -132,16 +178,17 @@ export default class BaseController extends Controller {
    * @returns The existing model, or a new, unattached empty model when no model is registered.
    */
   protected getComponentJSONModel(name: ComponentModelName): JSONModel {
-    return (super.getOwnerComponent()?.getModel(name) as JSONModel) ?? new JSONModel();
+    return (super.getOwnerComponent()?.getModel(name) as JSONModel | undefined) ?? new JSONModel();
   }
 
   /**
    * Returns the owning application component's router.
    *
    * @returns The router configured by the owner component's manifest.
+   * @throws When the controller has no owning application component.
    */
   protected getRouter(): Router {
-    return this.getComponent().getRouter();
+    return this.requireComponent().getRouter();
   }
 
   /**
@@ -151,7 +198,7 @@ export default class BaseController extends Controller {
    * @returns The existing model, or a new, unattached empty model when no model is available.
    */
   protected getViewJSONModel(name: string): JSONModel {
-    return (super.getView()?.getModel(name) as JSONModel) ?? new JSONModel();
+    return (super.getView()?.getModel(name) as JSONModel | undefined) ?? new JSONModel();
   }
 
   /**
@@ -171,7 +218,7 @@ export default class BaseController extends Controller {
    * @param target - Named route used when there is no previous hash.
    */
   protected navBack(target: RouteName): void {
-    const previousHash: string | undefined = History.getInstance().getPreviousHash();
+    const previousHash = History.getInstance().getPreviousHash();
     if (previousHash) {
       globalThis.history.back();
     } else {
@@ -184,10 +231,10 @@ export default class BaseController extends Controller {
    *
    * @param key - Resource-bundle key.
    * @param args - Values substituted into translation placeholders.
-   * @returns Translated text, or an empty string if no text is available.
+   * @returns Translated text, or the key when its translation is missing; an absent owner, pending bundle, or nullish text yields an empty string.
    */
-  protected i18n(key: string, args?: any[]): string {
-    return this.getComponent()?.getResourceBundle().getText(key, args) ?? "";
+  protected i18n(key: string, args?: unknown[]): string {
+    return this.getComponent()?.getResourceBundle()?.getText(key, args) ?? "";
   }
 
   /**
@@ -203,8 +250,8 @@ export default class BaseController extends Controller {
     try {
       await model.loadData(url);
       return true;
-    } catch (error: any) {
-      const params: Model$RequestFailedEventParameters = error as Model$RequestFailedEventParameters;
+    } catch (error: unknown) {
+      const params = error as Model$RequestFailedEventParameters;
       console.error((params.statusCode ?? "") + ": " + params.statusText);
       return false;
     } finally {
@@ -212,10 +259,12 @@ export default class BaseController extends Controller {
     }
   }
 
+  /** Opens the launchpad route. */
   protected navToStartPage(): void {
     this.getRouter().navTo(Routes.StartPage);
   }
 
+  /** Opens the races list. */
   navToRaces(): void {
     this.getRouter().navTo(Routes.Races);
   }
@@ -229,6 +278,7 @@ export default class BaseController extends Controller {
     this.getRouter().navTo(Routes.RaceDetails, { raceId: raceId });
   }
 
+  /** Opens the heats list. */
   navToHeats(): void {
     this.getRouter().navTo(Routes.Heats);
   }
@@ -242,6 +292,7 @@ export default class BaseController extends Controller {
     this.getRouter().navTo(Routes.HeatDetails, { heatId: heatId });
   }
 
+  /** Opens the participating-clubs list. */
   navToClubs(): void {
     this.getRouter().navTo(Routes.Clubs);
   }
@@ -255,6 +306,7 @@ export default class BaseController extends Controller {
     this.getRouter().navTo(Routes.ClubDetails, { clubId: clubId }, false /* history*/);
   }
 
+  /** Opens the athletes list without a club-specific route restriction. */
   navToAthletes(): void {
     this.getRouter().navTo(Routes.Athletes);
   }
@@ -262,9 +314,9 @@ export default class BaseController extends Controller {
   /**
    * Opens the athlete list restricted to a club.
    *
-   * @param clubId - Backend club ID passed to the club-specific athlete route.
+   * @param clubId - Backend club ID or string route argument passed to the club-specific athlete route.
    */
-  protected navToClubAthletes(clubId: number): void {
+  protected navToClubAthletes(clubId: number | string): void {
     this.getRouter().navTo(Routes.ClubAthletes, { clubId: clubId });
   }
 
@@ -278,18 +330,19 @@ export default class BaseController extends Controller {
   }
 
   /**
-   * Opens the map, optionally including a location in the route parameters.
+   * Opens the default map route; its current pattern and handler do not consume coordinates.
    *
-   * @param location - Coordinates to pass to the map route, when provided.
+   * @param location - Legacy location argument; coordinates are passed to the router but are not used by the current route.
    */
   navToMap(location?: LatLng): void {
-    let params: any = {};
+    let params: Partial<Pick<LatLng, "lat" | "lng">> = {};
     if (location) {
       params = { lat: location.lat, lng: location.lng };
     }
     this.getRouter().navTo(Routes.Map, params);
   }
 
+  /** Opens notification administration. */
   navToNotifications(): void {
     this.getRouter().navTo(Routes.Notifications);
   }
@@ -300,7 +353,7 @@ export default class BaseController extends Controller {
    * @returns A promise resolving to the active regatta's filter-option payload, not the JSON model itself.
    */
   protected async getFilters(): Promise<Filters> {
-    return (await this.getComponent().getFilters()).getData() as Filters;
+    return (await this.requireComponent().getFilters()).getData() as Filters;
   }
 
   /**
@@ -309,15 +362,29 @@ export default class BaseController extends Controller {
    * @returns A promise resolving to the active-regatta payload, including its backend ID, not the JSON model itself.
    */
   protected async getActiveRegatta(): Promise<Regatta> {
-    return (await this.getComponent().getActiveRegatta()).getData() as Regatta;
+    return (await this.requireComponent().getActiveRegatta()).getData() as Regatta;
   }
 
   /**
    * Accesses the owner using the application component's API.
    *
-   * @returns The owner component cast to the application-specific component type.
+   * @returns The application-specific owner component, or undefined when no owner is connected.
    */
-  private getComponent(): MyComponent {
-    return super.getOwnerComponent() as MyComponent;
+  private getComponent(): MyComponent | undefined {
+    return super.getOwnerComponent() as MyComponent | undefined;
+  }
+
+  /**
+   * Requires an application owner for router and backend operations instead of silently skipping them.
+   *
+   * @returns The connected application component.
+   * @throws When the controller has no owning application component.
+   */
+  private requireComponent(): MyComponent {
+    const component = this.getComponent();
+    if (!component) {
+      throw new Error("Controller has no owning application component");
+    }
+    return component;
   }
 }

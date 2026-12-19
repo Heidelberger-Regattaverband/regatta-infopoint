@@ -6,7 +6,7 @@ import JSONModel from "sap/ui/model/json/JSONModel";
 import ResourceModel from "sap/ui/model/resource/ResourceModel";
 import Formatter from "./model/Formatter";
 import { ModelNames } from "./model/ModelNames";
-import { NavigationData } from "./model/Types";
+import { NavigationData, type Regatta } from "./model/Types";
 
 /**
  * Application component owning shared models, routing, localization, and cached regatta data.
@@ -14,13 +14,13 @@ import { NavigationData } from "./model/Types";
  * @namespace de.regatta_hd.infoportal
  */
 export default class Component extends UIComponent {
-  private contentDensityClass: string;
-  private resourceBundle: ResourceBundle;
-  private beforeUnloadListener?: (event: BeforeUnloadEvent) => void;
+  private contentDensityClass?: string;
+  private resourceBundle?: ResourceBundle;
+  private beforeUnloadListener: ((event: BeforeUnloadEvent) => void) | undefined;
 
   // Memoised promises ensure concurrent callers share a single in-flight request and the cached model thereafter
-  private regattaModelPromise?: Promise<JSONModel>;
-  private filtersModelPromise?: Promise<JSONModel>;
+  private regattaModelPromise: Promise<JSONModel> | undefined;
+  private filtersModelPromise: Promise<JSONModel> | undefined;
 
   static readonly metadata = {
     manifest: "json",
@@ -82,7 +82,7 @@ export default class Component extends UIComponent {
    * Registers models and starts backend bootstrap, then initializes routing after translations are ready.
    * The hook remains synchronous; localization and backend failures are logged.
    */
-  init(): void {
+  override init(): void {
     super.init();
 
     // 1. Register all synchronous, view-bindable models *before* the router
@@ -91,7 +91,26 @@ export default class Component extends UIComponent {
     //    bind against any of these models on its first render.
     super.setModel(new JSONModel(Device).setDefaultBindingMode("OneWay"), ModelNames.Device);
 
-    const identityModel: JSONModel = new JSONModel({
+    // One model, with independent details selections for each table throughout the component's lifetime.
+    const defaultDetailsMode = Device.system.phone ? "hide" : "show";
+    super.setModel(
+      new JSONModel({
+        // Filled by popinChanged; toggles stay hidden until the table reports a pop-in.
+        required: {},
+        racesTable: defaultDetailsMode,
+        heatsTable: defaultDetailsMode,
+        athletesTable: defaultDetailsMode,
+        clubsTable: defaultDetailsMode,
+        scoringTable: defaultDetailsMode,
+        scheduleTable: defaultDetailsMode,
+        athleteEntriesTable: defaultDetailsMode,
+        clubEntriesTable: defaultDetailsMode,
+        raceEntriesTable: defaultDetailsMode
+      }).setDefaultBindingMode("TwoWay"),
+      ModelNames.TableSettings
+    );
+
+    const identityModel = new JSONModel({
       authenticated: false,
       username: "anonymous",
       roles: []
@@ -106,7 +125,7 @@ export default class Component extends UIComponent {
     // The state ({@link NavigationData}) is intentionally kept *separate*
     // from the bound data models so that backend payloads are never
     // mutated with UI metadata.
-    const initialNavigationData: NavigationData = { isFirst: false, isLast: false, disabled: false, back: undefined };
+    const initialNavigationData: NavigationData = { isFirst: false, isLast: false, disabled: false };
     super.setModel(new JSONModel({ ...initialNavigationData }), ModelNames.RaceNavigation);
     super.setModel(new JSONModel({ ...initialNavigationData }), ModelNames.HeatNavigation);
 
@@ -115,9 +134,7 @@ export default class Component extends UIComponent {
 
     // Cache the asynchronously loaded bundle before routing creates controllers and runs formatters.
     // Promise.resolve also accepts an already loaded bundle without changing the synchronous lifecycle hook.
-    const bundle: ResourceBundle | Promise<ResourceBundle> = (
-      super.getModel("i18n") as ResourceModel
-    ).getResourceBundle();
+    const bundle = (super.getModel("i18n") as ResourceModel).getResourceBundle();
     void Promise.resolve(bundle).then(
       (resolved: ResourceBundle) => {
         this.resourceBundle = resolved;
@@ -140,7 +157,7 @@ export default class Component extends UIComponent {
   }
 
   /** Removes the component's browser unload handler before framework destruction. */
-  exit(): void {
+  override exit(): void {
     if (this.beforeUnloadListener) {
       globalThis.removeEventListener("beforeunload", this.beforeUnloadListener);
       this.beforeUnloadListener = undefined;
@@ -187,9 +204,9 @@ export default class Component extends UIComponent {
    * Returns the resource bundle cached during initialization.
    * Routing starts only after this bundle is cached, so route-created controllers can translate immediately.
    *
-   * @returns The shared localization bundle; it may still be unset at runtime before async loading completes.
+   * @returns The shared localization bundle, or undefined before asynchronous loading completes.
    */
-  getResourceBundle(): ResourceBundle {
+  getResourceBundle(): ResourceBundle | undefined {
     return this.resourceBundle;
   }
 
@@ -200,7 +217,7 @@ export default class Component extends UIComponent {
    */
   private async loadActiveRegatta(): Promise<JSONModel> {
     console.debug("Loading active regatta");
-    const model: JSONModel = new JSONModel();
+    const model = new JSONModel();
     await model.loadData("/api/active_regatta");
     console.debug("Active regatta loaded");
     return model;
@@ -213,10 +230,11 @@ export default class Component extends UIComponent {
    * @returns A promise resolving to a newly loaded model containing the active regatta's filter options.
    */
   private async loadFilters(): Promise<JSONModel> {
-    const regattaModel: JSONModel = await this.getActiveRegatta();
+    const regattaModel = await this.getActiveRegatta();
     console.debug("Loading filters");
-    const filtersModel: JSONModel = new JSONModel();
-    const regattaId = regattaModel.getData().id;
+    const filtersModel = new JSONModel();
+    const regatta = regattaModel.getData() as Regatta;
+    const regattaId = regatta.id;
     await filtersModel.loadData(`/api/regattas/${regattaId}/filters`);
     console.debug("Filters loaded");
     return filtersModel;
