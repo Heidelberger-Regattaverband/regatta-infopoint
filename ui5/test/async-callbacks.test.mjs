@@ -615,7 +615,12 @@ const pullRefreshPages = [
   ["Problems", "loadProblems"]
 ];
 
-for (const [name, loader] of pullRefreshPages) {
+const pullRefreshDetails = [
+  ["RaceDetails", "loadRaceModel"],
+  ["HeatDetails", "loadHeatModel"]
+];
+
+for (const [name, loader] of [...pullRefreshPages, ...pullRefreshDetails]) {
   test(`${name} pull-to-refresh reloads once and resets after success, failure, or rejection`, async () => {
     for (const outcome of [true, false, new Error("Synthetic pull refresh failure")]) {
       const controller = new (loadController(name))();
@@ -677,6 +682,86 @@ test("main table pages put phone-only pull-to-refresh first in the page's scroll
         ? readFileSync(new URL("../webapp/view/HeatsTable.fragment.xml", import.meta.url), "utf8")
         : source;
     assert.match(tableSource, /press="\.(?:onRefreshButtonPress|onRefresh)"/, `${name} retains the refresh button`);
+  }
+});
+
+test("detail views put phone-only pull-to-refresh before their tables inside the DynamicPage's scrolling content", () => {
+  for (const [name] of pullRefreshDetails) {
+    const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
+    const pageTag = source.match(/<Page\b(?:[^>"']|"[^"]*"|'[^']*')*>/)?.[0];
+    assert.ok(pageTag);
+    assert.match(pageTag, /enableScrolling="false"/);
+    assert.doesNotMatch(source, /<ScrollContainer/);
+    assert.match(source, /xmlns:control="de\.regatta_hd\.infoportal\.control"/);
+    assert.match(
+      source,
+      /<f:content>\s*<control:DynamicPageContent renderType="Bare" width="100%">\s*<PullToRefresh visible="\{device>\/system\/phone\}" refresh="\.onPullToRefresh"\s*\/>\s*<Table/
+    );
+    assert.match(source, /press="\.onRefreshButtonPress"/, `${name} retains the refresh button`);
+    for (const handler of ["onFirstPress", "onPreviousPress", "onNextPress", "onLastPress", "onNavBack"]) {
+      assert.match(source, new RegExp(`(?:press|navButtonPress)="\\.${handler}"`));
+    }
+  }
+});
+
+test("dynamic-page content reuses its parent's scroll delegate without creating a nested scroller", () => {
+  class FakeVBox {
+    getParent() {
+      return this.parent;
+    }
+  }
+  const module = { exports: {} };
+  const source = readFileSync(new URL("../webapp/control/DynamicPageContent.ts", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }
+  });
+  vm.runInNewContext(outputText, {
+    module,
+    exports: module.exports,
+    require: (id) => {
+      assert.equal(id, "sap/m/VBox", "no additional scrolling implementation is imported");
+      return FakeVBox;
+    }
+  });
+  const renderer = module.exports.default.renderer;
+  assert.equal(typeof renderer, "object", "declare a renderer that inherits VBox's rendering");
+  assert.notEqual(renderer, null, "null disables rendering, hiding both the table and pull indicator");
+  assert.deepEqual({ ...renderer }, { apiVersion: 2 }, "inherit VBox's render method using the current renderer API");
+  const content = new module.exports.default();
+  const delegate = {};
+  content.parent = { getScrollDelegate: () => delegate };
+  assert.equal(content.getScrollDelegate(), delegate);
+  const replacement = {};
+  content.parent = { getScrollDelegate: () => replacement };
+  assert.equal(content.getScrollDelegate(), replacement, "the current parent supplies the delegate");
+});
+
+test("detail pull refresh reloads the current selection or deep link without changing navigation state", async () => {
+  for (const [name, kind, entriesName] of [
+    ["RaceDetails", "race", "raceEntries"],
+    ["HeatDetails", "heat", "heatEntries"]
+  ]) {
+    for (const fromList of [true, false]) {
+      const controller = new (loadController(name))();
+      const selection = new JSONModel(fromList ? { id: 47 } : {});
+      const navigation = new JSONModel({ isFirst: true, isLast: false, disabled: !fromList, back: Routes.Races });
+      const selectionData = selection.getData();
+      const navigationData = navigation.getData();
+      controller.component.getModel = (name) => (name === kind ? selection : navigation);
+      controller[`${kind}Id`] = 7;
+      const entries = new JSONModel();
+      const urls = [];
+      entries.loadData = async (url) => urls.push(url);
+      controller.models.set(entriesName, entries);
+      const control = new FakePullToRefresh();
+      controller.onPullToRefresh({ getSource: () => control });
+      await setImmediate();
+      assert.deepEqual(urls, [`/api/${kind}s/${fromList ? 47 : 7}`]);
+      assert.equal(control.hidden, 1);
+      assert.deepEqual(controller.feedback, [true]);
+      assert.equal(selection.getData(), selectionData);
+      assert.equal(navigation.getData(), navigationData);
+    }
   }
 });
 

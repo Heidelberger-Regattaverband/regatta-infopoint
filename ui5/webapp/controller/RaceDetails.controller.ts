@@ -1,5 +1,6 @@
 import { Button$PressEvent } from "sap/m/Button";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Route$PatternMatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { EventBusChannels, EventBusEvents } from "../model/EventBus";
@@ -115,6 +116,11 @@ export default class RaceDetailsController extends BaseController {
    * @param event - Press event providing the refresh button to disable during loading.
    */
   onRefreshButtonPress(event: Button$PressEvent): void {
+    void super.refreshWithFeedback(event.getSource(), () => this.loadRaceModel(), "Failed to refresh race details:");
+  }
+
+  /** Reloads race details after a downward pull and resets the indicator when loading settles. */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(event.getSource(), () => this.loadRaceModel(), "Failed to refresh race details:");
   }
 

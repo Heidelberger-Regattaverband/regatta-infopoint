@@ -1,4 +1,5 @@
 import { Button$PressEvent } from "sap/m/Button";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Route$PatternMatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { EventBusChannels, EventBusEvents } from "../model/EventBus";
@@ -116,6 +117,16 @@ export default class HeatDetailsController extends BaseController {
    */
   async onRefreshButtonPress(event: Button$PressEvent): Promise<void> {
     await super.refreshWithFeedback(event.getSource(), () => this.loadHeatModel(), "Failed to refresh heat details:");
+  }
+
+  /**
+   *  Reloads heat details after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   * @returns A promise resolving after loading, feedback, and indicator restoration, including handled failures.
+   */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
+    void super.refreshWithFeedback(event.getSource(), () => this.loadHeatModel(), "Failed to refresh heat details:");
   }
 
   /**
