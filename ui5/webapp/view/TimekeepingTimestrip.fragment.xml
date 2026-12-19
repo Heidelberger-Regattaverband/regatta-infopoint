@@ -4,9 +4,11 @@
     id="timestripTable"
     autoPopinMode="true"
     items="{path:'timestrip>/',templateShareable:false}"
+    busy="{timestripPage>/busy}"
     growing="true"
     growingScrollToLoad="true"
     growingThreshold="30"
+    updateStarted=".onTimestripUpdateStarted"
     mode="SingleSelectMaster"
     sticky="HeaderToolbar,ColumnHeaders"
     class="sapUiNoContentPadding"
@@ -16,12 +18,20 @@
     <headerToolbar>
       <OverflowToolbar>
         <content>
+          <Button
+            text="{=!${device>/system/phone}?${i18n>timekeeping.page.latest}:''}"
+            tooltip="{i18n>timekeeping.page.latest}"
+            icon="sap-icon://home"
+            enabled="{= !%{timestripPage>/atTop} &amp;&amp; !%{timestripPage>/busy} }"
+            press=".onLatestPage"
+          />
           <ToolbarSpacer />
           <!-- Refresh button -->
           <Button
             text="{=!${device>/system/phone}?${i18n>common.refresh}:''}"
             tooltip="{i18n>common.refresh}"
             icon="sap-icon://refresh"
+            enabled="{= !%{timestripPage>/busy} }"
             press=".onRefreshButtonPress"
           />
         </content>
@@ -59,16 +69,40 @@
             icon="{= %{timestrip>split} === 'Start' ? 'sap-icon://media-play' : 'sap-icon://stop' }"
             state="None"
           />
-          <ComboBox
-            value="{timestrip>heat_nr}"
-            enabled="{timestrip>persisted}"
-            items="{path:'heats>/',templateShareable:false}"
-            loadItems=".onLoadHeats"
-            change=".onHeatChange"
-          >
-            <core:ListItem key="{heats>number}" text="{heats>number}" />
-          </ComboBox>
-          <Text text="{timestrip>bib}" tooltip="{i18n>timekeeping.bibUnsupported}" />
+          <VBox>
+            <ComboBox
+              value="{timestrip>heat_nr}"
+              enabled="{timestrip>persisted}"
+              visible="{= %{timestrip>split} === 'Start' }"
+              items="{path:'heats>/',templateShareable:false}"
+              loadItems=".onLoadHeats"
+              change=".onHeatChange"
+            >
+              <core:ListItem key="{heats>number}" text="{heats>number}" />
+            </ComboBox>
+            <ComboBox
+              value="{timestrip>heat_nr}"
+              enabled="{timestrip>persisted}"
+              visible="{= %{timestrip>split} === 'Finish' }"
+              items="{path:'startedHeats>/',templateShareable:false}"
+              loadItems=".onLoadHeats"
+              change=".onHeatChange"
+            >
+              <core:ListItem key="{startedHeats>number}" text="{startedHeats>number}" />
+            </ComboBox>
+          </VBox>
+          <VBox>
+            <Text text="{timestrip>bib}" visible="{= %{timestrip>split} === 'Start' }" />
+            <Input
+              type="Number"
+              value="{= %{timestrip>bib} === null ? '' : '' + %{timestrip>bib} }"
+              placeholder="{i18n>common.bib}"
+              tooltip="{i18n>timekeeping.enterBibHint}"
+              visible="{= %{timestrip>split} === 'Finish' }"
+              enabled="{= %{timestrip>persisted} &amp;&amp; %{timestrip>heat_nr} > 0 }"
+              change=".onBibChange"
+            />
+          </VBox>
           <HBox justifyContent="Center">
             <Button
               text="{i18n>timekeeping.retrySave}"

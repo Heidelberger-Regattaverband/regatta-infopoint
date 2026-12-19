@@ -149,9 +149,65 @@ The CLI is the authoritative check and works independently of editor settings.
 
 ## Timekeeping recovery
 
+The timestrip loads 50 persisted timestamps per database page. UI5 growing renders
+rows in batches of 30 and requests the next older database page before exhausting
+the loaded rows. Scroll to load more; when the content fits onscreen, use UI5's
+native **More** trigger. **Latest** or **Refresh** returns to the latest database
+page and scrolls to the top. **Latest** is disabled at the top and enabled below it
+while no page is loading, including scrolling within already rendered rows.
+Pressing it scrolls up immediately.
+The live window stays bounded to 50 persisted rows.
+Growing pauses prepending of unrelated confirmed rows until Latest/Refresh;
+loaded older pages are retained until then.
+Unconfirmed captures remain visible separately and are never dropped by paging.
+Original timestamp strings are used as cursors, preserving sub-millisecond precision.
+While browsing older rows, unrelated new confirmations are deferred. Pressing
+**Start** or **Finish** returns to the live window and scrolls to the new capture;
+its save acknowledgement keeps the row visible without requiring Refresh.
+Start timestamps allow only heat assignment. For a confirmed Finish timestamp,
+save the heat first, then enter a bib in the numeric input (0–32767).
+Start heat choices use the seeded/ready-to-start list. Finish heat choices use
+only heats currently in the Started state (2), loaded via `GetHeatsStarted` /
+`HeatsStarted` on the same WebSocket. The two lists are kept separate.
+No boat list is loaded and the bib does not need to match a database entry.
+Changing a timestamp's heat preserves its bib. Start timestamps have no boat editor.
+Existing start bibs remain read-only. Edits and deletes work on older pages without
+a cached actor snapshot.
+
+Heat assignment sends `UpdateTimestamp: { time, heat_nr }`. Bib editing sends
+`UpdateTimestamp: { time, heat_nr, bib }`, where heat_nr must still equal the saved
+heat. This operation changes only the bib: the server checks the timestamp's
+regatta, Finish type, saved heat, and non-negative SMALLINT range. Bibs are not
+looked up in CompEntries or Entry. Changes are sent on Enter or when leaving the
+field; failures keep the last acknowledged values. Empty or invalid input does
+not write anything. Heat assignment still verifies that the heat exists in this
+regatta, requiring read access to Comp.
+Both capture buttons send `AddTimestamp: { time, split }`, with the original UTC
+time and `split` set to `"Start"` or `"Finish"`. Numeric/localized split values
+are not accepted. Other clients may omit time or send `null` to sample the server
+clock; browser captures always provide their recorded time.
+If loading fails, use Refresh after restoring the connection; scrolling does not
+repeatedly retry a failing request.
+
+The WebSocket request is `GetTimestripPage: { before, request_id }`; `before` is
+`null` for the latest page or the exact `next_before` string from the previous
+page. `TimeStripPage` replies include `request_id`, `time_stamps`, and `next_before`.
+A `null` cursor marks the final page; a non-null cursor allows loading older rows.
+Page errors use `TimeStripPageError` with the same request ID.
+Each active page read has a 10-second deadline, including pool acquisition.
+A timeout returns a page error and releases the read slot; use Refresh to retry.
+The server runs one page read at a time and retains only the newest pending request,
+without blocking WebSocket heartbeat processing.
+Obsolete replies are ignored, and known capture/edit/delete acknowledgements are
+merged into an in-flight page so a slow read cannot undo confirmed changes.
+Only the paged protocol and unified capture command are supported. Deploy the updated
+backend before or with the frontend; older clients using `GetTimestrip`, `AddStart`, or
+`AddFinish` must reload with the updated frontend.
+
 If a capture remains **Not confirmed**, reconnect using the header connection-status
 button, then use **Retry save** on that row. This resends the original timestamp and
-Start/Finish type, not the current time. The server inserts a missing capture or
+Start/Finish type via `RetryTimestamp: { time, split }`, not the current time.
+Retry remains a separate command requiring the original time. The server inserts a missing capture or
 confirms an already-saved matching row without changing its heat/bib assignments.
 Rows use the same highlight colors as races and heats: green means persisted,
 orange means not confirmed. Row tooltips provide the persistence/recovery details;
@@ -160,7 +216,7 @@ The row stays unconfirmed until the server acknowledges persistence; retries are
 never automatic. Pending original times and Start/Finish types are buffered in
 browser session storage, separately for each regatta. They survive a reload and
 re-login in the same tab and are restored when the Timekeeping view opens. A server
-acknowledgement or persisted snapshot removes confirmed entries from the buffer.
+acknowledgement or persisted page row removes confirmed entries from the buffer.
 Closing the tab or clearing browser storage removes the buffer. If buffering fails,
 the app warns you to keep the page open and copy the times before reloading. Captures
 already lost before this buffering feature was installed cannot be recovered from it.

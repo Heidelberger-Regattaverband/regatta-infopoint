@@ -66,7 +66,8 @@ Key modules:
 - `db/src/error.rs` — `DbError` enum (`Tiberius`, `Pool`, `CacheMessage`, `CacheDriver`, `Custom`, `NotFound`); `NotFound` maps to HTTP 404 in `infoportal`
 - `db/src/tiberius/` — `connection.rs`, `pool.rs` (global pool), `user_pool.rs` (per-user pool for admin writes), `row_column.rs` (typed row deserialization traits)
 - `db/src/cache.rs` — `Cache<K,V>` / `Caches` abstraction
-- `db/src/timekeeper/` — `Timestamp` (persist start/finish times), `TimeStrip` (ordered timestamps)
+- `db/src/timekeeper/` — `Timestamp` (persist start/finish times), `TimeStrip` (database-only regatta access)
+- `db/src/timekeeper/timestrip.rs` — `TimeStrip` provides immutable database paging (50 rows) and timestamp-scoped writes without retaining timestamps; the terminal owns and refreshes its displayed page after successful writes
 - `db/src/aquarius/flags_scraper.rs` — Scrapes athlete flag images
 
 ### `aquarius` (library)
@@ -89,6 +90,8 @@ Authentication: `Option<Identity>` on read endpoints; `auth::authenticate` → p
 
 ### `timekeeper` (binary)
 Standalone ratatui TUI for entering race start/finish timestamps at the finish line. Uses the same `db` library. CLI args via clap. Tabs: heats, timestrip, logs. Has `build.rs` (embeds git hash + build timestamp via `built` crate). Has `timekeeper/review.md`.
+
+The app owns a database-only `TimeStrip`; `TimeStripTab` owns the latest 50-row display page plus unconfirmed session captures and preserves selection by timestamp. Input-thread timestamps prevent queued database work from shifting Start/Finish times. Capture/edit/delete operations refresh the page after persistence, and `r` performs a manual refresh; rendering never queries SQL. Failed captures stay visible with a footer warning and can be saved explicitly with `s`; `q` protects pending captures and `Q` discards them and quits.
 
 ## Frontend (`ui5/`)
 SAP OpenUI5 TypeScript SPA. 18 XML views (App, Launchpad, RacesTable, RaceDetails, HeatsTable, HeatDetails, AthletesTable, AthleteDetails, ClubsTable, ClubDetails, ScoringTable, ScheduleTable, Statistics, Timekeeping, Map, Monitoring, Notifications, Problems) + 10 XML fragments (HeatsTable, HeatsFilterDialog, HeatsSortDialog, RacesFilterDialog, RacesSortDialog, AthletesSortDialog, ClubsTableSortDialog, LoginPopover, TimekeepingAquarius, TimekeepingTimestrip). One TypeScript controller per view. Leaflet 1.9.x for the map view. i18n: German + English.
