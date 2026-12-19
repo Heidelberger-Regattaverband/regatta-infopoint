@@ -310,16 +310,23 @@ export default abstract class BaseTableController<Row = unknown> extends BaseCon
   }
 
   /**
-   * Selects a rendered row, resets detail-navigation state, and passes its bound data to the subclass.
+   * Selects a bound rendered row, resets detail-navigation state, and passes its data to the subclass.
+   * Missing indices, binding contexts, or row data leave selection and navigation state unchanged.
    *
-   * @param index - Zero-based index of an existing rendered item in the table.
+   * @param index - Zero-based rendered-item index; missing or unbound items are ignored.
    */
   private setCurrentItem(index: number): void {
     const items = this.table.getItems();
-    this.table.setSelectedItem(items[index]);
+    const selectedItem = items[index];
+    if (!selectedItem) {
+      return;
+    }
 
-    // gets the selected item in a generic way
-    const item = this.table.getSelectedItem()?.getBindingContext(this.bindingModel)?.getObject() as Row;
+    const item = selectedItem.getBindingContext(this.bindingModel)?.getObject() as Row | undefined;
+    if (item == null) {
+      return;
+    }
+    this.table.setSelectedItem(selectedItem);
 
     // Store navigation meta-information in the dedicated nav model,
     // not on the data object. The disabled/back fields are reset because navigating

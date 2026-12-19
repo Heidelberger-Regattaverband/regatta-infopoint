@@ -281,9 +281,9 @@ export default class LaunchpadController extends BaseController {
   /**
    * Reads the session flag used to choose between login and logout actions.
    *
-   * @returns The identity model's authentication flag; it may be unset if the model is unavailable.
+   * @returns Whether the stored authentication flag is truthy; missing or null flags yield false.
    */
   private isAuthenticated(): boolean {
-    return this.getViewJSONModel("identity")?.getProperty("/authenticated");
+    return Boolean(this.getViewJSONModel("identity")?.getProperty("/authenticated"));
   }
 }

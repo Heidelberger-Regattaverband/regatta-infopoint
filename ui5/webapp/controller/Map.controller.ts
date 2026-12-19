@@ -50,8 +50,8 @@ export default class MapController extends BaseController {
     super.getRouter()?.getRoute(Routes.Map)?.attachMatched(this.onRouteMatched, this);
     super.getRouter()?.getRoute(Routes.MapClub)?.attachMatched(this.onRouteMatched, this);
 
-    this.centerClubsButton = this.byId("centerClubsButton") as MenuItem;
-    this.centerRegattaButton = this.byId("centerRegattaButton") as MenuItem;
+    this.centerClubsButton = this.byId("centerClubsButton") as MenuItem | undefined;
+    this.centerRegattaButton = this.byId("centerRegattaButton") as MenuItem | undefined;
   }
 
   /**

@@ -73,7 +73,7 @@ export default class TimekeepingController extends BaseController {
   /** Registers timekeeping models, visibility-scoped keyboard shortcuts, and route connection. */
   onInit(): void {
     this.table = this.byId("timestripTable") as Table;
-    this.statusButton = this.byId("timekeepingStatusButton") as Button;
+    this.statusButton = this.byId("timekeepingStatusButton") as Button | undefined;
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.getView()?.addEventDelegate({ onBeforeShow: this.onBeforeShow, onBeforeHide: this.onBeforeHide }, this);
     super.setViewModel(
@@ -211,7 +211,7 @@ export default class TimekeepingController extends BaseController {
    */
   onLoadHeats(event: ComboBoxBase$LoadItemsEvent): void {
     this.sendCommand({ GetHeatsReadyToStart: null });
-    const binding: ListBinding | undefined = event.getSource().getBinding("items") as ListBinding;
+    const binding = event.getSource().getBinding("items") as ListBinding | undefined;
     if (binding) {
       binding.resume();
     } else {

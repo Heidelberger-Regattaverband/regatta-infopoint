@@ -48,7 +48,7 @@ export default class ScheduleTableController extends BaseController {
   onSearchFieldLiveChange(event: SearchField$LiveChangeEvent): void {
     const query = event.getParameters().newValue?.trim();
     const searchFilters = query ? this.createSearchFilters(query) : [];
-    const binding = this.table.getBinding("items") as ListBinding;
+    const binding = this.table.getBinding("items") as ListBinding | undefined;
     binding?.filter(searchFilters);
   }
 

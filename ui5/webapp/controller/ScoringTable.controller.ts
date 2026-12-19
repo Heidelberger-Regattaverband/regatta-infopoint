@@ -21,7 +21,7 @@ export default class ScoringTableController extends BaseController {
 
   /** Registers the scoring model and refreshes it when the scoring route matches. */
   onInit(): void {
-    this.table = super.getView()?.byId("scoringTable") as Table;
+    this.table = super.getView()?.byId("scoringTable") as Table | undefined;
 
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.setViewModel(this.scoringModel, "scoring");
@@ -46,7 +46,7 @@ export default class ScoringTableController extends BaseController {
   onSearchFieldLiveChange(event: SearchField$LiveChangeEvent): void {
     const query = event.getParameters().newValue?.trim();
     const searchFilters = query ? this.createSearchFilters(query) : [];
-    const binding: ListBinding | undefined = this.table?.getBinding("items") as ListBinding;
+    const binding = this.table?.getBinding("items") as ListBinding | undefined;
     binding?.filter(searchFilters);
   }
 

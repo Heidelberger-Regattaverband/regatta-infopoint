@@ -152,7 +152,7 @@ export default class AthletesTable extends BaseTableController<AthleteRow> {
 
   /** Uses the current selection, not a completed request's route, when club choices change. */
   private synchronizeClubSelection(): void {
-    const comboBox = super.getView()?.byId("clubComboBox") as ComboBox;
+    const comboBox = super.getView()?.byId("clubComboBox") as ComboBox | undefined;
     // A nonexistent key alone leaves the previous visual selection intact in UI5.
     comboBox?.setSelectedKey("");
     if (this.selectedClubId !== undefined) {

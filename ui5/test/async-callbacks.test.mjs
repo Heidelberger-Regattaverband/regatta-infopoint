@@ -399,6 +399,15 @@ class Controller {
   }
 }
 
+// UI5 events support both accessors; fixtures must not depend on which one a handler uses.
+function controlEvent(parameters, source) {
+  return {
+    getSource: () => source,
+    getParameter: (name) => parameters[name],
+    getParameters: () => parameters
+  };
+}
+
 function loadController(name) {
   if (modules.has(name)) return modules.get(name);
   const filename = new URL(`../webapp/controller/${name}.controller.ts`, import.meta.url);
@@ -857,12 +866,12 @@ test("all seven row-selection handlers ignore missing selections, contexts, and 
       { getBindingContext: () => ({ getObject: () => undefined }) },
       { getBindingContext: () => ({ getObject: () => null }) }
     ]) {
-      assert.doesNotThrow(() => controller[handler]({ getParameter: () => item }));
+      assert.doesNotThrow(() => controller[handler](controlEvent({ listItem: item })));
       assert.deepEqual(calls, [], `${name} must not alter state without a bound row`);
     }
     if (name.endsWith("Details")) {
       for (const entry of [{}, { heats: [] }]) {
-        controller[handler]({ getParameter: () => ({ getBindingContext: () => ({ getObject: () => entry }) }) });
+        controller[handler](controlEvent({ listItem: { getBindingContext: () => ({ getObject: () => entry }) } }));
         assert.deepEqual(calls, [], "omitted race/heat links cannot navigate");
       }
     }
@@ -928,7 +937,7 @@ test("list selections read bound objects directly and preserve IDs, first/last f
         },
         getItems: () => [item, {}]
       };
-      controller.onItemPress({ getParameter: () => item });
+      controller.onItemPress(controlEvent({ listItem: item }));
       assert.equal(reads, 1);
       assert.deepEqual(navigations, [{ route, params: { [param]: id } }]);
       if (target === "race" || target === "heat") {
@@ -952,9 +961,9 @@ function mapFixture(render = true) {
   const rendered = (element = container) =>
     controller.onMapAfterRendering({ getSource: () => ({ getDomRef: () => element }) });
   const match = (clubId) =>
-    controller.routes.get(clubId === undefined ? Routes.Map : Routes.MapClub)({
-      getParameter: () => (clubId === undefined ? {} : { clubId: String(clubId) })
-    });
+    controller.routes.get(clubId === undefined ? Routes.Map : Routes.MapClub)(
+      controlEvent({ arguments: clubId === undefined ? {} : { clubId: String(clubId) } })
+    );
   if (render) rendered();
   return { controller, container, rendered, match };
 }
@@ -1460,7 +1469,7 @@ test("club title athletes button follows the map button and opens the current cl
   });
   controller.loadData = async () => [true, true];
   for (const clubId of ["7", "47"]) {
-    await controller.onPatternMatched({ getParameter: () => ({ clubId }) });
+    await controller.onPatternMatched(controlEvent({ arguments: { clubId } }));
     controller.onAthletesPress();
     assert.deepEqual(navigations.at(-1), { route: Routes.ClubAthletes, params: { clubId } });
   }
@@ -2198,7 +2207,7 @@ function timestampChangeEvent(controller, value) {
       this.selectedKey = key;
     }
   };
-  return { getSource: () => source, getParameter: () => value };
+  return controlEvent({ value }, source);
 }
 
 function confirmTimestampDeletion(controller, action = "OK") {
@@ -2880,7 +2889,7 @@ test("heat assignment accepts whole-number bounds, leading zeros, and surroundin
 test("timestamp mutation handlers ignore missing binding contexts", () => {
   const { controller } = connectedTimekeepingFixture();
   const confirmationsBefore = confirmations.length;
-  const unbound = { getSource: () => ({ getBindingContext: () => undefined }), getParameter: () => "12" };
+  const unbound = controlEvent({ value: "12" }, { getBindingContext: () => undefined });
   controller.onHeatChange(unbound);
   controller.onDeleteTimestamp(unbound);
   controller.onRetryTimestamp(unbound);
@@ -3581,6 +3590,105 @@ test("component JSON model access accepts supported names and preserves its exis
   assert.equal(models.has(ModelNames.Filters), false, "the fallback remains unattached");
 });
 
+test("unowned controllers retain optional fallbacks and reject required router/backend operations", async () => {
+  const controller = new BaseController();
+  controller.component = undefined;
+  assert.equal(controller.getComponent(), undefined);
+  assert.equal(controller.getContentDensityClass(), "sapUiSizeCozy");
+  assert.equal(controller.getEventBus(), undefined);
+  assert.equal(controller.i18n("msg.dataUpdated"), "");
+  assert.deepEqual(controller.getComponentJSONModel(ModelNames.Race).getData(), {});
+  assert.deepEqual(controller.getViewJSONModel("missing").getData(), {});
+  assert.throws(() => controller.getRouter(), /no owning application component/);
+  await assert.rejects(controller.getActiveRegatta(), /no owning application component/);
+  await assert.rejects(controller.getFilters(), /no owning application component/);
+
+  const owned = new BaseController();
+  const router = {};
+  owned.component.getRouter = () => router;
+  const regatta = { id: 7 };
+  const filters = { dates: ["2026-05-23"] };
+  owned.component.getActiveRegatta = async () => new JSONModel(regatta);
+  owned.component.getFilters = async () => new JSONModel(filters);
+  assert.equal(owned.getComponent(), owned.component);
+  assert.equal(owned.getRouter(), router);
+  assert.equal(await owned.getActiveRegatta(), regatta);
+  assert.equal(await owned.getFilters(), filters);
+});
+
+test("translation lookup tolerates a pending bundle and retains ready-bundle arguments and fallback", () => {
+  const controller = new BaseController();
+  controller.component.getResourceBundle = () => undefined;
+  assert.equal(controller.i18n("msg.dataUpdated"), "");
+  const calls = [];
+  controller.component.getResourceBundle = () => ({
+    getText: (key, args) => {
+      calls.push({ key, args });
+      return key === "missing" ? undefined : `${key}: ${args.join(", ")}`;
+    }
+  });
+  const args = [7, "Regatta"];
+  assert.equal(controller.i18n("title", args), "title: 7, Regatta");
+  assert.deepEqual(calls, [{ key: "title", args }]);
+  assert.equal(controller.i18n("missing"), "");
+});
+
+test("authentication lookup always returns a boolean and preserves the existing login/logout truthiness", () => {
+  for (const flag of [true, false, undefined, null, 1, 0, "", "false"]) {
+    const controller = new (loadController("Launchpad"))();
+    controller.models.set("identity", new JSONModel({ authenticated: flag }));
+    assert.equal(controller.isAuthenticated(), Boolean(flag));
+    const actions = [];
+    controller.logout = () => actions.push("logout");
+    controller.popover = { isOpen: () => true, close: () => actions.push("close login") };
+    controller.onShowLoginPress(controlEvent({}, {}));
+    assert.deepEqual(actions, [flag ? "logout" : "close login"]);
+  }
+  const controller = new (loadController("Launchpad"))();
+  assert.equal(controller.isAuthenticated(), false, "an absent identity model remains unauthenticated");
+});
+
+test("optional control and binding lookups keep their existing missing-value paths", () => {
+  const athletes = new (loadController("AthletesTable"))();
+  athletes.view.byId = () => undefined;
+  athletes.selectedClubId = 7;
+  assert.doesNotThrow(() => athletes.synchronizeClubSelection());
+
+  for (const name of ["ClubDetails", "ScoringTable"]) {
+    const controller = new (loadController(name))();
+    controller.view.byId = () => undefined;
+    controller.onInit();
+    assert.equal(controller.table, undefined);
+    assert.doesNotThrow(() => controller.onSearchFieldLiveChange(controlEvent({ newValue: "47" })));
+    controller.table = { getBinding: () => undefined };
+    assert.doesNotThrow(() => controller.onSearchFieldLiveChange(controlEvent({ newValue: "47" })));
+  }
+
+  const schedule = new (loadController("ScheduleTable"))();
+  schedule.view.byId = () => ({ getBinding: () => undefined });
+  schedule.onInit();
+  assert.doesNotThrow(() => schedule.onSearchFieldLiveChange(controlEvent({ newValue: "47" })));
+
+  const map = new (loadController("Map"))();
+  map.control = undefined;
+  map.onInit();
+  assert.equal(map.centerClubsButton, undefined);
+  assert.equal(map.centerRegattaButton, undefined);
+  assert.doesNotThrow(() => map.onCenterButtonPress(controlEvent({}, {})));
+
+  const timekeeping = new (loadController("Timekeeping"))();
+  timekeeping.byId = (id) => (id === "timestripTable" ? {} : undefined);
+  timekeeping.onInit();
+  assert.equal(timekeeping.statusButton, undefined);
+  const commands = [];
+  timekeeping.sendCommand = (command) => commands.push(command);
+  timekeeping.onLoadHeats(controlEvent({}, { getBinding: () => undefined }));
+  assert.deepEqual(
+    commands.map((command) => ({ ...command })),
+    [{ GetHeatsReadyToStart: null }]
+  );
+});
+
 test("component model and channel signatures reject unsupported names and broad strings while view-local access stays unrestricted", () => {
   const configPath = new URL("../tsconfig.json", import.meta.url).pathname;
   const config = ts.readConfigFile(configPath, ts.sys.readFile);
@@ -3590,6 +3698,8 @@ test("component model and channel signatures reject unsupported names and broad 
   const fixture = `
     import BaseController from "../controller/Base.controller";
     import BaseTableController from "../controller/BaseTable.controller";
+    import type Component from "../Component";
+    import type ResourceBundle from "sap/base/i18n/ResourceBundle";
     import type Table from "sap/m/Table";
     import { ModelNames, type ComponentModelName } from "./ModelNames";
     import { EventBusChannels, EventBusEvents, type EventBusChannel, type EventBusEventId } from "./EventBus";
@@ -3605,6 +3715,13 @@ test("component model and channel signatures reject unsupported names and broad 
     const athlete: AthleteRow = { id: 1, firstName: "Ada", lastName: "Example", year: 2000, club: { shortName: "Club" } };
     const club: ClubRow = { id: 1, shortName: "Club" };
     const entry: EntryRow = { race, heats: [{ id: 2 }] };
+
+    function bundleContract(component: Component): void {
+      const pending: ResourceBundle | undefined = component.getResourceBundle();
+      // @ts-expect-error Resource-bundle readiness must be established before treating it as available.
+      const guaranteed: ResourceBundle = component.getResourceBundle();
+      if (pending) pending.getText("app.title");
+    }
 
     const route: IdRouteArguments<"raceId"> = { raceId: "47" };
     // @ts-expect-error UI5 route arguments remain strings until explicitly converted.
@@ -3752,6 +3869,91 @@ test("base-table navigation subscriptions preserve event IDs and cleanup only th
   assert.equal(bus.subscriptions.length, 0);
 });
 
+function tableNavigationFixture(items) {
+  const controller = new (loadController("BaseTable"))();
+  const bus = new FakeEventBus();
+  const initialState = { isFirst: false, isLast: false, disabled: true, back: Routes.Races };
+  const navigation = new JSONModel(initialState);
+  const selections = [];
+  const changes = [];
+  let selected = null;
+  const table = {
+    getBindingInfo: () => ({ model: "races" }),
+    getItems: () => items,
+    getSelectedItem: () => selected,
+    indexOfItem: (item) => items.indexOf(item),
+    setSelectedItem: (item) => {
+      selections.push(item);
+      selected = item;
+    },
+    getGrowingInfo: () => ({ actual: items.length }),
+    setGrowingThreshold() {},
+    getBinding: () => ({ filter() {} })
+  };
+  controller.component.getEventBus = () => bus;
+  controller.component.getModel = () => navigation;
+  controller.init(table, EventBusChannels.Race, ModelNames.RaceNavigation);
+  controller.onItemChanged = (item) => {
+    changes.push(item);
+    bus.publish(EventBusChannels.Race, EventBusEvents.ItemChanged, {});
+  };
+  return { controller, bus, navigation, initialState, selections, changes, table };
+}
+
+test("empty, invalid, and unbound table selections do not dispatch row changes or alter navigation", () => {
+  for (const items of [
+    [],
+    [{ getBindingContext: () => undefined }],
+    [{ getBindingContext: () => ({ getObject: () => undefined }) }],
+    [{ getBindingContext: () => ({ getObject: () => null }) }]
+  ]) {
+    const fixture = tableNavigationFixture(items);
+    for (const event of [EventBusEvents.First, EventBusEvents.Previous, EventBusEvents.Next, EventBusEvents.Last]) {
+      fixture.bus.publish(EventBusChannels.Race, event, {});
+    }
+    for (const index of [-1, 10, 0.5]) fixture.controller.setCurrentItem(index);
+    assert.deepEqual(fixture.selections, []);
+    assert.deepEqual(fixture.changes, []);
+    assert.equal(fixture.navigation.getData(), fixture.initialState);
+    assert.ok(fixture.bus.published.every(({ event }) => event !== EventBusEvents.ItemChanged));
+    fixture.controller.onExit();
+  }
+});
+
+test("valid table navigation preserves first/previous/next/last selection and navigation flags", () => {
+  const data = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  const items = data.map((row) => ({ getBindingContext: () => ({ getObject: () => row }) }));
+  const fixture = tableNavigationFixture(items);
+  for (const [event, index] of [
+    [EventBusEvents.First, 0],
+    [EventBusEvents.Next, 1],
+    [EventBusEvents.Previous, 0],
+    [EventBusEvents.Last, 2],
+    [EventBusEvents.Previous, 1]
+  ]) {
+    fixture.bus.publish(EventBusChannels.Race, event, {});
+    assert.equal(fixture.table.getSelectedItem(), items[index]);
+    assert.equal(fixture.changes.at(-1), data[index]);
+    assert.deepEqual(
+      { ...fixture.navigation.getData() },
+      { isFirst: index === 0, isLast: index === 2, disabled: false, back: undefined }
+    );
+  }
+  assert.deepEqual(fixture.changes, [data[0], data[1], data[0], data[2], data[1]]);
+  fixture.controller.onExit();
+});
+
+test("generic table navigation rejects only missing row data, not valid falsey values", () => {
+  for (const value of [false, 0, ""]) {
+    const item = { getBindingContext: () => ({ getObject: () => value }) };
+    const fixture = tableNavigationFixture([item]);
+    fixture.bus.publish(EventBusChannels.Race, EventBusEvents.First, {});
+    assert.deepEqual(fixture.changes, [value]);
+    assert.deepEqual(fixture.selections, [item]);
+    fixture.controller.onExit();
+  }
+});
+
 for (const [name, channel, load] of [
   ["RaceDetails", EventBusChannels.Race, "loadRaceModel"],
   ["HeatDetails", EventBusChannels.Heat, "loadHeatModel"]
@@ -3817,11 +4019,7 @@ test("entry navigation keeps race/heat selections and back targets in the shared
     const navigations = [];
     controller.component.getModel = (key) => models.get(key);
     controller.component.getRouter = () => ({ navTo: (route, params) => navigations.push({ route, params }) });
-    controller[handler]({
-      getParameter: () => ({
-        getBindingContext: () => ({ getObject: () => data })
-      })
-    });
+    controller[handler](controlEvent({ listItem: { getBindingContext: () => ({ getObject: () => data }) } }));
     assert.equal(models.get(target).getData().id, 47);
     assert.deepEqual(
       { ...models.get(`${target}Nav`).getData() },
@@ -3888,10 +4086,13 @@ test("i18n loads asynchronously and routing waits for the cached bundle and form
   component.bootstrap = async () => {
     steps.push("backend");
   };
+  assert.equal(component.getResourceBundle(), undefined, "the bundle is not ready before initialization");
   assert.equal(component.init(), undefined, "the UI5 lifecycle hook must stay synchronous");
   assert.deepEqual(steps, ["backend"]);
+  assert.equal(component.getResourceBundle(), undefined, "the getter exposes the pending bundle state");
   resolve(resolved);
   await setImmediate();
+  assert.equal(component.getResourceBundle(), resolved);
   assert.deepEqual(steps, ["backend", "formatter", "router"]);
   component.exit();
 });
@@ -4268,9 +4469,9 @@ test("heat route arguments are consumed synchronously, before a pooled event is 
     return Promise.resolve(true);
   };
   controller.onInit();
-  const event = { getParameter: () => ({ heatId: 47 }) };
+  const event = controlEvent({ arguments: { heatId: 47 } });
   assert.equal(controller.routes.get(Routes.HeatDetails)(event), undefined);
-  event.getParameter = () => {
+  event.getParameter = event.getParameters = () => {
     throw new Error("Event was already cleared");
   };
   assert.deepEqual(loads, [47]);
@@ -4288,9 +4489,9 @@ test("club athlete filters capture and apply the club ID before loading", async 
   controller.loadModel = () => loaded;
   controller.applyClubFilter = (id) => filters.push(id);
   controller.onInit();
-  const event = { getParameter: () => ({ clubId: 7 }) };
+  const event = controlEvent({ arguments: { clubId: 7 } });
   assert.equal(controller.routes.get(Routes.ClubAthletes)(event), undefined);
-  event.getParameter = () => {
+  event.getParameter = event.getParameters = () => {
     throw new Error("Event was already cleared");
   };
   assert.deepEqual(filters, [7]);
@@ -4328,9 +4529,9 @@ function athletesFixture(athletes = []) {
     model.setData(athletes);
   };
   const match = (clubId) =>
-    controller.routes.get(clubId === undefined ? Routes.Athletes : Routes.ClubAthletes)({
-      getParameter: () => (clubId === undefined ? {} : { clubId: String(clubId) })
-    });
+    controller.routes.get(clubId === undefined ? Routes.Athletes : Routes.ClubAthletes)(
+      controlEvent({ arguments: clubId === undefined ? {} : { clubId: String(clubId) } })
+    );
   const visibleIds = () =>
     Array.from(model.getData())
       .filter((athlete) => applied.every((filter) => matchesClubSearch(filter, athlete)))

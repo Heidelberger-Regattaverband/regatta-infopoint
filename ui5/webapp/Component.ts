@@ -15,7 +15,7 @@ import { NavigationData } from "./model/Types";
  */
 export default class Component extends UIComponent {
   private contentDensityClass: string;
-  private resourceBundle: ResourceBundle;
+  private resourceBundle?: ResourceBundle;
   private beforeUnloadListener?: (event: BeforeUnloadEvent) => void;
 
   // Memoised promises ensure concurrent callers share a single in-flight request and the cached model thereafter
@@ -204,9 +204,9 @@ export default class Component extends UIComponent {
    * Returns the resource bundle cached during initialization.
    * Routing starts only after this bundle is cached, so route-created controllers can translate immediately.
    *
-   * @returns The shared localization bundle; it may still be unset at runtime before async loading completes.
+   * @returns The shared localization bundle, or undefined before asynchronous loading completes.
    */
-  getResourceBundle(): ResourceBundle {
+  getResourceBundle(): ResourceBundle | undefined {
     return this.resourceBundle;
   }
 

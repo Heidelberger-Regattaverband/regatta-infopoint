@@ -30,7 +30,7 @@ export default class ClubDetailsController extends BaseController {
   onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
 
-    this.table = super.getView()?.byId("clubEntriesTable") as Table;
+    this.table = super.getView()?.byId("clubEntriesTable") as Table | undefined;
 
     super.setViewModel(new JSONModel(), ClubDetailsController.ENTRIES_MODEL);
     super.setViewModel(new JSONModel(), ClubDetailsController.CLUB_MODEL);
@@ -104,7 +104,7 @@ export default class ClubDetailsController extends BaseController {
     const query = event.getParameters().newValue?.trim();
     const searchFilters = query ? this.createSearchFilters(query) : [];
 
-    const binding: ListBinding | undefined = this.table?.getBinding("items") as ListBinding;
+    const binding = this.table?.getBinding("items") as ListBinding | undefined;
     binding?.filter(searchFilters);
   }
 

@@ -185,9 +185,10 @@ export default class BaseController extends Controller {
    * Returns the owning application component's router.
    *
    * @returns The router configured by the owner component's manifest.
+   * @throws When the controller has no owning application component.
    */
   protected getRouter(): Router {
-    return this.getComponent().getRouter();
+    return this.requireComponent().getRouter();
   }
 
   /**
@@ -230,10 +231,10 @@ export default class BaseController extends Controller {
    *
    * @param key - Resource-bundle key.
    * @param args - Values substituted into translation placeholders.
-   * @returns Translated text, or the key when its translation is missing; an absent owner or nullish text yields an empty string.
+   * @returns Translated text, or the key when its translation is missing; an absent owner, pending bundle, or nullish text yields an empty string.
    */
   protected i18n(key: string, args?: unknown[]): string {
-    return this.getComponent()?.getResourceBundle().getText(key, args) ?? "";
+    return this.getComponent()?.getResourceBundle()?.getText(key, args) ?? "";
   }
 
   /**
@@ -352,7 +353,7 @@ export default class BaseController extends Controller {
    * @returns A promise resolving to the active regatta's filter-option payload, not the JSON model itself.
    */
   protected async getFilters(): Promise<Filters> {
-    return (await this.getComponent().getFilters()).getData() as Filters;
+    return (await this.requireComponent().getFilters()).getData() as Filters;
   }
 
   /**
@@ -361,15 +362,29 @@ export default class BaseController extends Controller {
    * @returns A promise resolving to the active-regatta payload, including its backend ID, not the JSON model itself.
    */
   protected async getActiveRegatta(): Promise<Regatta> {
-    return (await this.getComponent().getActiveRegatta()).getData() as Regatta;
+    return (await this.requireComponent().getActiveRegatta()).getData() as Regatta;
   }
 
   /**
    * Accesses the owner using the application component's API.
    *
-   * @returns The owner component cast to the application-specific component type.
+   * @returns The application-specific owner component, or undefined when no owner is connected.
    */
-  private getComponent(): MyComponent {
-    return super.getOwnerComponent() as MyComponent;
+  private getComponent(): MyComponent | undefined {
+    return super.getOwnerComponent() as MyComponent | undefined;
+  }
+
+  /**
+   * Requires an application owner for router and backend operations instead of silently skipping them.
+   *
+   * @returns The connected application component.
+   * @throws When the controller has no owning application component.
+   */
+  private requireComponent(): MyComponent {
+    const component = this.getComponent();
+    if (!component) {
+      throw new Error("Controller has no owning application component");
+    }
+    return component;
   }
 }
