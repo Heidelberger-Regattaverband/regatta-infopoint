@@ -16,25 +16,7 @@
           <f:heading>
             <Title text="{athlete>/lastName}, {athlete>/firstName}" wrapping="true" />
           </f:heading>
-          <f:actions>
-            <ToggleButton
-              text="{= %{device>/system/phone} ? '' : %{tableSettings>/athleteEntriesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
-              icon="{= %{tableSettings>/athleteEntriesTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
-              tooltip="{= %{tableSettings>/athleteEntriesTable} === 'show' ? ${i18n>common.hideDetailsTooltip} : ${i18n>common.showDetailsTooltip} }"
-              type="Transparent"
-              visible="{= %{tableSettings>/required/athleteEntriesTable} === true }"
-              pressed="{= %{tableSettings>/athleteEntriesTable} === 'show' }"
-              press=".onTableDetailsPress($event, 'athleteEntriesTable')"
-            />
-          </f:actions>
           <f:navigationActions>
-            <Button
-              tooltip="{i18n>common.refresh}"
-              text="{=!${device>/system/phone}?${i18n>common.refresh}:''}"
-              icon="sap-icon://refresh"
-              press=".onRefreshButtonPress"
-              type="Transparent"
-            />
             <Button tooltip="" icon="sap-icon://decline" press=".onNavBack" type="Transparent" />
           </f:navigationActions>
         </f:DynamicPageTitle>
@@ -75,10 +57,33 @@
             growing="true"
             growingThreshold="50"
             growingScrollToLoad="true"
-            sticky="ColumnHeaders"
+            sticky="ColumnHeaders,HeaderToolbar"
             class="sapUiNoContentPadding"
             itemPress=".onSelectionChange"
           >
+            <headerToolbar>
+              <OverflowToolbar>
+                <content>
+                  <ToolbarSpacer />
+                  <ToggleButton
+                    text="{= %{device>/system/phone} ? '' : %{tableSettings>/athleteEntriesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
+                    icon="{= %{tableSettings>/athleteEntriesTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
+                    tooltip="{= %{tableSettings>/athleteEntriesTable} === 'show' ? ${i18n>common.hideDetailsTooltip} : ${i18n>common.showDetailsTooltip} }"
+                    type="Transparent"
+                    visible="{= %{tableSettings>/required/athleteEntriesTable} === true }"
+                    pressed="{= %{tableSettings>/athleteEntriesTable} === 'show' }"
+                    press=".onTableDetailsPress($event, 'athleteEntriesTable')"
+                  />
+                  <Button
+                    tooltip="{i18n>common.refresh}"
+                    text="{=!${device>/system/phone}?${i18n>common.refresh}:''}"
+                    icon="sap-icon://refresh"
+                    press=".onRefreshButtonPress"
+                  />
+                </content>
+              </OverflowToolbar>
+            </headerToolbar>
+
             <columns>
               <Column hAlign="Begin" width="6rem" importance="High" popinDisplay="Inline">
                 <header>

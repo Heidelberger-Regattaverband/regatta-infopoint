@@ -837,7 +837,7 @@ test("detail views put touch-enabled pull-to-refresh before their tables inside 
 
 for (const [name, entity, handlers, sticky] of [
   ["ClubDetails", "club", ["onCityPress", "onAthletesPress"], "ColumnHeaders,HeaderToolbar"],
-  ["AthleteDetails", "athlete", ["onClubPress"], "ColumnHeaders"]
+  ["AthleteDetails", "athlete", ["onClubPress"], "ColumnHeaders,HeaderToolbar"]
 ]) {
   test(`${name} puts touch-enabled pull-to-refresh in its existing DynamicPage without another scroller`, () => {
     const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
@@ -854,6 +854,26 @@ for (const [name, entity, handlers, sticky] of [
     }
     if (entity === "club") assert.match(source, /liveChange="\.onSearchFieldLiveChange"/);
     assert.ok(source.includes(`sticky="${sticky}"`));
+  });
+
+  test(`${name} keeps table actions together in a right-aligned sticky toolbar, separate from navigation`, () => {
+    const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
+    const title = source.match(/<f:DynamicPageTitle>([\s\S]*?)<\/f:DynamicPageTitle>/)?.[1];
+    const table = source.match(/<Table\b[\s\S]*?<\/Table>/)?.[0];
+    const toolbar = table?.match(/<headerToolbar>([\s\S]*?)<\/headerToolbar>/)?.[1];
+    assert.ok(title);
+    assert.ok(toolbar);
+    assert.doesNotMatch(title, /onRefreshButtonPress|onTableDetailsPress/);
+    assert.match(title, /<f:navigationActions>[\s\S]*?press="\.onNavBack"[\s\S]*?<\/f:navigationActions>/);
+    assert.match(table, /sticky="ColumnHeaders,HeaderToolbar"/);
+    assert.match(toolbar, /<OverflowToolbar>/);
+    const spacer = toolbar.indexOf("<ToolbarSpacer");
+    const toggle = toolbar.indexOf("<ToggleButton");
+    const refresh = toolbar.indexOf('press=".onRefreshButtonPress"');
+    assert.ok(spacer >= 0 && spacer < toggle && toggle < refresh, "spacer, details toggle, then refresh");
+    assert.ok(toolbar.includes(`press=".onTableDetailsPress($event, '${entity}EntriesTable')"`));
+    assert.equal([...source.matchAll(/press="\.onRefreshButtonPress"/g)].length, 1);
+    assert.equal([...source.matchAll(/press="\.onTableDetailsPress\(/g)].length, 1);
   });
 }
 
@@ -5420,7 +5440,7 @@ test("all 16 tables have details toggles only when their columns can be hidden",
           const tableId = tableSource.match(/<Table\s+id="([^"]+)"/)?.[1];
           assert.ok(tableId, file);
           tableIds.add(tableId);
-          const inTitle = ["athleteEntriesTable", "raceEntriesTable", "heatEntriesTable"].includes(tableId);
+          const inTitle = ["raceEntriesTable", "heatEntriesTable"].includes(tableId);
           const toggleContainer = inTitle
             ? source.match(/<f:actions>[\s\S]*?<\/f:actions>/)?.[0]
             : tableSource.match(/<headerToolbar>[\s\S]*?<\/headerToolbar>/)?.[0];
