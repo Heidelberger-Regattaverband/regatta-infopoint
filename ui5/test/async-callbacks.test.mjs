@@ -4544,18 +4544,24 @@ function detailsPopins(binding, model, tableId) {
   return Array.from(vm.runInNewContext(expression, { mode: model.getProperty(`/${tableId}`) }));
 }
 
-function detailsToggleValue(binding, model, tableId) {
+function detailsToggleValue(binding, model, tableId, phone = false) {
   const expression = binding
     .slice(2, -1)
+    .replaceAll("%{device>/system/phone}", "phone")
     .replaceAll(`%{tableSettings>/required/${tableId}}`, "required")
     .replaceAll(`%{tableSettings>/${tableId}}`, "mode")
     .replaceAll("${i18n>common.hideDetails}", "hideDetails")
-    .replaceAll("${i18n>common.showDetails}", "showDetails");
+    .replaceAll("${i18n>common.showDetails}", "showDetails")
+    .replaceAll("${i18n>common.hideDetailsTooltip}", "hideDetailsTooltip")
+    .replaceAll("${i18n>common.showDetailsTooltip}", "showDetailsTooltip");
   return vm.runInNewContext(expression, {
+    phone,
     mode: model.getProperty(`/${tableId}`),
     required: model.getProperty(`/required/${tableId}`),
-    hideDetails: "Hide details",
-    showDetails: "Show details"
+    hideDetails: "Less",
+    showDetails: "More",
+    hideDetailsTooltip: "Hide details",
+    showDetailsTooltip: "Show details"
   });
 }
 
@@ -4619,7 +4625,12 @@ test("all 16 tables have details toggles only when their columns can be hidden",
           );
           assert.ok(toggle.includes('type="Transparent"'), file);
           assert.ok(toggle.includes(`press=".onTableDetailsPress($event, '${tableId}')"`), file);
-          assert.doesNotMatch(toggle, /\btext="|selectionChange=|device>/);
+          assert.doesNotMatch(toggle, /selectionChange=/);
+          const textBinding = toggle.match(/text="([^"]+)"/)?.[1];
+          assert.equal(
+            textBinding,
+            `{= %{device>/system/phone} ? '' : %{tableSettings>/${tableId}} === 'show' ? \${i18n>common.hideDetails} : \${i18n>common.showDetails} }`
+          );
           const pressedBinding = toggle.match(/pressed="([^"]+)"/)?.[1];
           assert.equal(pressedBinding, `{= %{tableSettings>/${tableId}} === 'show' }`);
           const visibleBinding = toggle.match(/visible="([^"]+)"/)?.[1];
@@ -4628,7 +4639,7 @@ test("all 16 tables have details toggles only when their columns can be hidden",
           const tooltipBinding = toggle.match(/tooltip="([^"]+)"/)?.[1];
           assert.equal(
             tooltipBinding,
-            `{= %{tableSettings>/${tableId}} === 'show' ? \${i18n>common.hideDetails} : \${i18n>common.showDetails} }`
+            `{= %{tableSettings>/${tableId}} === 'show' ? \${i18n>common.hideDetailsTooltip} : \${i18n>common.showDetailsTooltip} }`
           );
           assert.equal(binding, `{= %{tableSettings>/${tableId}} === 'hide' ? ['Low'] : [] }`, file);
           const priorities = ["Low"];
@@ -4639,6 +4650,7 @@ test("all 16 tables have details toggles only when their columns can be hidden",
             phone ? "sap-icon://detail-more" : "sap-icon://detail-less"
           );
           assert.equal(detailsToggleValue(tooltipBinding, model, tableId), phone ? "Show details" : "Hide details");
+          assert.equal(detailsToggleValue(textBinding, model, tableId, phone), phone ? "" : "Less");
           assert.deepEqual(detailsPopins(binding, model, tableId), phone ? priorities : []);
           for (let cycle = 0; cycle < 3; cycle++) {
             for (const pressed of [phone, !phone]) {
@@ -4660,6 +4672,10 @@ test("all 16 tables have details toggles only when their columns can be hidden",
               assert.equal(
                 detailsToggleValue(tooltipBinding, model, tableId),
                 pressed ? "Hide details" : "Show details"
+              );
+              assert.equal(
+                detailsToggleValue(textBinding, model, tableId, phone),
+                phone ? "" : pressed ? "Less" : "More"
               );
               controller.onTablePopinChanged(
                 {

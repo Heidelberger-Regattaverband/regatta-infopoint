@@ -41,8 +41,9 @@
                 />
                 <ToolbarSpacer />
                 <ToggleButton
+                  text="{= %{device>/system/phone} ? '' : %{tableSettings>/racesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
                   icon="{= %{tableSettings>/racesTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
-                  tooltip="{= %{tableSettings>/racesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
+                  tooltip="{= %{tableSettings>/racesTable} === 'show' ? ${i18n>common.hideDetailsTooltip} : ${i18n>common.showDetailsTooltip} }"
                   type="Transparent"
                   visible="{= %{tableSettings>/required/racesTable} === true }"
                   pressed="{= %{tableSettings>/racesTable} === 'show' }"

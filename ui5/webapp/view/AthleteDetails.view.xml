@@ -17,8 +17,9 @@
           </f:heading>
           <f:actions>
             <ToggleButton
+              text="{= %{device>/system/phone} ? '' : %{tableSettings>/athleteEntriesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
               icon="{= %{tableSettings>/athleteEntriesTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
-              tooltip="{= %{tableSettings>/athleteEntriesTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
+              tooltip="{= %{tableSettings>/athleteEntriesTable} === 'show' ? ${i18n>common.hideDetailsTooltip} : ${i18n>common.showDetailsTooltip} }"
               type="Transparent"
               visible="{= %{tableSettings>/required/athleteEntriesTable} === true }"
               pressed="{= %{tableSettings>/athleteEntriesTable} === 'show' }"

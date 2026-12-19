@@ -33,8 +33,9 @@
                 <SearchField width="12rem" liveChange=".onSearchFieldLiveChange" showSearchButton="false" />
                 <ToolbarSpacer />
                 <ToggleButton
+                  text="{= %{device>/system/phone} ? '' : %{tableSettings>/scheduleTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
                   icon="{= %{tableSettings>/scheduleTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
-                  tooltip="{= %{tableSettings>/scheduleTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
+                  tooltip="{= %{tableSettings>/scheduleTable} === 'show' ? ${i18n>common.hideDetailsTooltip} : ${i18n>common.showDetailsTooltip} }"
                   type="Transparent"
                   visible="{= %{tableSettings>/required/scheduleTable} === true }"
                   pressed="{= %{tableSettings>/scheduleTable} === 'show' }"
