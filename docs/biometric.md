@@ -202,8 +202,67 @@ If retaining the current SQL-password architecture is the priority, use fingerpr
 
 If the goal is secure, passwordless login directly in the browser, WebAuthn/passkeys remain the standard solution described earlier in this document.
 
+## 10. Enable Fingerprint-Protected Password Autofill
+
+Enable this feature in the browser/password manager, not in the application's backend. The existing `/api/login` continues receiving the saved SQL username/password, so no SQL authentication redesign is needed for this option.
+
+### Safari on a Mac
+
+1. Open **System Settings → Touch ID & Password**.
+2. Enroll a fingerprint if one is not already configured.
+3. Enable **Use Touch ID to autofill passwords**.
+4. In **Safari → Settings → AutoFill**, enable **User names and passwords**.
+5. Save the application's credentials in Apple Passwords for `https://info.regatta-hd.de`, either after login or manually.
+6. Log out of the application, reopen the login popover, and select the saved credentials.
+7. Approve autofill with Touch ID, then click **Login**.
+
+### Chrome on macOS or Windows
+
+1. Configure Touch ID on macOS or fingerprint-based Windows Hello on Windows.
+2. Open `chrome://password-manager/settings`.
+3. Enable the applicable setting:
+   - **Mac:** "Use your screen lock when filling passwords."
+   - **Windows:** "Use Windows Hello when filling passwords."
+4. Save the application's username/password in Google Password Manager for `https://info.regatta-hd.de`.
+5. Select the saved account in the application's login fields and approve the device prompt.
+6. Click **Login** after the credentials have been filled.
+
+Setting names and availability can vary by browser/OS version. Device password/PIN fallback may still be allowed; these settings do not guarantee fingerprint-only approval.
+
+### Make the Application Autofill-Friendly
+
+The existing `ui5/webapp/view/LoginPopover.fragment.xml` already contains username and password inputs. First test whether the selected password manager recognizes them without changes.
+
+For reliable recognition, the rendered native HTML inputs should have appropriate names and autocomplete hints:
+
+```html
+<input name="username" autocomplete="username">
+<input name="password" type="password" autocomplete="current-password">
+```
+
+This is the target HTML, not XML that can be copied directly into the UI5 fragment.
+
+For UI5:
+
+- Add stable `name` properties to the login controls.
+- Supply the HTML autocomplete hints through a UI5-compatible rendering customization if needed; ensure they survive rerendering.
+- Do not use `sap.m.Input`'s `autocomplete` property for password-manager hints. That property controls UI5 suggestion completion, not native password autofill.
+- Verify that autofilled values reach `credentialsModel` before `ui5/webapp/controller/Launchpad.controller.ts` submits `/api/login`.
+- If automatic password saving is not detected, add the credentials manually in the password manager.
+- Test autofill with the dynamically opened login popover, including logging out and opening it again.
+
+### Security and Operational Notes
+
+- The application cannot enforce or verify fingerprint approval; the backend only verifies the supplied SQL credentials.
+- Use HTTPS and save credentials for the actual application host. Local development on another host requires a separate matching password-manager entry.
+- Avoid saving privileged SQL credentials in shared browser profiles or operating-system accounts.
+- Review password-manager cloud-sync settings before storing SQL credentials, and choose local storage where required by policy.
+- Keep saved credentials updated when SQL passwords change.
+
 ## References
 
 - [Passkey implementation requirements for this application](passkey.md)
 - [MDN: Web Authentication API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API)
 - [webauthn-rs documentation](https://docs.rs/webauthn-rs/latest/webauthn_rs/)
+- [Chrome: Manage passwords, including biometric authentication](https://support.google.com/chrome/answer/95606?hl=en)
+- [Apple: Use Touch ID on Mac, including password autofill](https://support.apple.com/guide/mac-help/use-touch-id-mchl16fbf90a/mac)
