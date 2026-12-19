@@ -22,12 +22,13 @@
             <OverflowToolbar>
               <Title text="{i18n>notifications.title}" />
               <ToolbarSpacer />
-              <SegmentedButton selectedKey="{tableSettings>/notificationsTable}" tooltip="{i18n>common.tableDetails}">
-                <items>
-                  <SegmentedButtonItem key="hide" icon="sap-icon://detail-less" tooltip="{i18n>common.hideDetails}" />
-                  <SegmentedButtonItem key="show" icon="sap-icon://detail-more" tooltip="{i18n>common.showDetails}" />
-                </items>
-              </SegmentedButton>
+              <ToggleButton
+                icon="{= %{tableSettings>/notificationsTable} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }"
+                tooltip="{= %{tableSettings>/notificationsTable} === 'show' ? ${i18n>common.hideDetails} : ${i18n>common.showDetails} }"
+                type="Transparent"
+                pressed="{= %{tableSettings>/notificationsTable} === 'show' }"
+                press=".onTableDetailsPress($event, 'notificationsTable')"
+              />
               <Button
                 icon="sap-icon://add"
                 text="{=!${device>/system/phone}?${i18n>common.add}:''}"

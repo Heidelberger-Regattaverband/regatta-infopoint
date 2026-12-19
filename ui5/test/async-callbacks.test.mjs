@@ -4544,6 +4544,19 @@ function detailsPopins(binding, model, tableId) {
   return Array.from(vm.runInNewContext(expression, { mode: model.getProperty(`/${tableId}`) }));
 }
 
+function detailsToggleValue(binding, model, tableId) {
+  const expression = binding
+    .slice(2, -1)
+    .replaceAll(`%{tableSettings>/${tableId}}`, "mode")
+    .replaceAll("${i18n>common.hideDetails}", "hideDetails")
+    .replaceAll("${i18n>common.showDetails}", "showDetails");
+  return vm.runInNewContext(expression, {
+    mode: model.getProperty(`/${tableId}`),
+    hideDetails: "Hide details",
+    showDetails: "Show details"
+  });
+}
+
 test("all 16 tables bind separate keys in one two-way model with phone defaults and icon-only toggles", async () => {
   const directory = new URL("../webapp/view/", import.meta.url);
   const hideLow = new Set([
@@ -4561,6 +4574,8 @@ test("all 16 tables bind separate keys in one two-way model with phone defaults 
     const component = tableSettingsFixture(phone);
     try {
       const model = component.getModel(ModelNames.TableSettings);
+      const controller = new BaseController();
+      controller.component = component;
       assert.ok(model instanceof JSONModel);
       assert.equal(model.bindingMode, "TwoWay");
       const tableIds = new Set();
@@ -4575,20 +4590,27 @@ test("all 16 tables bind separate keys in one two-way model with phone defaults 
             ? source.match(/<f:actions>[\s\S]*?<\/f:actions>/)?.[0]
             : tableSource.match(/<headerToolbar>[\s\S]*?<\/headerToolbar>/)?.[0];
           if (inTitle) assert.doesNotMatch(tableSource, /<headerToolbar>/);
-          const segments = [...(toggleContainer ?? "").matchAll(/<SegmentedButton\b[\s\S]*?<\/SegmentedButton>/g)];
-          assert.equal(segments.length, 1, file);
-          const [toggle] = segments[0];
-          assert.ok(toggle.includes(`selectedKey="{tableSettings>/${tableId}}"`), file);
-          assert.match(toggle, /tooltip="\{i18n>common.tableDetails\}"/);
-          assert.match(
-            toggle,
-            /<SegmentedButtonItem\s+key="hide"\s+icon="sap-icon:\/\/detail-less"\s+tooltip="\{i18n>common.hideDetails\}"\s*\/>/
+          assert.doesNotMatch(source, /<SegmentedButton\b/);
+          const toggles = [...(toggleContainer ?? "").matchAll(/<ToggleButton\b[\s\S]*?\/>/g)].map(
+            ([toggle]) => toggle
           );
-          assert.match(
-            toggle,
-            /<SegmentedButtonItem\s+key="show"\s+icon="sap-icon:\/\/detail-more"\s+tooltip="\{i18n>common.showDetails\}"\s*\/>/
+          assert.equal(toggles.length, 1, file);
+          const [toggle] = toggles;
+          const iconBinding = toggle.match(/icon="([^"]+)"/)?.[1];
+          assert.equal(
+            iconBinding,
+            `{= %{tableSettings>/${tableId}} === 'show' ? 'sap-icon://detail-less' : 'sap-icon://detail-more' }`
           );
+          assert.ok(toggle.includes('type="Transparent"'), file);
+          assert.ok(toggle.includes(`press=".onTableDetailsPress($event, '${tableId}')"`), file);
           assert.doesNotMatch(toggle, /\btext="|selectionChange=|device>/);
+          const pressedBinding = toggle.match(/pressed="([^"]+)"/)?.[1];
+          assert.equal(pressedBinding, `{= %{tableSettings>/${tableId}} === 'show' }`);
+          const tooltipBinding = toggle.match(/tooltip="([^"]+)"/)?.[1];
+          assert.equal(
+            tooltipBinding,
+            `{= %{tableSettings>/${tableId}} === 'show' ? \${i18n>common.hideDetails} : \${i18n>common.showDetails} }`
+          );
           const binding = tableSource.match(/hiddenInPopin="([^"]+)"/)?.[1];
           assert.equal(
             binding,
@@ -4597,10 +4619,33 @@ test("all 16 tables bind separate keys in one two-way model with phone defaults 
           );
           const priorities = hideLow.has(tableId) ? ["Low"] : [];
           assert.equal(model.getProperty(`/${tableId}`), phone ? "hide" : "show");
+          assert.equal(detailsToggleValue(pressedBinding, model, tableId), !phone);
+          assert.equal(
+            detailsToggleValue(iconBinding, model, tableId),
+            phone ? "sap-icon://detail-more" : "sap-icon://detail-less"
+          );
+          assert.equal(detailsToggleValue(tooltipBinding, model, tableId), phone ? "Show details" : "Hide details");
           assert.deepEqual(detailsPopins(binding, model, tableId), phone ? priorities : []);
           for (let cycle = 0; cycle < 3; cycle++) {
-            for (const mode of phone ? ["show", "hide"] : ["hide", "show"]) {
-              model.setProperty(`/${tableId}`, mode);
+            for (const pressed of [phone, !phone]) {
+              const event = {
+                getParameter(name) {
+                  assert.equal(name, "pressed");
+                  return pressed;
+                }
+              };
+              controller.onTableDetailsPress(event, tableId);
+              const mode = pressed ? "show" : "hide";
+              assert.equal(model.getProperty(`/${tableId}`), mode);
+              assert.equal(detailsToggleValue(pressedBinding, model, tableId), pressed);
+              assert.equal(
+                detailsToggleValue(iconBinding, model, tableId),
+                pressed ? "sap-icon://detail-less" : "sap-icon://detail-more"
+              );
+              assert.equal(
+                detailsToggleValue(tooltipBinding, model, tableId),
+                pressed ? "Hide details" : "Show details"
+              );
               assert.deepEqual(detailsPopins(binding, model, tableId), mode === "hide" ? priorities : []);
             }
           }
@@ -4617,6 +4662,32 @@ test("all 16 tables bind separate keys in one two-way model with phone defaults 
       component.exit();
       await setImmediate();
     }
+  }
+});
+
+test("the single details toggle can be pressed and released without forcing its state or changing another table", async () => {
+  const component = tableSettingsFixture();
+  try {
+    const controller = new BaseController();
+    controller.component = component;
+    const model = component.getModel(ModelNames.TableSettings);
+    for (const pressed of [true, false, false, true]) {
+      const event = {
+        getParameter(name) {
+          assert.equal(name, "pressed");
+          return pressed;
+        },
+        getSource() {
+          throw new Error("The handler must not override the button's pressed state");
+        }
+      };
+      controller.onTableDetailsPress(event, "racesTable");
+      assert.equal(model.getProperty("/racesTable"), pressed ? "show" : "hide");
+      assert.equal(model.getProperty("/heatsTable"), "show");
+    }
+  } finally {
+    component.exit();
+    await setImmediate();
   }
 });
 

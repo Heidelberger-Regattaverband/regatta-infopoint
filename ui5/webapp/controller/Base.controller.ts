@@ -3,6 +3,7 @@ import $ from "jquery";
 import { LatLng } from "leaflet";
 import Button from "sap/m/Button";
 import MessageToast from "sap/m/MessageToast";
+import type { ToggleButton$PressEvent } from "sap/m/ToggleButton";
 import EventBus from "sap/ui/core/EventBus";
 import Controller from "sap/ui/core/mvc/Controller";
 import View from "sap/ui/core/mvc/View";
@@ -10,7 +11,7 @@ import History from "sap/ui/core/routing/History";
 import Router from "sap/ui/core/routing/Router";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { Model$RequestFailedEventParameters } from "sap/ui/model/Model";
-import type { ComponentModelName } from "../model/ModelNames";
+import { ModelNames, type ComponentModelName } from "../model/ModelNames";
 import { Routes, type RouteName } from "../model/Routes";
 import type { Filters, Regatta } from "../model/Types";
 
@@ -20,6 +21,12 @@ import type { Filters, Regatta } from "../model/Types";
  * @namespace de.regatta_hd.infoportal.controller
  */
 export default class BaseController extends Controller {
+  /** Updates one table's details mode from its toggle button's pressed state. */
+  onTableDetailsPress(event: ToggleButton$PressEvent, tableId: string): void {
+    const mode = event.getParameters().pressed ? "show" : "hide";
+    this.getComponentJSONModel(ModelNames.TableSettings).setProperty(`/${tableId}`, mode);
+  }
+
   /**
    * Shows a message toast with the result of a data update operation.
    *
