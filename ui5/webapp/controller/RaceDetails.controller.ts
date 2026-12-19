@@ -7,7 +7,7 @@ import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData, type EntryRow, type RaceRow } from "../model/Types";
+import { NavigationData, type EntryRow, type IdRouteArguments, type RaceRow } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /**
@@ -21,7 +21,7 @@ export default class RaceDetailsController extends BaseController {
   readonly formatter: Formatter = Formatter;
   // bind keyListener method to this context to have access to navigation methods
   private readonly keyListener: (event: KeyboardEvent) => void = this.onKeyDown.bind(this);
-  private raceId?: number;
+  private raceId?: number | string;
 
   /** Registers the entries model, visibility delegates, and route-triggered initial loading. */
   onInit(): void {
@@ -53,7 +53,7 @@ export default class RaceDetailsController extends BaseController {
    * @returns A promise resolving after the initial race-detail request settles.
    */
   private async onPatternMatched(event: Route$PatternMatchedEvent): Promise<void> {
-    this.raceId = (event.getParameter("arguments") as any)?.raceId;
+    this.raceId = (event.getParameters().arguments as IdRouteArguments<"raceId"> | undefined)?.raceId;
     this.updateNavOnPatternMatched();
     await this.loadRaceModel();
   }
@@ -64,7 +64,7 @@ export default class RaceDetailsController extends BaseController {
    */
   private updateNavOnPatternMatched(): void {
     const race = super.getComponentJSONModel(ModelNames.Race).getData() as RaceRow | undefined;
-    const cameFromList: boolean = race?.id != null && String(race.id) === String(this.raceId);
+    const cameFromList = race?.id != null && String(race.id) === String(this.raceId);
     if (!cameFromList) {
       const navData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: undefined };
       super.getComponentJSONModel(ModelNames.RaceNavigation).setData(navData);
@@ -162,7 +162,7 @@ export default class RaceDetailsController extends BaseController {
     if (race?.id) {
       this.raceId = race.id;
     }
-    const url: string = `/api/races/${this.raceId}`;
+    const url = `/api/races/${this.raceId}`;
     const entriesModel = super.getViewJSONModel(RaceDetailsController.RACE_ENTRIES_MODEL);
     return await super.updateJSONModel(entriesModel, url);
   }
@@ -174,7 +174,7 @@ export default class RaceDetailsController extends BaseController {
    * @param _eventId - Event name; unused because this handler only listens to selection changes.
    * @param _parametersMap - Event payload; unused because the selected race is read from the component model.
    */
-  private onItemChanged(_channelId: string, _eventId: string, _parametersMap: any): void {
+  private onItemChanged(_channelId: string, _eventId: string, _parametersMap: unknown): void {
     super.runAsync(this.loadRaceModel(), "Failed to load race details:");
   }
 

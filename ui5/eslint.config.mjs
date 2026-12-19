@@ -17,8 +17,8 @@ export default defineConfig(
       }
     },
     rules: {
-      // UI5/JSONModel boundaries currently use any; adopt stricter rules gradually.
-      "@typescript-eslint/no-explicit-any": "off",
+      // Application data and UI5 boundaries use declared types or unknown instead of explicit any.
+      "@typescript-eslint/no-explicit-any": "error",
       "prefer-const": "warn",
       "@typescript-eslint/no-unused-vars": [
         "warn",

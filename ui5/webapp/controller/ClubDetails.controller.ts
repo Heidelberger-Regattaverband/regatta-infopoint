@@ -10,7 +10,7 @@ import ListBinding from "sap/ui/model/ListBinding";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData, type EntryRow, type Regatta } from "../model/Types";
+import { NavigationData, type EntryRow, type IdRouteArguments } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /**
@@ -24,7 +24,7 @@ export default class ClubDetailsController extends BaseController {
 
   readonly formatter: Formatter = Formatter;
   private table?: Table;
-  private clubId?: number;
+  private clubId?: number | string;
 
   /** Registers club and entry models and loads them when the club route matches. */
   onInit(): void {
@@ -101,8 +101,8 @@ export default class ClubDetailsController extends BaseController {
    * @param event - Live-change event containing the new search text; blank text clears search filters.
    */
   onSearchFieldLiveChange(event: SearchField$LiveChangeEvent): void {
-    const query: string | undefined = event.getParameters().newValue?.trim();
-    const searchFilters: Filter[] = query ? this.createSearchFilters(query) : [];
+    const query = event.getParameters().newValue?.trim();
+    const searchFilters = query ? this.createSearchFilters(query) : [];
 
     const binding: ListBinding | undefined = this.table?.getBinding("items") as ListBinding;
     binding?.filter(searchFilters);
@@ -150,7 +150,7 @@ export default class ClubDetailsController extends BaseController {
    * @returns A promise resolving after both detail requests settle; regatta-lookup failures reject.
    */
   private async onPatternMatched(event: Route$PatternMatchedEvent): Promise<void> {
-    this.clubId = (event.getParameter("arguments") as any).clubId;
+    this.clubId = (event.getParameters().arguments as IdRouteArguments<"clubId">).clubId;
     await this.loadData();
   }
 
@@ -160,13 +160,13 @@ export default class ClubDetailsController extends BaseController {
    * @returns Update results in `[entries, club]` order.
    */
   private async loadData(): Promise<[boolean, boolean]> {
-    const regatta: Regatta = await super.getActiveRegatta();
+    const regatta = await super.getActiveRegatta();
 
-    const clubUrl: string = `/api/regattas/${regatta.id}/clubs/${this.clubId}`;
-    const entriesUrl: string = `/api/regattas/${regatta.id}/clubs/${this.clubId}/entries`;
+    const clubUrl = `/api/regattas/${regatta.id}/clubs/${this.clubId}`;
+    const entriesUrl = `/api/regattas/${regatta.id}/clubs/${this.clubId}/entries`;
 
-    const clubModel: JSONModel = super.getViewJSONModel(ClubDetailsController.CLUB_MODEL);
-    const entriesModel: JSONModel = super.getViewJSONModel(ClubDetailsController.ENTRIES_MODEL);
+    const clubModel = super.getViewJSONModel(ClubDetailsController.CLUB_MODEL);
+    const entriesModel = super.getViewJSONModel(ClubDetailsController.ENTRIES_MODEL);
 
     return await Promise.all([
       super.updateJSONModel(entriesModel, entriesUrl),

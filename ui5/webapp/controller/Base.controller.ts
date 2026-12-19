@@ -217,7 +217,7 @@ export default class BaseController extends Controller {
    * @param target - Named route used when there is no previous hash.
    */
   protected navBack(target: RouteName): void {
-    const previousHash: string | undefined = History.getInstance().getPreviousHash();
+    const previousHash = History.getInstance().getPreviousHash();
     if (previousHash) {
       globalThis.history.back();
     } else {
@@ -232,7 +232,7 @@ export default class BaseController extends Controller {
    * @param args - Values substituted into translation placeholders.
    * @returns Translated text, or the key when its translation is missing; an absent owner or nullish text yields an empty string.
    */
-  protected i18n(key: string, args?: any[]): string {
+  protected i18n(key: string, args?: unknown[]): string {
     return this.getComponent()?.getResourceBundle().getText(key, args) ?? "";
   }
 
@@ -249,8 +249,8 @@ export default class BaseController extends Controller {
     try {
       await model.loadData(url);
       return true;
-    } catch (error: any) {
-      const params: Model$RequestFailedEventParameters = error as Model$RequestFailedEventParameters;
+    } catch (error: unknown) {
+      const params = error as Model$RequestFailedEventParameters;
       console.error((params.statusCode ?? "") + ": " + params.statusText);
       return false;
     } finally {
@@ -313,9 +313,9 @@ export default class BaseController extends Controller {
   /**
    * Opens the athlete list restricted to a club.
    *
-   * @param clubId - Backend club ID passed to the club-specific athlete route.
+   * @param clubId - Backend club ID or string route argument passed to the club-specific athlete route.
    */
-  protected navToClubAthletes(clubId: number): void {
+  protected navToClubAthletes(clubId: number | string): void {
     this.getRouter().navTo(Routes.ClubAthletes, { clubId: clubId });
   }
 
@@ -334,7 +334,7 @@ export default class BaseController extends Controller {
    * @param location - Legacy location argument; coordinates are passed to the router but are not used by the current route.
    */
   navToMap(location?: LatLng): void {
-    let params: any = {};
+    let params: Partial<Pick<LatLng, "lat" | "lng">> = {};
     if (location) {
       params = { lat: location.lat, lng: location.lng };
     }

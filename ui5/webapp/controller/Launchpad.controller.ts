@@ -6,13 +6,12 @@ import NotificationList from "sap/m/NotificationList";
 import type { NotificationListBase$CloseEvent } from "sap/m/NotificationListBase";
 import NotificationListItem from "sap/m/NotificationListItem";
 import ResponsivePopover from "sap/m/ResponsivePopover";
-import Control from "sap/ui/core/Control";
 import Fragment from "sap/ui/core/Fragment";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import type { Regatta } from "../model/Types";
+import type { LoginCredentials } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /** Refresh cadence while the launchpad is visible. */
@@ -132,7 +131,7 @@ export default class LaunchpadController extends BaseController {
    */
   onNotificationClose(event: NotificationListBase$CloseEvent): void {
     const item = event.getSource() as NotificationListItem;
-    const notificationId: number = item.getCounter();
+    const notificationId = item.getCounter();
     (item.getParent() as NotificationList).removeItem(item);
     item.destroy();
 
@@ -152,7 +151,7 @@ export default class LaunchpadController extends BaseController {
    */
   private async loadNotifications(): Promise<void> {
     try {
-      const regatta: Regatta = await super.getActiveRegatta();
+      const regatta = await super.getActiveRegatta();
       await this.notificationsModel.loadData(`/api/regattas/${regatta.id}/visible_notifications`);
     } catch (err: unknown) {
       Log.error("Failed to load notifications", err as Error);
@@ -175,7 +174,7 @@ export default class LaunchpadController extends BaseController {
    * @param event - User-button press event whose source anchors the login popover when it opens.
    */
   onShowLoginPress(event: Button$PressEvent): void {
-    const eventSource: Control = event.getSource();
+    const eventSource = event.getSource();
 
     if (this.isAuthenticated()) {
       this.logout();
@@ -186,11 +185,13 @@ export default class LaunchpadController extends BaseController {
     } else {
       // check if fragment is already loaded or not
       // load fragment ...
-      this.popoverPromise ??= Fragment.load({
-        id: this.getView()?.getId(),
-        name: "de.regatta_hd.infoportal.view.LoginPopover",
-        controller: this
-      }).then((popover: any) => {
+      this.popoverPromise ??= (
+        Fragment.load({
+          id: this.getView()?.getId(),
+          name: "de.regatta_hd.infoportal.view.LoginPopover",
+          controller: this
+        }) as Promise<ResponsivePopover>
+      ).then((popover) => {
         // ... and initialize
         super.getView()?.addDependent(popover);
         popover.addStyleClass(super.getContentDensityClass());
@@ -216,7 +217,7 @@ export default class LaunchpadController extends BaseController {
 
   /** Submits credentials, updates session identity on success, and clears the password model immediately. */
   private login(): void {
-    const credentials: any = this.credentialsModel.getData();
+    const credentials: LoginCredentials = this.credentialsModel.getData();
 
     // see: https://api.jquery.com/jquery.ajax/
     $.ajax({
@@ -271,7 +272,7 @@ export default class LaunchpadController extends BaseController {
    * @param scope - Backend-provided authorization scope, or an empty string for an anonymous identity.
    */
   private updateIdentity(authenticated: boolean, name: string, scope: string): void {
-    const identityModel: JSONModel = super.getComponentJSONModel(ModelNames.Identity);
+    const identityModel = super.getComponentJSONModel(ModelNames.Identity);
     identityModel.setProperty("/authenticated", authenticated);
     identityModel.setProperty("/username", name);
     identityModel.setProperty("/scope", scope);

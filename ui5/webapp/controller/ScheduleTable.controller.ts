@@ -10,7 +10,6 @@ import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
-import type { Regatta } from "../model/Types";
 
 /**
  * Active-regatta schedule table with race-label search and manual refresh.
@@ -47,9 +46,9 @@ export default class ScheduleTableController extends BaseController {
    * @param event - Live-change event containing new search text; blank text clears search filters.
    */
   onSearchFieldLiveChange(event: SearchField$LiveChangeEvent): void {
-    const query: string | undefined = event.getParameters().newValue?.trim();
-    const searchFilters: Filter[] = query ? this.createSearchFilters(query) : [];
-    const binding: ListBinding = this.table.getBinding("items") as ListBinding;
+    const query = event.getParameters().newValue?.trim();
+    const searchFilters = query ? this.createSearchFilters(query) : [];
+    const binding = this.table.getBinding("items") as ListBinding;
     binding?.filter(searchFilters);
   }
 
@@ -95,7 +94,7 @@ export default class ScheduleTableController extends BaseController {
    * @returns Whether the schedule request succeeded; active-regatta loading failures still reject.
    */
   private async loadScheduleModel(): Promise<boolean> {
-    const regatta: Regatta = await super.getActiveRegatta();
+    const regatta = await super.getActiveRegatta();
     return await super.updateJSONModel(this.scheduleModel, `/api/regattas/${regatta.id}/schedule`);
   }
 }

@@ -3593,7 +3593,7 @@ test("component model and channel signatures reject unsupported names and broad 
     import type Table from "sap/m/Table";
     import { ModelNames, type ComponentModelName } from "./ModelNames";
     import { EventBusChannels, EventBusEvents, type EventBusChannel, type EventBusEventId } from "./EventBus";
-    import type { RaceRow, Regatta, Filters, Notification, NotificationDraft, AthleteRow, ClubRow, EntryRow } from "./Types";
+    import type { RaceRow, Regatta, Filters, Notification, NotificationDraft, AthleteRow, ClubRow, EntryRow, IdRouteArguments, LoginCredentials, Statistics, MonitoringData, MonitoringServerEvent, MetricRow, ClubConflictRace, ClubConflictRow, MapClub } from "./Types";
 
     const race: RaceRow = { id: 47, number: "115a", distance: 1500 };
     // @ts-expect-error Backend race numbers are strings, not numbers.
@@ -3605,6 +3605,43 @@ test("component model and channel signatures reject unsupported names and broad 
     const athlete: AthleteRow = { id: 1, firstName: "Ada", lastName: "Example", year: 2000, club: { shortName: "Club" } };
     const club: ClubRow = { id: 1, shortName: "Club" };
     const entry: EntryRow = { race, heats: [{ id: 2 }] };
+
+    const route: IdRouteArguments<"raceId"> = { raceId: "47" };
+    // @ts-expect-error UI5 route arguments remain strings until explicitly converted.
+    const numericRoute: IdRouteArguments<"raceId"> = { raceId: 47 };
+    const credentials: LoginCredentials = { username: "operator", password: "test" };
+    // @ts-expect-error Login fields are text, not arbitrary model values.
+    const numericCredentials: LoginCredentials = { username: 47, password: "test" };
+    const statistics: Statistics = { races: { all: 3, driven: 2, cancelled: 1 }, medals: { rowers: 4, coxes: 1 } };
+    // @ts-expect-error Statistics totals are numbers, not display strings.
+    const textStatistics: Statistics = { races: { all: "3", driven: 2, cancelled: 1 } };
+    const monitoring: MonitoringData = { app: { memCurrent: 1024, memMax: 2048 }, sys: { cpus: [{ name: "CPU", usage: 42.5 }] } };
+    const update: MonitoringServerEvent = { Update: { monitoring } };
+    // @ts-expect-error CPU percentages must support numeric formatting.
+    const textMonitoring: MonitoringData = { sys: { cpus: [{ name: "CPU", usage: "42.5" }] } };
+    const metric: MetricRow = { name: "Total", value: 3, group: "1" };
+    // @ts-expect-error Metric values are numeric totals or formatted text, not booleans.
+    const booleanMetric: MetricRow = { name: "Total", value: true, group: "1" };
+    const conflict: ClubConflictRace = { raceId: 47, raceNumber: "115a", raceShortLabel: "Race", raceLongLabel: "Test race", heats: [{ heatNumber: 1, conflicts: [{ clubId: 7, clubName: "Club", bibs: [1, 2] }] }] };
+    const conflictRow: ClubConflictRow = { raceId: 47, raceNumber: "115a", raceShortLabel: "Race", raceLongLabel: "Test race", heatNumber: 1, clubId: 7, clubName: "Club", bibs: "1, 2" };
+    // @ts-expect-error Conflict payload bibs are numeric, not joined display text.
+    const textConflict: ClubConflictRace = { raceId: 47, raceNumber: "115a", raceShortLabel: "Race", raceLongLabel: "Test race", heats: [{ heatNumber: 1, conflicts: [{ clubId: 7, clubName: "Club", bibs: "1, 2" }] }] };
+    // Coordinates stay unknown until the existing runtime parser checks them.
+    const mapClub: MapClub = { id: "7", latitude: "49.4", longitude: null };
+
+    class TypedRaceTableProbe extends BaseTableController<RaceRow> {
+      protected onItemChanged(item: RaceRow): void {
+        const id: number = item.id;
+        // @ts-expect-error The generic row hook preserves the race ID type.
+        const wrongId: string = item.id;
+        // @ts-expect-error Race row data does not expose athlete fields.
+        item.firstName;
+      }
+    }
+    class WrongRowTableProbe extends BaseTableController<RaceRow> {
+      // @ts-expect-error A subclass cannot replace the numeric row identity with text.
+      protected onItemChanged(item: { id: string }): void {}
+    }
 
     const eventIds: EventBusEventId[] = Object.values(EventBusEvents);
     // @ts-expect-error Unknown event IDs are rejected.

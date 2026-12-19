@@ -225,7 +225,7 @@ export default class TimekeepingController extends BaseController {
    * @param event - Combo-box change event providing the entered heat number and timestamp binding context.
    */
   onHeatChange(event: ComboBox$ChangeEvent): void {
-    const heatNr: string = (event.getParameter("value") || "").trim();
+    const heatNr = (event.getParameters().value || "").trim();
     const source = event.getSource();
     const timestamp = source.getBindingContext(TimekeepingController.TIMESTRIP_MODEL)?.getObject() as
       TimekeepingTimestamp | undefined;
@@ -252,7 +252,7 @@ export default class TimekeepingController extends BaseController {
     this.timestripNeedsReload = false;
     this.statusButton?.setIcon("sap-icon://disconnected");
 
-    const location: Location = globalThis.location;
+    const location = globalThis.location;
     const proto = location.protocol.startsWith("https") ? "wss" : "ws";
 
     console.debug("Connecting Timekeeping WebSocket ...");
@@ -330,9 +330,9 @@ export default class TimekeepingController extends BaseController {
     if (timestamp.persisted && this.unconfirmedCaptures.delete(key)) {
       this.storeUnconfirmedCaptures();
     }
-    const timestripModel: JSONModel = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL);
+    const timestripModel = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL);
     const existingTimestamps: TimekeepingTimestamp[] = timestripModel.getData() || [];
-    const timestampIndex: number = existingTimestamps.findIndex((t) => this.timestampKey(t.time) === key);
+    const timestampIndex = existingTimestamps.findIndex((t) => this.timestampKey(t.time) === key);
     if (timestampIndex >= 0) {
       existingTimestamps[timestampIndex] = timestamp;
     } else {
@@ -374,7 +374,7 @@ export default class TimekeepingController extends BaseController {
    * @param time - The timestamp to be deleted.
    */
   private deleteTimestamp(time: string): void {
-    const timestripModel: JSONModel = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL);
+    const timestripModel = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL);
     const existingTimestamps: TimekeepingTimestamp[] = timestripModel.getData() || [];
     const key = this.timestampKey(time);
     if (this.unconfirmedCaptures.delete(key)) {

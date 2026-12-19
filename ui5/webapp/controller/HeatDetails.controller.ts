@@ -6,7 +6,7 @@ import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData, type HeatRow } from "../model/Types";
+import { NavigationData, type HeatRow, type IdRouteArguments } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /**
@@ -20,7 +20,7 @@ export default class HeatDetailsController extends BaseController {
   readonly formatter: Formatter = Formatter;
   // bind keyListener method to this context to have access to navigation methods
   private readonly keyListener: (event: KeyboardEvent) => void = this.onKeyDown.bind(this);
-  private heatId?: number;
+  private heatId?: number | string;
 
   /** Registers the entries model, visibility delegates, and route-triggered initial loading. */
   onInit(): void {
@@ -52,7 +52,7 @@ export default class HeatDetailsController extends BaseController {
    * @returns A promise resolving after the initial heat-detail request settles.
    */
   private async onPatternMatched(event: Route$PatternMatchedEvent): Promise<void> {
-    this.heatId = (event.getParameter("arguments") as any)?.heatId;
+    this.heatId = (event.getParameters().arguments as IdRouteArguments<"heatId"> | undefined)?.heatId;
     this.updateNavOnPatternMatched();
     await this.loadHeatModel();
   }
@@ -63,7 +63,7 @@ export default class HeatDetailsController extends BaseController {
    */
   private updateNavOnPatternMatched(): void {
     const heat = super.getComponentJSONModel(ModelNames.Heat).getData() as HeatRow | undefined;
-    const cameFromList: boolean = heat?.id != null && String(heat.id) === String(this.heatId);
+    const cameFromList = heat?.id != null && String(heat.id) === String(this.heatId);
     if (!cameFromList) {
       const navData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: undefined };
       super.getComponentJSONModel(ModelNames.HeatNavigation).setData(navData);
@@ -142,7 +142,7 @@ export default class HeatDetailsController extends BaseController {
     if (heat?.id) {
       this.heatId = heat.id;
     }
-    const url: string = `/api/heats/${this.heatId}`;
+    const url = `/api/heats/${this.heatId}`;
     return await super.updateJSONModel(super.getViewJSONModel(HeatDetailsController.ENTRIES_MODEL), url);
   }
 
@@ -153,7 +153,7 @@ export default class HeatDetailsController extends BaseController {
    * @param _eventId - Event name; unused because this handler only listens to selection changes.
    * @param _parametersMap - Event payload; unused because the selected heat is read from the component model.
    */
-  private onItemChanged(_channelId: string, _eventId: string, _parametersMap: any): void {
+  private onItemChanged(_channelId: string, _eventId: string, _parametersMap: unknown): void {
     super.runAsync(this.loadHeatModel(), "Failed to load heat details:");
   }
 

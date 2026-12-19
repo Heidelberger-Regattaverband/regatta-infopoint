@@ -4,7 +4,7 @@ import Table from "sap/m/Table";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { Routes } from "../model/Routes";
-import type { Regatta } from "../model/Types";
+import type { ClubConflictRace, ClubConflictRow } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /**
@@ -69,17 +69,14 @@ export default class ProblemsController extends BaseController {
    * @returns Whether the conflict request succeeded; active-regatta loading failures still reject.
    */
   private async loadProblems(): Promise<boolean> {
-    const regatta: Regatta = await super.getActiveRegatta();
-    const succeeded: boolean = await super.updateJSONModel(
-      this.dataLoader,
-      `/api/regattas/${regatta.id}/races/club-conflicts`
-    );
+    const regatta = await super.getActiveRegatta();
+    const succeeded = await super.updateJSONModel(this.dataLoader, `/api/regattas/${regatta.id}/races/club-conflicts`);
 
     if (succeeded) {
-      const conflicts: any[] = this.dataLoader.getData() || [];
+      const conflicts: ClubConflictRace[] = this.dataLoader.getData() || [];
       // Flatten the nested structure into table rows:
       // Each row = one club conflict in one heat of one race
-      const rows: any[] = [];
+      const rows: ClubConflictRow[] = [];
       for (const race of conflicts) {
         for (const heat of race.heats || []) {
           for (const conflict of heat.conflicts || []) {

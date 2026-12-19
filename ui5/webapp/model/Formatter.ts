@@ -1,19 +1,7 @@
 import Log from "sap/base/Log";
 import ResourceBundle from "sap/base/i18n/ResourceBundle";
 import { IndicationColor } from "sap/ui/core/library";
-import {
-  Race,
-  Heat,
-  Entry,
-  HeatEntry,
-  Athlete,
-  Club,
-  Crew,
-  RaceState,
-  HeatState,
-  RoundCode,
-  GroupValue
-} from "./Types";
+import { Race, Heat, Entry, HeatEntry, Athlete, Crew, RaceState, HeatState, RoundCode, GroupValue } from "./Types";
 import { Priority } from "sap/m/library";
 
 /**
@@ -111,7 +99,7 @@ export default class Formatter {
       return "";
     }
 
-    let label: string = race.shortLabel;
+    let label = race.shortLabel;
     if (race.comment) {
       label += ` ${race.comment}`;
     }
@@ -136,7 +124,7 @@ export default class Formatter {
       return "";
     }
 
-    const raceLabel: string = Formatter.raceLabel(race);
+    const raceLabel = Formatter.raceLabel(race);
     return raceLabel ? `${race.number} - ${raceLabel}` : "";
   }
 
@@ -247,7 +235,7 @@ export default class Formatter {
     return heats
       .filter((heat: Heat) => !heat.cancelled)
       .map((heat: Heat) => {
-        let label: string = `${Formatter.dayTimeIsoLabel(heat.dateTime)} ${Formatter.heatLabel(heat)}`;
+        let label = `${Formatter.dayTimeIsoLabel(heat.dateTime)} ${Formatter.heatLabel(heat)}`;
         if (race.groupMode && race.groupMode > 0 && heat.groupValue !== undefined) {
           label += ` ${Formatter.groupValueLabel(heat.groupValue)}`;
         }
@@ -276,7 +264,7 @@ export default class Formatter {
       return IndicationColor.Indication05; // no result yet -> blue
     }
 
-    const rankSort: number | undefined = heatEntry.result.rankSort;
+    const rankSort = heatEntry.result.rankSort;
     if (rankSort && rankSort > 0 && rankSort <= 5) {
       return IndicationColor.Indication04; // positive result rank up to 5 -> green, regardless of heat state
     }
@@ -295,9 +283,9 @@ export default class Formatter {
       return "";
     }
 
-    let label: string = `${athlete.firstName} ${athlete.lastName} (${athlete.year}`;
+    let label = `${athlete.firstName} ${athlete.lastName} (${athlete.year}`;
 
-    const club: Club = athlete.club;
+    const club = athlete.club;
     if (club.abbreviation) {
       label += `, ${club.abbreviation}`;
     } else if (club.shortName) {
@@ -320,8 +308,8 @@ export default class Formatter {
       return "";
     }
 
-    const crewLabels: string[] = crews.map((crew: Crew) => {
-      const position: string = crew.cox ? Formatter.i18n("common.coxAbbr") : crew.pos?.toString() || "";
+    const crewLabels = crews.map((crew: Crew) => {
+      const position = crew.cox ? Formatter.i18n("common.coxAbbr") : crew.pos?.toString() || "";
       return `${position}: ${Formatter.athleteLabel(crew.athlete)}`;
     });
 
@@ -340,7 +328,7 @@ export default class Formatter {
       return "";
     }
 
-    let label: string = entry.shortLabel;
+    let label = entry.shortLabel;
 
     if (groupMode === 2) {
       if (entry.groupValue !== undefined) {
@@ -365,7 +353,7 @@ export default class Formatter {
    * @returns Formatted boat label with bib number
    */
   static bibBoatLabel(groupMode: number, entry?: Entry): string {
-    const boatLabel: string = Formatter.boatLabel(groupMode, entry);
+    const boatLabel = Formatter.boatLabel(groupMode, entry);
     return entry?.bib ? `${entry.bib} - ${boatLabel}` : boatLabel;
   }
 
@@ -380,8 +368,8 @@ export default class Formatter {
       return "";
     }
 
-    const weekday: string = Formatter.weekdayLabel(new Date(date).getUTCDay());
-    const dateLabel: string = Formatter.dateLabel(date);
+    const weekday = Formatter.weekdayLabel(new Date(date).getUTCDay());
+    const dateLabel = Formatter.dateLabel(date);
     return `${weekday}, ${dateLabel}`;
   }
 
@@ -397,10 +385,10 @@ export default class Formatter {
       return "";
     }
 
-    const oDateTime: Date = new Date(dateTime);
-    const weekday: string = Formatter.weekdayLabel(oDateTime.getUTCDay());
-    const hours: string = oDateTime.getUTCHours().toString().padStart(2, "0");
-    const minutes: string = oDateTime.getUTCMinutes().toString().padStart(2, "0");
+    const oDateTime = new Date(dateTime);
+    const weekday = Formatter.weekdayLabel(oDateTime.getUTCDay());
+    const hours = oDateTime.getUTCHours().toString().padStart(2, "0");
+    const minutes = oDateTime.getUTCMinutes().toString().padStart(2, "0");
     return `${weekday}, ${hours}:${minutes}`;
   }
 
@@ -415,7 +403,7 @@ export default class Formatter {
       return "";
     }
 
-    const timeParts: string[] = time.split(":");
+    const timeParts = time.split(":");
     return timeParts.length >= 2 ? `${timeParts[0]}:${timeParts[1]}` : "";
   }
 
@@ -514,9 +502,9 @@ export default class Formatter {
     }
 
     // Add round label if applicable
-    const roundLabel: string | undefined = heat.roundCode ? Formatter.roundLabel(heat.roundCode) : undefined;
+    const roundLabel = heat.roundCode ? Formatter.roundLabel(heat.roundCode) : undefined;
     if (roundLabel) {
-      const heatNumber: string = heat.label || "";
+      const heatNumber = heat.label || "";
       parts.push(heatNumber ? `${roundLabel} ${heatNumber}` : roundLabel);
     } else if (heat.label) {
       parts.push(heat.label);
@@ -601,7 +589,7 @@ export default class Formatter {
       return "";
     }
 
-    const dateParts: string[] = date.split("-");
+    const dateParts = date.split("-");
     if (dateParts.length >= 3) {
       return `${dateParts[2]}.${dateParts[1]}.${dateParts[0]}`;
     }
@@ -646,7 +634,7 @@ export default class Formatter {
    * @param args - Optional values substituted into translation placeholders.
    * @returns Localized text, or the key if the bundle or translated text is unavailable.
    */
-  private static i18n(key: string, args?: any[]): string {
+  private static i18n(key: string, args?: unknown[]): string {
     if (!Formatter.bundle) {
       Log.warning(`Formatter.i18n("${key}") called before Formatter.init() — returning key as-is.`);
       return key;

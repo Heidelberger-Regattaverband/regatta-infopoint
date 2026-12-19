@@ -9,7 +9,7 @@ import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
-import type { Notification, NotificationDraft, Regatta } from "../model/Types";
+import type { Notification, NotificationDraft } from "../model/Types";
 import BaseController from "./Base.controller";
 
 const MODEL_NOTIFICATIONS: string = "notifications";
@@ -124,7 +124,7 @@ export default class NotificationsController extends BaseController {
   onVisibilityChange(event: Switch$ChangeEvent): void {
     const notification = event.getSource().getBindingContext(MODEL_NOTIFICATIONS)?.getObject() as
       Notification | undefined;
-    const newState: boolean = event.getParameters().state || false;
+    const newState = event.getParameters().state || false;
 
     if (notification) {
       this.updateNotificationVisibility(notification.id, newState);
@@ -139,7 +139,7 @@ export default class NotificationsController extends BaseController {
   onPriorityChange(event: ComboBox$SelectionChangeEvent): void {
     const notification = event.getSource().getBindingContext(MODEL_NOTIFICATIONS)?.getObject() as
       Notification | undefined;
-    const newPriority: number = Number.parseInt(event.getParameters().selectedItem?.getKey() || "0", 10);
+    const newPriority = Number.parseInt(event.getParameters().selectedItem?.getKey() || "0", 10);
 
     if (notification) {
       this.updateNotification(notification.id, { ...notification, priority: newPriority });
@@ -175,7 +175,7 @@ export default class NotificationsController extends BaseController {
    */
   private async loadNotifications(): Promise<void> {
     try {
-      const regatta: Regatta = await super.getActiveRegatta();
+      const regatta = await super.getActiveRegatta();
       const regattaId = regatta.id;
 
       // Load all notifications for admin (including invisible ones)
@@ -189,7 +189,7 @@ export default class NotificationsController extends BaseController {
             this.notificationsModel.setData(notifications);
             resolve();
           },
-          error: (xhr: any) => {
+          error: (xhr: JQuery.jqXHR<unknown>) => {
             console.error("Failed to load notifications:", xhr);
             super.showErrorMessageToast(super.i18n("notifications.error.loadFailed"));
             resolve();
@@ -212,7 +212,7 @@ export default class NotificationsController extends BaseController {
    */
   private async createNotification(data: NotificationDraft): Promise<void> {
     try {
-      const regatta: Regatta = await super.getActiveRegatta();
+      const regatta = await super.getActiveRegatta();
       const regattaId = regatta.id;
 
       $.ajax({
@@ -230,7 +230,7 @@ export default class NotificationsController extends BaseController {
           void this.loadNotifications();
           this.closeDialog();
         },
-        error: (xhr: any) => {
+        error: (xhr: JQuery.jqXHR<unknown>) => {
           console.error("Failed to create notification:", xhr);
           super.showErrorMessageToast(super.i18n("notifications.error.createFailed"));
         }
@@ -263,7 +263,7 @@ export default class NotificationsController extends BaseController {
         void this.loadNotifications();
         this.closeDialog();
       },
-      error: (xhr: any) => {
+      error: (xhr: JQuery.jqXHR<unknown>) => {
         console.error("Failed to update notification:", xhr);
         super.showErrorMessageToast(super.i18n("notifications.error.updateFailed"));
       }
@@ -288,7 +288,7 @@ export default class NotificationsController extends BaseController {
         super.showSuccessMessageToast(super.i18n("notifications.success.visibilityUpdated"));
         void this.loadNotifications();
       },
-      error: (xhr: any) => {
+      error: (xhr: JQuery.jqXHR<unknown>) => {
         console.error("Failed to update notification visibility:", xhr);
         super.showErrorMessageToast(super.i18n("notifications.error.visibilityFailed"));
         void this.loadNotifications().catch((revertError: unknown) => {
@@ -311,7 +311,7 @@ export default class NotificationsController extends BaseController {
         super.showSuccessMessageToast(super.i18n("notifications.success.deleted"));
         void this.loadNotifications();
       },
-      error: (xhr: any) => {
+      error: (xhr: JQuery.jqXHR<unknown>) => {
         console.error("Failed to delete notification:", xhr);
         super.showErrorMessageToast(super.i18n("notifications.error.deleteFailed"));
       }
@@ -320,13 +320,13 @@ export default class NotificationsController extends BaseController {
 
   /** Opens the notification creation/edit dialog with its current dialog-model values. */
   private openDialog(): void {
-    const dialog: Dialog = super.byId("notificationDialog") as Dialog;
+    const dialog = super.byId("notificationDialog") as Dialog;
     dialog.open();
   }
 
   /** Closes the notification creation/edit dialog. */
   private closeDialog(): void {
-    const dialog: Dialog = super.byId("notificationDialog") as Dialog;
+    const dialog = super.byId("notificationDialog") as Dialog;
     dialog.close();
   }
 }

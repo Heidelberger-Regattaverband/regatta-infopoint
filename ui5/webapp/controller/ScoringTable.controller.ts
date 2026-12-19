@@ -1,7 +1,6 @@
 import Table from "sap/m/Table";
 import BaseController from "./Base.controller";
 import { Routes } from "../model/Routes";
-import type { Regatta } from "../model/Types";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Filter from "sap/ui/model/Filter";
@@ -45,8 +44,8 @@ export default class ScoringTableController extends BaseController {
    * @param event - Live-change event containing new search text; blank text clears search filters.
    */
   onSearchFieldLiveChange(event: SearchField$LiveChangeEvent): void {
-    const query: string | undefined = event.getParameters().newValue?.trim();
-    const searchFilters: Filter[] = query ? this.createSearchFilters(query) : [];
+    const query = event.getParameters().newValue?.trim();
+    const searchFilters = query ? this.createSearchFilters(query) : [];
     const binding: ListBinding | undefined = this.table?.getBinding("items") as ListBinding;
     binding?.filter(searchFilters);
   }
@@ -95,7 +94,7 @@ export default class ScoringTableController extends BaseController {
    * @returns Whether the scoring request succeeded; active-regatta loading failures still reject.
    */
   private async loadScoringModel(): Promise<boolean> {
-    const regatta: Regatta = await super.getActiveRegatta();
+    const regatta = await super.getActiveRegatta();
     return await super.updateJSONModel(this.scoringModel, `/api/regattas/${regatta.id}/calculateScoring`);
   }
 }

@@ -3,7 +3,6 @@ import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
 import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Table from "sap/m/Table";
-import ViewSettingsDialog from "sap/m/ViewSettingsDialog";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
@@ -12,7 +11,7 @@ import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData, type Filters, type RaceRow, type Regatta } from "../model/Types";
+import { NavigationData, type RaceRow } from "../model/Types";
 import BaseTableController from "./BaseTable.controller";
 import { insertFilterCategory } from "./FilterCategory";
 
@@ -21,7 +20,7 @@ import { insertFilterCategory } from "./FilterCategory";
  *
  * @namespace de.regatta_hd.infoportal.controller
  */
-export default class RacesTableController extends BaseTableController {
+export default class RacesTableController extends BaseTableController<RaceRow> {
   private static readonly FILTER_DIALOG: string = "de.regatta_hd.infoportal.view.RacesFilterDialog";
   private static readonly SORT_DIALOG: string = "de.regatta_hd.infoportal.view.RacesSortDialog";
   private static readonly RACES_MODEL: string = "races";
@@ -54,7 +53,7 @@ export default class RacesTableController extends BaseTableController {
    * @param event - Selection event whose list item is bound to the race to display.
    */
   onItemPress(event: ListBase$SelectionChangeEvent): void {
-    const selectedItem = event.getParameter("listItem");
+    const selectedItem = event.getParameters().listItem;
     const race = selectedItem?.getBindingContext(RacesTableController.RACES_MODEL)?.getObject() as RaceRow | undefined;
     if (!selectedItem || !race) {
       return;
@@ -85,7 +84,7 @@ export default class RacesTableController extends BaseTableController {
    * @param event - Live-change event containing new search text; blank text removes only the search constraint.
    */
   onSearchFieldLiveChange(event: SearchField$LiveChangeEvent): void {
-    const query: string | undefined = event.getParameters().newValue?.trim();
+    const query = event.getParameters().newValue?.trim();
     if (query) {
       super.setSearchFilters(this.createSearchFilters(query));
     } else {
@@ -211,10 +210,8 @@ export default class RacesTableController extends BaseTableController {
    * @returns A promise resolving after the categories are populated; filter-data or dialog-loading failures reject.
    */
   private async populateFilterDialog(): Promise<void> {
-    const filters: Filters = await super.getFilters();
-    const viewSettingsDialog: ViewSettingsDialog = await super.getViewSettingsDialog(
-      RacesTableController.FILTER_DIALOG
-    );
+    const filters = await super.getFilters();
+    const viewSettingsDialog = await super.getViewSettingsDialog(RacesTableController.FILTER_DIALOG);
     if (filters.boatClasses && filters.boatClasses.length > 1) {
       insertFilterCategory(
         viewSettingsDialog,
@@ -264,9 +261,9 @@ export default class RacesTableController extends BaseTableController {
    * @returns Whether the list request succeeded; active-regatta loading failures still reject.
    */
   private async loadRacesModel(): Promise<boolean> {
-    const regatta: Regatta = await super.getActiveRegatta();
-    const url: string = `/api/regattas/${regatta.id}/races`;
-    const racesModel: JSONModel = super.getViewJSONModel(RacesTableController.RACES_MODEL);
+    const regatta = await super.getActiveRegatta();
+    const url = `/api/regattas/${regatta.id}/races`;
+    const racesModel = super.getViewJSONModel(RacesTableController.RACES_MODEL);
     return await super.updateJSONModel(racesModel, url);
   }
 }

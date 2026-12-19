@@ -86,6 +86,8 @@ export interface Athlete {
 
 /** Club names, preferred in abbreviation, short-name, then long-name order for athlete labels. */
 export interface Club {
+  /** Backend club ID used when deriving athlete-list club choices. */
+  id?: number;
   abbreviation?: string;
   shortName?: string;
   longName?: string;
@@ -163,6 +165,116 @@ export interface NotificationDraft {
   text?: string | null;
   priority: number | string;
   visible: boolean;
+}
+
+/** String identifiers supplied by UI5 route matching, before any caller-specific conversion. */
+export type IdRouteArguments<Key extends string> = Record<Key, string>;
+
+/** Credentials entered into the launchpad login model. */
+export interface LoginCredentials {
+  username: string;
+  password: string;
+}
+
+/** Group descriptor supplied to the statistics and monitoring group-header factories. */
+export interface TableGroup {
+  key: string;
+}
+
+/** Localized row produced from statistics or monitoring data. */
+export interface MetricRow {
+  name: string;
+  value: number | string;
+  group: string;
+}
+
+/** Statistics response categories; missing categories produce no display rows. */
+export interface Statistics {
+  races?: { all: number; driven: number; cancelled: number };
+  heats?: {
+    all: number;
+    cancelled: number;
+    scheduled: number;
+    seeded: number;
+    started: number;
+    finished: number;
+    official: number;
+  };
+  entries?: {
+    all: number;
+    cancelled: number;
+    registeringClubs: number;
+    athletes: number;
+    athletesMale: number;
+    athletesFemale: number;
+    clubs: number;
+    seats: number;
+    seatsCox: number;
+  };
+  athletes?: { oldestWoman?: Athlete; oldestMan?: Athlete } | null;
+  medals?: { rowers: number; coxes: number };
+}
+
+/** Monitoring snapshot fields consumed by the dashboard; categories may be absent. */
+export interface MonitoringData {
+  db?: {
+    connections?: {
+      total: number;
+      used: number;
+      idle: number;
+      created: number;
+      closedIdleTimeout: number;
+      closedMaxLifetime: number;
+      closedError: number;
+    };
+    userPools?: { username: string; sessions: number }[];
+    caches?: { accesses: number; hits: number; misses: number; entries: number; hitRate: number };
+  };
+  app?: { memCurrent: number; memMax: number };
+  sys?: {
+    mem?: { total: number; used: number; available: number; free: number };
+    cpus?: { name: string; usage: number }[];
+    uptime?: { secs: number };
+  };
+}
+
+/** Monitoring WebSocket envelope; messages without Update retain the existing unknown-message handling. */
+export interface MonitoringServerEvent {
+  Update?: { monitoring: MonitoringData };
+}
+
+/** Race/heat/club-conflict response used to build the problems table. */
+export interface ClubConflictRace {
+  raceId: number;
+  raceNumber: string;
+  raceShortLabel: string;
+  raceLongLabel: string;
+  heats?: {
+    heatNumber: number;
+    conflicts?: { clubId: number; clubName: string; bibs: number[] }[];
+  }[];
+}
+
+/** Flattened problem row with joined bib numbers. */
+export interface ClubConflictRow {
+  raceId: number;
+  raceNumber: string;
+  raceShortLabel: string;
+  raceLongLabel: string;
+  heatNumber: number;
+  clubId: number;
+  clubName: string;
+  bibs: string;
+}
+
+/** Club-map fields; coordinates remain unknown until the existing coordinate parser checks them. */
+export interface MapClub {
+  id: number | string;
+  latitude?: unknown;
+  longitude?: unknown;
+  longName?: string;
+  city?: string;
+  flagUrl?: string;
 }
 
 /** Aquarius race-state codes, preserved verbatim for backend compatibility. */

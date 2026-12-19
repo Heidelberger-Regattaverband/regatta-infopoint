@@ -5,7 +5,7 @@ import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData, type EntryRow, type Regatta } from "../model/Types";
+import { NavigationData, type EntryRow, type IdRouteArguments } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /**
@@ -18,7 +18,7 @@ export default class AthleteDetailsController extends BaseController {
   private static readonly ENTRIES_MODEL: string = "entries";
 
   readonly formatter: Formatter = Formatter;
-  private athleteId?: number;
+  private athleteId?: number | string;
 
   /** Registers detail models and loads them when the athlete route matches. */
   onInit(): void {
@@ -93,7 +93,7 @@ export default class AthleteDetailsController extends BaseController {
    * @returns A promise resolving after both detail requests settle; regatta-lookup failures reject.
    */
   private async onPatternMatched(event: Route$PatternMatchedEvent): Promise<void> {
-    this.athleteId = (event.getParameter("arguments") as any).athleteId;
+    this.athleteId = (event.getParameters().arguments as IdRouteArguments<"athleteId">).athleteId;
     await this.loadData();
   }
 
@@ -103,13 +103,13 @@ export default class AthleteDetailsController extends BaseController {
    * @returns Update results in `[entries, athlete]` order.
    */
   private async loadData(): Promise<[boolean, boolean]> {
-    const regatta: Regatta = await super.getActiveRegatta();
+    const regatta = await super.getActiveRegatta();
 
-    const athleteUrl: string = `/api/regattas/${regatta.id}/athletes/${this.athleteId}`;
-    const entriesUrl: string = `/api/regattas/${regatta.id}/athletes/${this.athleteId}/entries`;
+    const athleteUrl = `/api/regattas/${regatta.id}/athletes/${this.athleteId}`;
+    const entriesUrl = `/api/regattas/${regatta.id}/athletes/${this.athleteId}/entries`;
 
-    const athleteModel: JSONModel = super.getViewJSONModel(AthleteDetailsController.ATHLETE_MODEL);
-    const entriesModel: JSONModel = super.getViewJSONModel(AthleteDetailsController.ENTRIES_MODEL);
+    const athleteModel = super.getViewJSONModel(AthleteDetailsController.ATHLETE_MODEL);
+    const entriesModel = super.getViewJSONModel(AthleteDetailsController.ENTRIES_MODEL);
 
     return await Promise.all([
       super.updateJSONModel(entriesModel, entriesUrl),

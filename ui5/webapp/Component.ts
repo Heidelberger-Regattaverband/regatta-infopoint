@@ -110,7 +110,7 @@ export default class Component extends UIComponent {
       ModelNames.TableSettings
     );
 
-    const identityModel: JSONModel = new JSONModel({
+    const identityModel = new JSONModel({
       authenticated: false,
       username: "anonymous",
       roles: []
@@ -134,9 +134,7 @@ export default class Component extends UIComponent {
 
     // Cache the asynchronously loaded bundle before routing creates controllers and runs formatters.
     // Promise.resolve also accepts an already loaded bundle without changing the synchronous lifecycle hook.
-    const bundle: ResourceBundle | Promise<ResourceBundle> = (
-      super.getModel("i18n") as ResourceModel
-    ).getResourceBundle();
+    const bundle = (super.getModel("i18n") as ResourceModel).getResourceBundle();
     void Promise.resolve(bundle).then(
       (resolved: ResourceBundle) => {
         this.resourceBundle = resolved;
@@ -219,7 +217,7 @@ export default class Component extends UIComponent {
    */
   private async loadActiveRegatta(): Promise<JSONModel> {
     console.debug("Loading active regatta");
-    const model: JSONModel = new JSONModel();
+    const model = new JSONModel();
     await model.loadData("/api/active_regatta");
     console.debug("Active regatta loaded");
     return model;
@@ -232,9 +230,9 @@ export default class Component extends UIComponent {
    * @returns A promise resolving to a newly loaded model containing the active regatta's filter options.
    */
   private async loadFilters(): Promise<JSONModel> {
-    const regattaModel: JSONModel = await this.getActiveRegatta();
+    const regattaModel = await this.getActiveRegatta();
     console.debug("Loading filters");
-    const filtersModel: JSONModel = new JSONModel();
+    const filtersModel = new JSONModel();
     const regattaId = regattaModel.getData().id;
     await filtersModel.loadData(`/api/regattas/${regattaId}/filters`);
     console.debug("Filters loaded");

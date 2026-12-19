@@ -3,11 +3,12 @@ import GroupHeaderListItem from "sap/m/GroupHeaderListItem";
 import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import Table from "sap/m/Table";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
+import type Context from "sap/ui/model/Context";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
 import BaseController from "./Base.controller";
-import { Regatta } from "../model/Types";
+import type { MetricRow, Statistics, TableGroup } from "../model/Types";
 
 /**
  * Regatta statistics view transforming backend totals into localized, grouped table rows.
@@ -71,12 +72,12 @@ export default class StatisticsController extends BaseController {
    * @returns Whether the statistics request succeeded; active-regatta loading failures still reject.
    */
   private async loadStatistics(): Promise<boolean> {
-    const regatta: Regatta = await super.getActiveRegatta();
+    const regatta = await super.getActiveRegatta();
     // load statistic data from backend
-    const succeeded: boolean = await super.updateJSONModel(this.dataLoader, `/api/regattas/${regatta.id}/statistics`);
-    const statistics: any = succeeded ? this.dataLoader.getData() : {};
+    const succeeded = await super.updateJSONModel(this.dataLoader, `/api/regattas/${regatta.id}/statistics`);
+    const statistics: Statistics = succeeded ? this.dataLoader.getData() : {};
 
-    const all = [];
+    const all: MetricRow[] = [];
 
     if (statistics?.heats) {
       all.push(
@@ -146,8 +147,8 @@ export default class StatisticsController extends BaseController {
    * @param context - Binding context of the statistics row being grouped.
    * @returns The row's `group` category key used by the group-header factory.
    */
-  getGroup(context: any): string {
-    return context.getProperty("group");
+  getGroup(context: Context): string {
+    return context.getProperty("group") as string;
   }
 
   /**
@@ -156,8 +157,8 @@ export default class StatisticsController extends BaseController {
    * @param group - UI5 grouping descriptor whose `key` identifies the statistics category.
    * @returns A group-header list item with the localized category title, or an empty title for an unknown key.
    */
-  getGroupHeader(group: any): any {
-    let title: string = "";
+  getGroupHeader(group: TableGroup | null | undefined): GroupHeaderListItem {
+    let title = "";
     switch (group?.key) {
       case "1":
         title = this.i18n("statistics.heats");
