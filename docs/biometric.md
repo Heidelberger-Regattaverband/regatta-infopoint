@@ -157,6 +157,51 @@ Recommended rollout:
 4. Add UI5 controls and recovery management.
 5. Validate biometric-assisted login on real devices before removing any existing login method.
 
+## 9. Fingerprint Login Without Passkeys
+
+Fingerprint-assisted login without passkeys is possible, but not as direct fingerprint-only authentication in a normal browser. The UI5 application cannot directly read a fingerprint sensor or verify fingerprints itself.
+
+### Option A: Fingerprint-Unlocked Password Manager — Simplest
+
+The browser or operating system stores the user's credentials and may require a fingerprint before autofilling them.
+
+For this application, the flow remains:
+
+```text
+Fingerprint unlocks saved SQL credentials
+→ Browser fills username/password
+→ Existing /api/login authenticates against SQL Server
+```
+
+- Keeps the existing backend authentication and per-user SQL connection pools.
+- May require password-manager-friendly input and autocomplete configuration in the UI5 login controls.
+- Depends on the browser, device, and password manager; fingerprint approval is not universally available or enforced.
+- The application cannot require or prove that fingerprint verification occurred. This remains password authentication, with the password manager providing local biometric protection.
+
+Validate autofill with the actual browsers and password managers used by staff. Do not save personal or privileged SQL credentials in a shared browser profile or operating-system account.
+
+### Option B: Native Application or Wrapper
+
+A native desktop/mobile application or appropriately integrated wrapper can use operating-system biometric APIs to unlock credentials stored in the system's secure credential store, then call the existing `/api/login` endpoint over HTTPS.
+
+- Provides more control over the local fingerprint prompt, subject to platform capabilities and fallback policies.
+- Requires platform-specific development and secure credential storage; it cannot be implemented solely in the existing browser UI5 frontend.
+- Still uses the SQL username/password for backend authentication and can preserve the per-user SQL pool architecture.
+- Must handle credential updates, biometric cancellation/failure, device loss, and secure credential removal.
+- The backend must not trust a client message such as `fingerprintSucceeded: true`. It must still verify the supplied credentials or another independently verifiable authentication proof.
+
+### What Is Not Generally Available
+
+A normal website cannot show its own fingerprint prompt, obtain the fingerprint, and authenticate the user without another credential or authentication protocol. Fingerprints are normally verified locally by the operating system or authenticator.
+
+The fingerprint is a local verification method, not a SQL Server password or a network credential. Avoid collecting fingerprint templates or implementing custom biometric matching as a shortcut.
+
+### Recommendation Without Passkeys
+
+If retaining the current SQL-password architecture is the priority, use fingerprint-protected password autofill where supported. Consider a native application only if stronger control over local biometric prompting justifies the additional development and maintenance.
+
+If the goal is secure, passwordless login directly in the browser, WebAuthn/passkeys remain the standard solution described earlier in this document.
+
 ## References
 
 - [Passkey implementation requirements for this application](passkey.md)
