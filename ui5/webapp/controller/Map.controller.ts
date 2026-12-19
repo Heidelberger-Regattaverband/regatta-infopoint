@@ -105,6 +105,7 @@ export default class MapController extends BaseController {
     super.onExit?.();
   }
 
+  /** Uses browser history to return, falling back to the launchpad. */
   onNavBack(): void {
     super.navBack(Routes.StartPage);
   }
@@ -131,6 +132,7 @@ export default class MapController extends BaseController {
     }
   }
 
+  /** Fits the fixed regatta-location bounds when valid bounds and an initialized map are available. */
   private centerRegattaMap(): void {
     if (this.regattaBounds?.isValid()) {
       this.map?.fitBounds(this.regattaBounds, this.boundsOpts);

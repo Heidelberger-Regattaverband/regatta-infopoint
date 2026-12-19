@@ -35,11 +35,13 @@ export default class AthleteDetailsController extends BaseController {
       }, this);
   }
 
+  /** Uses browser history to return, falling back to the athletes list, and clears the current athlete ID. */
   onNavBack(): void {
     super.navBack(Routes.Athletes);
     delete this.athleteId;
   }
 
+  /** Opens details for the athlete's club when the loaded athlete model provides its ID. */
   onClubPress(): void {
     const clubId: number | undefined = super
       .getViewJSONModel(AthleteDetailsController.ATHLETE_MODEL)

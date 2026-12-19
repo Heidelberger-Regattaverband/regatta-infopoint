@@ -12,7 +12,11 @@ export default class DynamicPageContent extends VBox {
   // A renderer object inherits VBox's render method; null would disable rendering entirely.
   static readonly renderer = { apiVersion: 2 };
 
-  /** Returns the owning DynamicPage's scroll delegate. */
+  /**
+   * Returns the existing scroll delegate of the immediate parent, which must be a DynamicPage.
+   *
+   * @returns The owning DynamicPage's scroll delegate, without creating another scroller.
+   */
   getScrollDelegate(): ScrollEnablement {
     return (this.getParent() as DynamicPage).getScrollDelegate();
   }

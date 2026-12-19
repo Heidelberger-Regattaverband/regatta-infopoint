@@ -30,11 +30,16 @@ export default class ProblemsController extends BaseController {
     this.problemsTable = this.byId("problemsTable") as Table | undefined;
   }
 
+  /** Returns to the launchpad. */
   onNavBack(): void {
     super.navToStartPage();
   }
 
-  /** Reloads conflicts after a downward pull and resets the indicator when loading settles. */
+  /**
+   * Starts asynchronous conflict reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
   onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(event.getSource(), () => this.loadProblems(), "Failed to refresh problems:");
   }

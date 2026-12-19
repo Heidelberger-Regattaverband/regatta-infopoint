@@ -36,6 +36,7 @@ export default class ScheduleTableController extends BaseController {
       }, this);
   }
 
+  /** Returns to the launchpad. */
   onNavBack(): void {
     super.navToStartPage();
   }
@@ -61,7 +62,11 @@ export default class ScheduleTableController extends BaseController {
     void super.refreshWithFeedback(event.getSource(), () => this.loadScheduleModel(), "Failed to refresh schedule:");
   }
 
-  /** Reloads the schedule after a downward pull and resets the indicator when loading settles. */
+  /**
+   * Starts asynchronous schedule reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
   onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(event.getSource(), () => this.loadScheduleModel(), "Failed to refresh schedule:");
   }

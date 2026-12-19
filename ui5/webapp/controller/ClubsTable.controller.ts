@@ -36,6 +36,7 @@ export default class ClubsTableController extends BaseTableController {
     super.sortTable("clubCityCol", false, "city");
   }
 
+  /** Uses browser history to return, falling back to the launchpad. */
   onNavBack(): void {
     super.navBack(Routes.StartPage);
   }
@@ -74,7 +75,11 @@ export default class ClubsTableController extends BaseTableController {
     void super.refreshWithFeedback(event.getSource(), () => this.loadModel(), "Failed to refresh clubs:");
   }
 
-  /** Reloads clubs after a downward pull and resets the indicator when loading settles. */
+  /**
+   * Starts asynchronous club reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
   onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(event.getSource(), () => this.loadModel(), "Failed to refresh clubs:");
   }

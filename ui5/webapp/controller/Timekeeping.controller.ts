@@ -100,6 +100,7 @@ export default class TimekeepingController extends BaseController {
     super.onExit?.();
   }
 
+  /** Registers capture-phase key listeners while the timekeeping page is visible. */
   private onBeforeShow(): void {
     globalThis.addEventListener("keydown", this.keyListener, true);
     globalThis.addEventListener("keyup", this.keyUpListener, true);
@@ -113,26 +114,31 @@ export default class TimekeepingController extends BaseController {
     this.disconnect();
   }
 
+  /** Returns to the launchpad and reduces the timestrip's growing threshold for the next visit. */
   onNavBack(): void {
     super.navToStartPage();
     // reduce table growing threshold to improve performance next time table is shown
     this.table.setGrowingThreshold(30);
   }
 
+  /** Replaces the timekeeping connection and requests a timestrip when it opens. */
   onStatusButtonPress(): void {
     this.connect();
   }
 
+  /** Captures and buffers the current start timestamp before attempting to send it. */
   onStartButtonPress(): void {
     this.captureTimestamp(SPLIT_START);
   }
 
+  /** Captures and buffers the current finish timestamp before attempting to send it. */
   onFinishButtonPress(): void {
     this.captureTimestamp(SPLIT_FINISH);
   }
 
   /**
-   * Requests a fresh timestrip snapshot over the current socket.
+   * Requests the current actor's timestrip snapshot, or reconnects after a server error for a database reload.
+   * A normal snapshot request does not necessarily reload the database.
    *
    * @param _event - Refresh-button press event; unused because the command needs no source-specific arguments.
    */
@@ -155,7 +161,11 @@ export default class TimekeepingController extends BaseController {
     this.confirmDeleteTimestamp(timestamp);
   }
 
-  /** Manually retries the original capture without changing its confirmation state before acknowledgement. */
+  /**
+   * Manually retries the original capture without changing its confirmation state before acknowledgement.
+   *
+   * @param event - Retry-button press event whose binding context identifies an unpersisted timestamp.
+   */
   onRetryTimestamp(event: Button$PressEvent): void {
     const timestamp = event.getSource().getBindingContext(TimekeepingController.TIMESTRIP_MODEL)?.getObject() as
       TimekeepingTimestamp | undefined;
@@ -165,7 +175,12 @@ export default class TimekeepingController extends BaseController {
     this.sendCommand({ RetryTimestamp: { time: timestamp.time, split: timestamp.split } });
   }
 
-  /** Uses the same confirmation and acknowledgement flow for row buttons and keyboard deletion. */
+  /**
+   * Uses the same confirmation and acknowledgement flow for row buttons and keyboard deletion.
+   * Missing timestamps are ignored; unpersisted timestamps cannot be deleted through this flow.
+   *
+   * @param timestamp - Selected persisted timestamp to confirm for deletion, if any.
+   */
   private confirmDeleteTimestamp(timestamp?: TimekeepingTimestamp): void {
     if (!timestamp?.time) {
       return;
@@ -368,7 +383,12 @@ export default class TimekeepingController extends BaseController {
     timestripModel.setData(existingTimestamps.filter((timestamp) => this.timestampKey(timestamp.time) !== key));
   }
 
-  /** Normalizes trailing fractional zeros in UTC wire times without discarding sub-millisecond precision. */
+  /**
+   * Normalizes trailing fractional zeros in UTC wire times without discarding sub-millisecond precision.
+   *
+   * @param time - Timestamp string used as a capture/row identity key.
+   * @returns The time with trailing fractional zeros before `Z` removed; other timestamp text remains unchanged.
+   */
   private timestampKey(time: string): string {
     return time.replace(/\.(\d+)Z$/, (_fraction, digits: string) => {
       const trimmed = digits.replace(/0+$/, "");
@@ -376,7 +396,12 @@ export default class TimekeepingController extends BaseController {
     });
   }
 
-  /** Resolve the regatta scope without delaying the existing connection/capture flow. */
+  /**
+   * Resolves the regatta scope without delaying the existing connection/capture flow.
+   * An asynchronous lookup restores captures only while the supplied socket is still owned by this controller.
+   *
+   * @param socket - Current connection used to reject an obsolete regatta-lookup completion.
+   */
   private initializeCaptureStorage(socket: WebSocket): void {
     if (this.captureStorageKey) {
       return;
@@ -396,7 +421,12 @@ export default class TimekeepingController extends BaseController {
     }
   }
 
-  /** Restore original captures for this regatta; login state is deliberately not part of the key. */
+  /**
+   * Restores original captures for this regatta; login state is deliberately not part of the key.
+   * Current in-memory captures take precedence over restored captures with the same time key.
+   *
+   * @param regattaId - Backend regatta ID used to scope the session-storage capture buffer.
+   */
   private restoreUnconfirmedCaptures(regattaId: number): void {
     const storageKey = `regatta-infopoint.timekeeping.pending.v1.${regattaId}`;
     try {
@@ -555,7 +585,11 @@ export default class TimekeepingController extends BaseController {
     }
   }
 
-  /** Prevents a handled key's release from activating a focused control, even if focus or Shift has changed. */
+  /**
+   * Prevents a handled key's release from activating a focused control, even if focus or Shift has changed.
+   *
+   * @param event - Key-release event matched against the physical key code or fallback key value captured on keydown.
+   */
   private onKeyUp(event: KeyboardEvent): void {
     if (this.captureKeysDown.delete(event.code || event.key)) {
       event.preventDefault();

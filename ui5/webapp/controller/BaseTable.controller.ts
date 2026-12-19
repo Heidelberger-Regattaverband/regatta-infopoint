@@ -68,7 +68,7 @@ export default abstract class BaseTableController extends BaseController {
   protected init(table: Table, channelId?: EventBusChannel, navModelName?: ComponentModelName): void {
     this.table = table;
 
-    // return the path of the model that is bound to the items, e.g. races or heats
+    // Store the named model bound to the items, e.g. races or heats, not the binding path.
     this.bindingModel = this.table.getBindingInfo("items").model ?? "";
 
     if (channelId) {
@@ -238,7 +238,7 @@ export default abstract class BaseTableController extends BaseController {
 
   /**
    * Decodes a dialog key in `path___operator___value1[___value2]` format.
-   * The strings `true` and `false` are converted to booleans; other values remain strings.
+   * Only `value1` strings `true` and `false` are converted to booleans; other first values and `value2` remain strings.
    *
    * @param value - Encoded binding path, operator, and one or two comparison values from a dialog item.
    * @returns A UI5 filter built from the decoded components.

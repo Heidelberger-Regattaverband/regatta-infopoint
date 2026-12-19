@@ -93,18 +93,22 @@ export default class HeatDetailsController extends BaseController {
     }
   }
 
+  /** Publishes the heat-list command to select its first rendered row. */
   onFirstPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Heat, EventBusEvents.First, {});
   }
 
+  /** Publishes the heat-list command to select the preceding row. */
   onPreviousPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Heat, EventBusEvents.Previous, {});
   }
 
+  /** Publishes the heat-list command to select the next row. */
   onNextPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Heat, EventBusEvents.Next, {});
   }
 
+  /** Publishes the heat-list command to expand its growing threshold and select its last rendered row. */
   onLastPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Heat, EventBusEvents.Last, {});
   }
@@ -120,10 +124,9 @@ export default class HeatDetailsController extends BaseController {
   }
 
   /**
-   *  Reloads heat details after a downward pull and resets the indicator when loading settles.
+   * Starts asynchronous heat-detail reloading after a downward pull and resets the indicator when loading settles.
    *
    * @param event - Pull-to-refresh event providing the indicator to reset after loading.
-   * @returns A promise resolving after loading, feedback, and indicator restoration, including handled failures.
    */
   onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(event.getSource(), () => this.loadHeatModel(), "Failed to refresh heat details:");

@@ -65,26 +65,32 @@ export default class LaunchpadController extends BaseController {
     super.onExit?.();
   }
 
+  /** Opens the club-scoring table. */
   onNavToScoring(): void {
     super.getRouter().navTo(Routes.Scoring, {}, false /* history */);
   }
 
+  /** Opens the regatta statistics view. */
   onNavToStatistics(): void {
     super.getRouter().navTo(Routes.Statistics, {}, false /* history */);
   }
 
+  /** Opens the live monitoring dashboard. */
   onNavToMonitoring(): void {
     super.getRouter().navTo(Routes.Monitoring, {}, false /* history */);
   }
 
+  /** Opens the active-regatta schedule. */
   onNavToSchedule(): void {
     super.getRouter().navTo(Routes.Schedule, {}, false /* history */);
   }
 
+  /** Opens the timekeeping view. */
   onNavToTimekeeping(): void {
     super.getRouter().navTo(Routes.Timekeeping, {}, false /* history */);
   }
 
+  /** Opens the club-conflict table. */
   onNavToProblems(): void {
     super.getRouter().navTo(Routes.Problems, {}, false /* history */);
   }

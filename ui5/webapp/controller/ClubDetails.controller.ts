@@ -43,15 +43,18 @@ export default class ClubDetailsController extends BaseController {
       }, this);
   }
 
+  /** Uses browser history to return, falling back to the clubs list, and clears the current club ID. */
   onNavBack(): void {
     super.navBack(Routes.Clubs);
     delete this.clubId;
   }
 
+  /** Opens the map route focused on the current club. */
   onCityPress(): void {
     super.getRouter()?.navTo(Routes.MapClub, { clubId: this.clubId });
   }
 
+  /** Opens the athletes list restricted to the current club. */
   onAthletesPress(): void {
     super.navToClubAthletes(this.clubId!);
   }

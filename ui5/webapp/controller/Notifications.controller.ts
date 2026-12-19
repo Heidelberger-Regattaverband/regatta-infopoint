@@ -38,15 +38,21 @@ export default class NotificationsController extends BaseController {
       }, this);
   }
 
+  /** Uses browser history to return, falling back to the launchpad. */
   navBack(): void {
     super.navBack(Routes.StartPage);
   }
 
+  /** Starts asynchronous reloading of all active-regatta notifications. */
   onRefresh(): void {
     void this.loadNotifications();
   }
 
-  /** Keeps the pull indicator active until notification loading and its existing error feedback settle. */
+  /**
+   * Keeps the pull indicator active until asynchronous notification loading and its existing error feedback settle.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
   onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     const control = event.getSource();
     super.runAsync(
@@ -157,6 +163,7 @@ export default class NotificationsController extends BaseController {
     }
   }
 
+  /** Closes the creation/edit dialog without submitting its changes. */
   onCancelDialog(): void {
     this.closeDialog();
   }
@@ -311,11 +318,13 @@ export default class NotificationsController extends BaseController {
     });
   }
 
+  /** Opens the notification creation/edit dialog with its current dialog-model values. */
   private openDialog(): void {
     const dialog: Dialog = super.byId("notificationDialog") as Dialog;
     dialog.open();
   }
 
+  /** Closes the notification creation/edit dialog. */
   private closeDialog(): void {
     const dialog: Dialog = super.byId("notificationDialog") as Dialog;
     dialog.close();

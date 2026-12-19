@@ -24,7 +24,7 @@ import type { Filters, Regatta } from "../model/Types";
  */
 export default class BaseController extends Controller {
   /**
-   * Updates one table's details mode from its toggle button's pressed state. *
+   * Updates one table's details mode from its toggle button's pressed state.
    *
    * @param event - The toggle button press event.
    * @param tableId - The ID of the table whose details mode is being updated.
@@ -98,13 +98,25 @@ export default class BaseController extends Controller {
     $(".sapMMessageToast").addClass("sapMMessageToastDanger");
   }
 
-  /** Shows a nonblocking success toast with the application's existing success styling. */
+  /**
+   * Shows a nonblocking success toast with the application's existing success styling.
+   *
+   * @param message - Text to display.
+   */
   protected showSuccessMessageToast(message: string): void {
     MessageToast.show(message);
     $(".sapMMessageToast").addClass("sapMMessageToastSuccess");
   }
 
-  /** Restores the refresh button or pull indicator after loading and feedback settle, handling rejection once. */
+  /**
+   * Loads data with update feedback and restores the refresh button or pull indicator when loading settles.
+   * Loader errors are logged and reported while the view is alive, rather than propagated to the caller.
+   *
+   * @param control - Refresh button to disable during loading, or pull indicator to reset afterward.
+   * @param load - Loader resolving to `true` on success or `false` on a handled loading failure.
+   * @param errorContext - Console prefix used when the loader throws or rejects.
+   * @returns A promise resolving after loading, feedback, and control restoration, including handled loader failures.
+   */
   protected async refreshWithFeedback(
     control: Button | PullToRefresh,
     load: () => Promise<boolean>,
@@ -218,7 +230,7 @@ export default class BaseController extends Controller {
    *
    * @param key - Resource-bundle key.
    * @param args - Values substituted into translation placeholders.
-   * @returns Translated text, or an empty string if no text is available.
+   * @returns Translated text, or the key when its translation is missing; an absent owner or nullish text yields an empty string.
    */
   protected i18n(key: string, args?: any[]): string {
     return this.getComponent()?.getResourceBundle().getText(key, args) ?? "";
@@ -246,10 +258,12 @@ export default class BaseController extends Controller {
     }
   }
 
+  /** Opens the launchpad route. */
   protected navToStartPage(): void {
     this.getRouter().navTo(Routes.StartPage);
   }
 
+  /** Opens the races list. */
   navToRaces(): void {
     this.getRouter().navTo(Routes.Races);
   }
@@ -263,6 +277,7 @@ export default class BaseController extends Controller {
     this.getRouter().navTo(Routes.RaceDetails, { raceId: raceId });
   }
 
+  /** Opens the heats list. */
   navToHeats(): void {
     this.getRouter().navTo(Routes.Heats);
   }
@@ -276,6 +291,7 @@ export default class BaseController extends Controller {
     this.getRouter().navTo(Routes.HeatDetails, { heatId: heatId });
   }
 
+  /** Opens the participating-clubs list. */
   navToClubs(): void {
     this.getRouter().navTo(Routes.Clubs);
   }
@@ -289,6 +305,7 @@ export default class BaseController extends Controller {
     this.getRouter().navTo(Routes.ClubDetails, { clubId: clubId }, false /* history*/);
   }
 
+  /** Opens the athletes list without a club-specific route restriction. */
   navToAthletes(): void {
     this.getRouter().navTo(Routes.Athletes);
   }
@@ -312,9 +329,9 @@ export default class BaseController extends Controller {
   }
 
   /**
-   * Opens the map, optionally including a location in the route parameters.
+   * Opens the default map route; its current pattern and handler do not consume coordinates.
    *
-   * @param location - Coordinates to pass to the map route, when provided.
+   * @param location - Legacy location argument; coordinates are passed to the router but are not used by the current route.
    */
   navToMap(location?: LatLng): void {
     let params: any = {};
@@ -324,6 +341,7 @@ export default class BaseController extends Controller {
     this.getRouter().navTo(Routes.Map, params);
   }
 
+  /** Opens notification administration. */
   navToNotifications(): void {
     this.getRouter().navTo(Routes.Notifications);
   }

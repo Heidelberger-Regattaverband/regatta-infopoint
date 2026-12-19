@@ -153,7 +153,11 @@ export default class RacesTableController extends BaseTableController {
     await super.refreshWithFeedback(event.getSource(), () => this.loadRacesModel(), "Failed to refresh races:");
   }
 
-  /** Reloads races after a downward pull and resets the indicator when loading settles. */
+  /**
+   * Starts asynchronous race reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
   onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(event.getSource(), () => this.loadRacesModel(), "Failed to refresh races:");
   }
@@ -201,7 +205,11 @@ export default class RacesTableController extends BaseTableController {
     return this.filterDialogPromise;
   }
 
-  /** Adds backend-provided filter categories only when they contain multiple choices. */
+  /**
+   * Adds backend-provided filter categories only when they contain multiple choices.
+   *
+   * @returns A promise resolving after the categories are populated; filter-data or dialog-loading failures reject.
+   */
   private async populateFilterDialog(): Promise<void> {
     const filters: Filters = await super.getFilters();
     const viewSettingsDialog: ViewSettingsDialog = await super.getViewSettingsDialog(

@@ -28,6 +28,7 @@ export default class MonitoringController extends BaseController {
     this.statusButton = this.byId("statusButton") as Button | undefined;
   }
 
+  /** Closes the monitoring stream when the cached view is hidden. */
   private onBeforeHide(): void {
     this.disconnect();
   }
@@ -45,6 +46,7 @@ export default class MonitoringController extends BaseController {
     this.updateModel({});
   }
 
+  /** Replaces the monitoring connection and waits for the new stream's status callbacks. */
   onStatusButtonPress(): void {
     this.connect();
   }

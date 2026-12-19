@@ -7,6 +7,7 @@ import Controller from "sap/ui/core/mvc/Controller";
  * @namespace de.regatta_hd.infoportal.controller
  */
 export default class AppController extends Controller {
+  /** Applies the owning component's content-density class to the application shell. */
   onInit(): void {
     super.getView()?.addStyleClass((this.getOwnerComponent() as MyComponent).getContentDensityClass());
   }

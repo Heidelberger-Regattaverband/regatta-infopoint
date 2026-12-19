@@ -91,7 +91,7 @@ export interface Club {
   longName?: string;
 }
 
-/** Athlete's position in a boat; coxswains are labeled `St` instead of a seat number. */
+/** Athlete's position in a boat; coxswains use a localized abbreviation (`St` in German, `Cox` in English). */
 export interface Crew {
   cox?: boolean;
   pos?: number;

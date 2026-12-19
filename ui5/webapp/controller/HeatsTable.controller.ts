@@ -104,7 +104,11 @@ export default class HeatsTableController extends BaseTableController {
     await super.refreshWithFeedback(event.getSource(), () => this.loadHeatsModel(), "Failed to refresh heats:");
   }
 
-  /** Reloads heats after a downward pull and resets the indicator when loading settles. */
+  /**
+   * Starts asynchronous heat reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
   onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(event.getSource(), () => this.loadHeatsModel(), "Failed to refresh heats:");
   }
@@ -201,7 +205,11 @@ export default class HeatsTableController extends BaseTableController {
     return this.filterDialogPromise;
   }
 
-  /** Adds multi-choice date, block, and race categories using keys decoded by the base table controller. */
+  /**
+   * Adds multi-choice date, block, and race categories using keys decoded by the base table controller.
+   *
+   * @returns A promise resolving after the categories are populated; filter-data or dialog-loading failures reject.
+   */
   private async populateFilterDialog(): Promise<void> {
     const filters: Filters = await super.getFilters();
     const viewSettingsDialog: ViewSettingsDialog = await super.getViewSettingsDialog(

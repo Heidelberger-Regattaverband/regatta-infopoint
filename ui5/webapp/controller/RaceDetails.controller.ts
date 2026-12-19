@@ -94,18 +94,22 @@ export default class RaceDetailsController extends BaseController {
     }
   }
 
+  /** Publishes the race-list command to select its first rendered row. */
   onFirstPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Race, EventBusEvents.First, {});
   }
 
+  /** Publishes the race-list command to select the preceding row. */
   onPreviousPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Race, EventBusEvents.Previous, {});
   }
 
+  /** Publishes the race-list command to select the next row. */
   onNextPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Race, EventBusEvents.Next, {});
   }
 
+  /** Publishes the race-list command to expand its growing threshold and select its last rendered row. */
   onLastPress(): void {
     super.getEventBus()?.publish(EventBusChannels.Race, EventBusEvents.Last, {});
   }
@@ -119,7 +123,11 @@ export default class RaceDetailsController extends BaseController {
     void super.refreshWithFeedback(event.getSource(), () => this.loadRaceModel(), "Failed to refresh race details:");
   }
 
-  /** Reloads race details after a downward pull and resets the indicator when loading settles. */
+  /**
+   * Starts asynchronous race-detail reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
   onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(event.getSource(), () => this.loadRaceModel(), "Failed to refresh race details:");
   }

@@ -55,6 +55,7 @@ export default class AthletesTable extends BaseTableController {
     super.sortTable("athleteLastNameCol", false, "lastName");
   }
 
+  /** Uses browser history to return, falling back to the launchpad. */
   onNavBack(): void {
     super.navBack(Routes.StartPage);
   }
@@ -105,7 +106,11 @@ export default class AthletesTable extends BaseTableController {
     await super.refreshWithFeedback(event.getSource(), () => this.loadModel(), "Failed to refresh athletes:");
   }
 
-  /** Reloads athletes after a downward pull and resets the indicator when loading settles. */
+  /**
+   * Starts asynchronous athlete reloading after a downward pull and resets the indicator when loading settles.
+   *
+   * @param event - Pull-to-refresh event providing the indicator to reset after loading.
+   */
   onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(event.getSource(), () => this.loadModel(), "Failed to refresh athletes:");
   }

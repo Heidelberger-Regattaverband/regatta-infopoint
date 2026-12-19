@@ -98,7 +98,7 @@ export default class Formatter {
    * Returns a formatted label for the race combining shortLabel and comment.
    *
    * @param race - Race with a short label and optional comment.
-   * @returns The formatted race label, or empty string if race is undefined
+   * @returns The formatted race label, or an empty string when the race or its short label is missing.
    * @example
    * ```typescript
    * Formatter.raceLabel({ shortLabel: "M1x", comment: "Final" }); // "M1x Final"
@@ -123,11 +123,11 @@ export default class Formatter {
    * The format is "{race.number} - {raceLabel(race)}" where raceLabel includes shortLabel and optional comment.
    *
    * @param race - Race with a number, short label, and optional comment.
-   * @returns The formatted race label with number prefix, or empty string if race is undefined
+   * @returns The race label with a number prefix, or an empty string when the race, its number, or its short label is missing.
    * @example
    * ```typescript
-   * Formatter.nrRaceLabel({ number: 123, shortLabel: "M1x", comment: "Final" }); // "123 - M1x Final"
-   * Formatter.nrRaceLabel({ number: 456, shortLabel: "W2x" }); // "456 - W2x"
+   * Formatter.nrRaceLabel({ number: "123", shortLabel: "M1x", comment: "Final" }); // "123 - M1x Final"
+   * Formatter.nrRaceLabel({ number: "456", shortLabel: "W2x" }); // "456 - W2x"
    * Formatter.nrRaceLabel(undefined); // ""
    * ```
    */
@@ -176,7 +176,7 @@ export default class Formatter {
    * Returns a localized label for the race state.
    *
    * @param race - Race whose cancellation flag takes precedence over its state.
-   * @returns The localized race state label
+   * @returns The localized race state label, or an empty string when no race is supplied.
    */
   static raceStateLabel(race?: Race): string {
     if (!race) {
@@ -207,7 +207,7 @@ export default class Formatter {
    * Formats the race distance with unit.
    *
    * @param race - Race with a distance in meters.
-   * @returns The formatted distance string with "m" suffix
+   * @returns The distance with an `m` suffix, or an empty string when the race or a nonzero distance is missing.
    */
   static distanceLabel(race?: Race): string {
     return race?.distance ? `${race.distance}m` : "";
@@ -225,7 +225,7 @@ export default class Formatter {
     if (entry?.cancelled || race?.cancelled) {
       return IndicationColor.Indication02; // cancelled -> red
     }
-    return IndicationColor.Indication04; // official -> green
+    return IndicationColor.Indication04; // not cancelled -> green, regardless of race/result state
   }
 
   // -----------------
@@ -278,7 +278,7 @@ export default class Formatter {
 
     const rankSort: number | undefined = heatEntry.result.rankSort;
     if (rankSort && rankSort > 0 && rankSort <= 5) {
-      return IndicationColor.Indication04; // official -> green
+      return IndicationColor.Indication04; // positive result rank up to 5 -> green, regardless of heat state
     }
 
     return IndicationColor.Indication02; // DNS, DNF, ... -> red
@@ -288,7 +288,7 @@ export default class Formatter {
    * Formats an athlete label with name, year, and club information.
    *
    * @param athlete - Athlete with birth year and club information.
-   * @returns Formatted athlete label
+   * @returns The athlete's name, birth year, and available club label, or an empty string when no athlete is supplied.
    */
   static athleteLabel(athlete?: Athlete): string {
     if (!athlete) {
@@ -313,7 +313,7 @@ export default class Formatter {
    * Formats a crew label with position and athlete information.
    *
    * @param crews - Crew members in display order; coxswains use a localized abbreviation as their position label.
-   * @returns Formatted crew label
+   * @returns Comma-separated position and athlete labels, or an empty string when the crew list is missing or empty.
    */
   static crewLabel(crews?: Crew[]): string {
     if (!crews?.length) {
@@ -333,7 +333,7 @@ export default class Formatter {
    *
    * @param groupMode - Mode 2 includes age-group and comment information.
    * @param entry - Entry providing the label and optional boat number.
-   * @returns Formatted boat label
+   * @returns The boat label with applicable grouping/comment/boat-number details, or an empty string when the entry or short label is missing.
    */
   static boatLabel(groupMode: number, entry?: Entry): string {
     if (!entry?.shortLabel) {
@@ -373,7 +373,7 @@ export default class Formatter {
    * Formats a date with weekday prefix.
    *
    * @param date - ISO date-only string; the weekday uses UTC to preserve its calendar date in every browser timezone.
-   * @returns Formatted weekday and date string
+   * @returns The localized weekday and date label, or an empty string for missing input; malformed dates are not validated.
    */
   static weekDayDateLabel(date?: string): string {
     if (!date) {
@@ -390,7 +390,7 @@ export default class Formatter {
    * Weekday and clock both use UTC, preserving the existing schedule-clock convention without a local-time shift.
    *
    * @param dateTime - ISO date-time string.
-   * @returns Formatted weekday and time string
+   * @returns The localized weekday and UTC `HH:mm` clock, or an empty string for missing input; malformed dates are not validated.
    */
   static dayTimeIsoLabel(dateTime?: string): string {
     if (!dateTime) {
@@ -405,10 +405,10 @@ export default class Formatter {
   }
 
   /**
-   * Formats a time string to HH:MM format.
+   * Keeps the first two colon-separated time components unchanged, without padding or validation.
    *
    * @param time - Colon-separated time string; seconds and subsequent components are omitted.
-   * @returns Formatted time string
+   * @returns The unchanged hour and minute components joined by a colon, or an empty string for missing input or fewer than two components.
    */
   static timeLabel(time?: string): string {
     if (!time) {
@@ -498,8 +498,8 @@ export default class Formatter {
   /**
    * Formats a heat label with group value and round information.
    *
-   * @param heat - Heat providing optional age-subclass, round, and heat-number information.
-   * @returns Formatted heat label
+   * @param heat - Heat providing optional age-subclass information, a round code, and the display `label` (not a numeric heat number).
+   * @returns Joined age-group, round, and display-label text, or an empty string when no heat or applicable label information is supplied.
    */
   static heatLabel(heat?: Heat): string {
     if (!heat) {
@@ -564,7 +564,12 @@ export default class Formatter {
   // Private helper methods
   // -----------------
 
-  /** Formats shared local date/time components without parsing the input a second time. */
+  /**
+   * Formats shared local date/time components without parsing the input a second time.
+   *
+   * @param date - Parsed date whose local browser-time components are formatted; invalid dates are not validated.
+   * @returns Local date/time text in `DD.MM.YYYY HH:mm` format for a valid date.
+   */
   private static localDateTimeLabel(date: Date): string {
     const day = date.getDate().toString().padStart(2, "0");
     const month = (date.getMonth() + 1).toString().padStart(2, "0");
