@@ -3770,6 +3770,10 @@ test("first-stage compiler checks are enabled and both frontend builds require t
     assert.equal(config.config.compilerOptions[flag], true, flag);
   }
   assert.equal(config.config.compilerOptions.strict, true);
+  // Strict mode and TypeScript 6 interop defaults replace these schema-deprecated options.
+  for (const flag of ["alwaysStrict", "allowSyntheticDefaultImports"]) {
+    assert.equal(Object.hasOwn(config.config.compilerOptions, flag), false, flag);
+  }
   const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   for (const name of ["build", "build:opt"]) {
     assert.ok(scripts[name].startsWith("npm run ts-typecheck && ui5 build"), name);

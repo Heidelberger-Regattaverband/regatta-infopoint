@@ -15,9 +15,7 @@
     "strictPropertyInitialization": false,
     "strictFunctionTypes": true,
     "strictNullChecks": true,
-    "alwaysStrict": true,
     "rootDir": "./webapp",
-    "allowSyntheticDefaultImports": true,
     "paths": {
       "de/regatta_hd/infoportal/*": ["./webapp/*"]
     },
