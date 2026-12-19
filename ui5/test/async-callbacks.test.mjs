@@ -1109,7 +1109,7 @@ test("list selections read bound objects directly and preserve IDs, first/last f
         assert.equal(models.get(target).getData(), row);
         assert.deepEqual(
           { ...models.get(`${target}Nav`).getData() },
-          { isFirst: index === 0, isLast: index === 1, disabled: false, back: undefined }
+          { isFirst: index === 0, isLast: index === 1, disabled: false }
         );
       }
     }
@@ -3755,7 +3755,7 @@ test("component JSON model access accepts supported names and preserves its exis
   assert.equal(models.has(ModelNames.Filters), false, "the fallback remains unattached");
 });
 
-test("first-stage compiler checks are enabled and both frontend builds require type checking", () => {
+test("strict compiler checks are enabled and both frontend builds require type checking", () => {
   const config = ts.readConfigFile(new URL("../tsconfig.json", import.meta.url).pathname, ts.sys.readFile);
   assert.equal(config.error, undefined);
   for (const flag of [
@@ -3765,7 +3765,10 @@ test("first-stage compiler checks are enabled and both frontend builds require t
     "noUnusedParameters",
     "noUncheckedSideEffectImports",
     "noPropertyAccessFromIndexSignature",
-    "noUncheckedIndexedAccess"
+    "noUncheckedIndexedAccess",
+    "noImplicitOverride",
+    "strictPropertyInitialization",
+    "exactOptionalPropertyTypes"
   ]) {
     assert.equal(config.config.compilerOptions[flag], true, flag);
   }
@@ -3796,6 +3799,37 @@ test("encoded filter decoding preserves first components, boolean conversion, an
     assert.deepEqual({ ...filter.info }, { path, operator, value1, value2 }, key);
   }
 });
+
+for (const name of ["BaseTable", "Launchpad"]) {
+  test(`${name} omits absent fragment IDs and retains view-scoped IDs`, async () => {
+    for (const id of [undefined, `${name}View`]) {
+      const controller = new (loadController(name))();
+      const calls = [];
+      const fragment = { addStyleClass() {}, openBy() {} };
+      controller.loadFragment = async (options) => {
+        calls.push(options);
+        return fragment;
+      };
+      if (id === undefined) {
+        controller.view = undefined;
+      } else {
+        controller.view.getId = () => id;
+        controller.view.addDependent = () => {};
+      }
+      if (name === "BaseTable") {
+        assert.equal(await controller.getViewSettingsDialog("test.Settings"), fragment);
+      } else {
+        controller.onShowLoginPress(controlEvent({}, {}));
+        await setImmediate();
+        assert.equal(controller.popover, fragment);
+      }
+      assert.equal(calls.length, 1);
+      assert.equal(Object.hasOwn(calls[0], "id"), id !== undefined);
+      assert.equal(calls[0].id, id);
+      assert.equal(calls[0].controller, controller);
+    }
+  });
+}
 
 test("unowned controllers retain optional fallbacks and reject required router/backend operations", async () => {
   const controller = new BaseController();
@@ -3918,7 +3952,23 @@ test("component model and channel signatures reject unsupported names and broad 
     import type Table from "sap/m/Table";
     import { ModelNames, type ComponentModelName } from "./ModelNames";
     import { EventBusChannels, EventBusEvents, type EventBusChannel, type EventBusEventId } from "./EventBus";
-    import type { RaceRow, Regatta, Filters, Notification, NotificationDraft, AthleteRow, ClubRow, EntryRow, IdRouteArguments, LoginCredentials, Statistics, MonitoringData, MonitoringServerEvent, MetricRow, ClubConflictRace, ClubConflictRow, MapClub } from "./Types";
+    import type { NavigationData, RaceRow, Regatta, Filters, Notification, NotificationDraft, AthleteRow, ClubRow, EntryRow, IdRouteArguments, LoginCredentials, Statistics, MonitoringData, MonitoringServerEvent, MetricRow, ClubConflictRace, ClubConflictRow, MapClub } from "./Types";
+
+    const navigation: NavigationData = { isFirst: false, isLast: false, disabled: true };
+    // @ts-expect-error An omitted back route is not an explicitly undefined route.
+    const undefinedBack: NavigationData = { isFirst: false, isLast: false, disabled: true, back: undefined };
+    // @ts-expect-error Optional domain fields must be omitted when no value is available.
+    const undefinedRaceNumber: RaceRow = { id: 47, number: undefined };
+    class MissingOverrideProbe extends BaseController {
+      // @ts-expect-error Lifecycle overrides require the override modifier.
+      onInit(): void {}
+    }
+    class InitializedFieldsProbe {
+      value = "ready";
+      clearable: string | undefined;
+      // @ts-expect-error Required fields must be initialized, not merely declared.
+      uninitialized: string;
+    }
 
     const race: RaceRow = { id: 47, number: "115a", distance: 1500 };
     // @ts-expect-error Backend race numbers are strings, not numbers.
@@ -4151,7 +4201,7 @@ test("valid table navigation preserves first/previous/next/last selection and na
     assert.equal(fixture.changes.at(-1), data[index]);
     assert.deepEqual(
       { ...fixture.navigation.getData() },
-      { isFirst: index === 0, isLast: index === 2, disabled: false, back: undefined }
+      { isFirst: index === 0, isLast: index === 2, disabled: false }
     );
   }
   assert.deepEqual(fixture.changes, [data[0], data[1], data[0], data[2], data[1]]);
@@ -4212,7 +4262,7 @@ test("component registers separate selection and navigation models under the unc
     for (const name of ["race", "heat"]) assert.deepEqual({ ...component.getModel(name).getData() }, {});
     const raceNav = component.getModel("raceNav").getData();
     const heatNav = component.getModel("heatNav").getData();
-    assert.deepEqual({ ...raceNav }, { isFirst: false, isLast: false, disabled: false, back: undefined });
+    assert.deepEqual({ ...raceNav }, { isFirst: false, isLast: false, disabled: false });
     assert.deepEqual({ ...heatNav }, { ...raceNav });
     assert.notEqual(raceNav, heatNav);
     raceNav.isFirst = true;
@@ -4533,6 +4583,17 @@ function assertCompleteFilters({ controller, dialog, staticItems }) {
   }
 }
 
+test("heat filter choices use empty text when the round formatter has no label", async () => {
+  const fixture = filterFixture("HeatsTable", { filtersLoader: () => ({ rounds: [{}, { code: "F" }] }) });
+  await fixture.controller.onFilterButtonPress({});
+  const category = fixture.dialog.items.find((item) => item.getKey() === "round");
+  assert.ok(category);
+  assert.deepEqual(
+    Array.from(category.items, (item) => item.settings.text),
+    ["", "Finale"]
+  );
+});
+
 for (const name of ["RacesTable", "HeatsTable"]) {
   test(`${name} keeps selection and list-navigation state in the shared component models`, () => {
     const { controller } = filterFixture(name);
@@ -4545,12 +4606,9 @@ for (const name of ["RacesTable", "HeatsTable"]) {
     assert.equal(controller.channelId, target);
     const selection = { id: 47 };
     controller.onItemChanged(selection);
-    controller.updateNavModel({ isFirst: true, isLast: false, disabled: false, back: undefined });
+    controller.updateNavModel({ isFirst: true, isLast: false, disabled: false });
     assert.equal(models.get(target).getData(), selection);
-    assert.deepEqual(
-      { ...models.get(`${target}Nav`).getData() },
-      { isFirst: true, isLast: false, disabled: false, back: undefined }
-    );
+    assert.deepEqual({ ...models.get(`${target}Nav`).getData() }, { isFirst: true, isLast: false, disabled: false });
     assert.deepEqual(bus.published, [{ channel: target, event: "itemChanged" }]);
   });
 

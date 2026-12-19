@@ -34,16 +34,16 @@ export default class MapController extends BaseController {
   private readonly participatingClubsModel: JSONModel = new JSONModel([]);
   private readonly boundsOpts: FitBoundsOptions = { paddingTopLeft: [0, 0], paddingBottomRight: [0, 0] };
   private readonly clubMarkers: Map<number, Marker> = new Map();
-  private map?: LeafletMap;
-  private clubsLayer?: LayerGroup;
-  private selectedClubId?: number;
+  private map: LeafletMap | undefined;
+  private clubsLayer: LayerGroup | undefined;
+  private selectedClubId: number | undefined;
   private clubBounds?: LatLngBounds;
   private regattaBounds?: LatLngBounds;
-  private centerClubsButton?: MenuItem;
-  private centerRegattaButton?: MenuItem;
+  private centerClubsButton: MenuItem | undefined;
+  private centerRegattaButton: MenuItem | undefined;
 
   /** Registers route-driven club loading; the rendered HTML container initializes the static map independently. */
-  onInit(): void {
+  override onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.getView()?.addEventDelegate({ onAfterShow: this.onAfterShow }, this);
 
@@ -91,7 +91,7 @@ export default class MapController extends BaseController {
   }
 
   /** Unsubscribes route handlers and releases Leaflet's DOM/window listeners on view destruction. */
-  onExit(): void {
+  override onExit(): void {
     for (const route of [Routes.Map, Routes.MapClub]) {
       super.getRouter()?.getRoute(route)?.detachMatched(this.onRouteMatched, this);
     }

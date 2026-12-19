@@ -15,10 +15,10 @@ import BaseController from "./Base.controller";
 export default class ProblemsController extends BaseController {
   private readonly dataLoader: JSONModel = new JSONModel();
   private readonly problemsModel: JSONModel = new JSONModel();
-  private problemsTable?: Table;
+  private problemsTable: Table | undefined;
 
   /** Registers the conflict display model and loads it when the problems route matches. */
-  onInit(): void {
+  override onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super
       .getRouter()

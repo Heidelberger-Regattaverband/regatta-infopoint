@@ -41,9 +41,11 @@ i18n properties, and other non-code assets are not selected by the format script
 - Possibly missing array/indexed values (`noUncheckedIndexedAccess`).
 - Property access supplied only by an index signature (`noPropertyAccessFromIndexSignature`); use bracket access for those properties.
 - Unresolved side-effect imports (`noUncheckedSideEffectImports`).
+- Explicit overrides of inherited methods (`noImplicitOverride`).
+- Field initialization (`strictPropertyInitialization`, part of `strict`). Only table references assigned by UI5's `onInit` hook use documented definite-assignment assertions.
+- Omitted optional properties versus properties explicitly set to `undefined` (`exactOptionalPropertyTypes`). Clearable controller state uses explicit `| undefined` types; absent optional data and fragment settings are omitted.
 
-These compiler checks are separate from ESLint. Property-initialization checking
-remains disabled for the existing UI5 lifecycle-based setup. Both build commands
+These compiler checks are separate from ESLint. Both build commands
 run type checking first and stop before building if it fails.
 
 ## Everyday commands

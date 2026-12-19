@@ -24,11 +24,11 @@ export default class ClubDetailsController extends BaseController {
   private static readonly ENTRIES_MODEL: string = "entries";
 
   readonly formatter: Formatter = Formatter;
-  private table?: Table;
+  private table: Table | undefined;
   private clubId?: number | string;
 
   /** Registers club and entry models and loads them when the club route matches. */
-  onInit(): void {
+  override onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
 
     this.table = super.getView()?.byId("clubEntriesTable") as Table | undefined;

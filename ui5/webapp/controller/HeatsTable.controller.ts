@@ -26,12 +26,12 @@ export default class HeatsTableController extends BaseTableController<HeatRow> {
   private static readonly HEATS_MODEL: string = "heats";
 
   // Share category initialization across route/button calls; discard failures so a later visit can retry.
-  private filterDialogPromise?: Promise<void>;
+  private filterDialogPromise: Promise<void> | undefined;
 
   readonly formatter: Formatter = Formatter;
 
   /** Configures table navigation, route-triggered loading, chronological sorting, and dynamic filter options. */
-  onInit(): void {
+  override onInit(): void {
     super.init(super.getView()?.byId("heatsTable") as Table, EventBusChannels.Heat, ModelNames.HeatNavigation);
 
     super.getView()?.addStyleClass(super.getContentDensityClass());
@@ -63,8 +63,7 @@ export default class HeatsTableController extends BaseTableController<HeatRow> {
     const navData: NavigationData = {
       isFirst: index === 0,
       isLast: index === count - 1,
-      disabled: false,
-      back: undefined
+      disabled: false
     };
     super.updateNavModel(navData);
     this.onItemChanged(heat);
@@ -269,7 +268,7 @@ export default class HeatsTableController extends BaseTableController<HeatRow> {
         viewSettingsDialog,
         { multiSelect: true, key: "round", text: "{i18n>common.round}" },
         filters.rounds.map((round) => ({
-          text: Formatter.roundLabel(round.code),
+          text: Formatter.roundLabel(round.code) ?? "",
           key: `roundCode___EQ___${round.code}`
         })),
         6

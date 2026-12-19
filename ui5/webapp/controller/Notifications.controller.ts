@@ -23,10 +23,10 @@ export default class NotificationsController extends BaseController {
   readonly formatter: Formatter = Formatter;
   private readonly notificationsModel: JSONModel = new JSONModel();
   private readonly dialogModel: JSONModel = new JSONModel();
-  private currentNotificationId?: number;
+  private currentNotificationId: number | undefined;
 
   /** Registers the notification and dialog models and reloads notifications whenever the route matches. */
-  onInit(): void {
+  override onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.setViewModel(this.notificationsModel, MODEL_NOTIFICATIONS);
     super.setViewModel(this.dialogModel, "dialog");
@@ -39,7 +39,7 @@ export default class NotificationsController extends BaseController {
   }
 
   /** Uses browser history to return, falling back to the launchpad. */
-  navBack(): void {
+  override navBack(): void {
     super.navBack(Routes.StartPage);
   }
 

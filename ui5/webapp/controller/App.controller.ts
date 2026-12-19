@@ -8,7 +8,7 @@ import Controller from "sap/ui/core/mvc/Controller";
  */
 export default class AppController extends Controller {
   /** Applies the owning component's content-density class to the application shell. */
-  onInit(): void {
+  override onInit(): void {
     super.getView()?.addStyleClass((this.getOwnerComponent() as MyComponent).getContentDensityClass());
   }
 }

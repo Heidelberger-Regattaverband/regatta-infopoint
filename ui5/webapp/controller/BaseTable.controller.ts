@@ -34,16 +34,17 @@ export default abstract class BaseTableController<Row = unknown> extends BaseCon
     Promise<ViewSettingsDialog>
   >();
 
-  protected table: Table;
+  // Each subclass assigns its view's table through init() during UI5's onInit hook.
+  protected table!: Table;
   private filters: Filter[] = [];
   private searchFilters: Filter[] = [];
-  private bindingModel: string;
+  private bindingModel = "";
   /**
    * Identifier of the event-bus channel this controller subscribed to in {@link init}.
    * Stored so {@link onExit} can unsubscribe symmetrically and avoid memory leaks
    * across view destroy/recreate cycles.
    */
-  private channelId?: EventBusChannel;
+  private channelId: EventBusChannel | undefined;
   /**
    * Name of the component-level navigation `JSONModel` (`raceNav` / `heatNav`)
    * that {@link setCurrentItem} updates with `{ isFirst, isLast }`. Keeping the
@@ -51,7 +52,7 @@ export default abstract class BaseTableController<Row = unknown> extends BaseCon
    * objects with a `_nav` property — avoids leaking UI metadata into the
    * backend payload.
    */
-  private navModelName?: ComponentModelName;
+  private navModelName: ComponentModelName | undefined;
 
   /**
    * Configures the table binding and optional event-bus navigation.
@@ -83,7 +84,7 @@ export default abstract class BaseTableController<Row = unknown> extends BaseCon
    * the controller (and the `Table` it references) can be garbage-collected
    * when the view is destroyed.
    */
-  onExit(): void {
+  override onExit(): void {
     Log.debug(`BaseTableController.onExit: unsubscribing from event bus channel ${this.channelId}`);
     if (this.channelId) {
       const bus = super.getEventBus();
@@ -172,7 +173,8 @@ export default abstract class BaseTableController<Row = unknown> extends BaseCon
     // instead of each kicking off a duplicate Fragment.load.
     let pending = this.viewSettingsDialogPromises.get(dialogFragmentName);
     if (!pending) {
-      pending = Fragment.load({ id: this.getView()?.getId(), name: dialogFragmentName, controller: this })
+      const view = this.getView();
+      pending = Fragment.load({ ...(view ? { id: view.getId() } : {}), name: dialogFragmentName, controller: this })
         .then((loaded) => {
           const dialog = loaded as ViewSettingsDialog;
           dialog.addStyleClass(super.getContentDensityClass());
@@ -332,7 +334,7 @@ export default abstract class BaseTableController<Row = unknown> extends BaseCon
     // Store navigation meta-information in the dedicated nav model,
     // not on the data object. The disabled/back fields are reset because navigating
     // through the table always re-enables the nav buttons in the detail view.
-    this.updateNavModel({ isFirst: index === 0, isLast: index === items.length - 1, disabled: false, back: undefined });
+    this.updateNavModel({ isFirst: index === 0, isLast: index === items.length - 1, disabled: false });
 
     this.onItemChanged(item);
   }

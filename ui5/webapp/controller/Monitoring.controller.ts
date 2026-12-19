@@ -16,10 +16,10 @@ export default class MonitoringController extends BaseController {
   private readonly units = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"];
   private readonly monitoringModel: JSONModel = new JSONModel();
   private socket?: WebSocket;
-  private statusButton?: Button;
+  private statusButton: Button | undefined;
 
   /** Registers the monitoring model, route-triggered connection, and disconnect-on-hide delegate. */
-  onInit(): void {
+  override onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.getView()?.addEventDelegate({ onBeforeHide: this.onBeforeHide }, this);
     super
@@ -36,7 +36,7 @@ export default class MonitoringController extends BaseController {
   }
 
   /** Closes the monitoring stream on view destruction and runs any implemented base cleanup. */
-  onExit(): void {
+  override onExit(): void {
     this.disconnect();
     super.onExit?.();
   }

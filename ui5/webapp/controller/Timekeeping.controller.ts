@@ -57,9 +57,10 @@ export default class TimekeepingController extends BaseController {
   private static readonly HEATS_MODEL: string = "heats";
 
   readonly formatter: Formatter = Formatter;
-  private table: Table;
+  // The XML view's table is assigned by UI5's onInit hook before event handlers run.
+  private table!: Table;
   private socket?: WebSocket;
-  private statusButton?: Button;
+  private statusButton: Button | undefined;
   // Retain captures until persistence is confirmed; never replay them automatically after reconnecting.
   private readonly unconfirmedCaptures = new Map<string, TimekeepingTimestamp>();
   private captureStorageKey?: string;
@@ -71,7 +72,7 @@ export default class TimekeepingController extends BaseController {
   private readonly captureKeysDown = new Set<string>();
 
   /** Registers timekeeping models, visibility-scoped keyboard shortcuts, and route connection. */
-  onInit(): void {
+  override onInit(): void {
     this.table = this.byId("timestripTable") as Table;
     this.statusButton = this.byId("timekeepingStatusButton") as Button | undefined;
     super.getView()?.addStyleClass(super.getContentDensityClass());
@@ -95,7 +96,7 @@ export default class TimekeepingController extends BaseController {
   }
 
   /** Releases the visible view's resources on destruction and runs any implemented base cleanup. */
-  onExit(): void {
+  override onExit(): void {
     this.onBeforeHide();
     super.onExit?.();
   }

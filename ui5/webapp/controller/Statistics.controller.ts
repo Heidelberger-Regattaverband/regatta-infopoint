@@ -18,10 +18,10 @@ import type { MetricRow, Statistics, TableGroup } from "../model/Types";
 export default class StatisticsController extends BaseController {
   private readonly dataLoader: JSONModel = new JSONModel();
   private readonly statisticsModel: JSONModel = new JSONModel();
-  private statisticsTable?: Table;
+  private statisticsTable: Table | undefined;
 
   /** Registers the display model and loads statistics each time the route matches. */
-  onInit(): void {
+  override onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super
       .getRouter()

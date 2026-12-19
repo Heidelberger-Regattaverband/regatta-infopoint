@@ -26,12 +26,12 @@ export default class RacesTableController extends BaseTableController<RaceRow> {
   private static readonly RACES_MODEL: string = "races";
 
   // Share category initialization across route/button calls; discard failures so a later visit can retry.
-  private filterDialogPromise?: Promise<void>;
+  private filterDialogPromise: Promise<void> | undefined;
 
   readonly formatter: Formatter = Formatter;
 
   /** Configures table navigation, route-triggered loading, default sorting, and dynamic filter options. */
-  onInit(): void {
+  override onInit(): void {
     super.init(super.getView()?.byId("racesTable") as Table, EventBusChannels.Race, ModelNames.RaceNavigation);
 
     super.getView()?.addStyleClass(super.getContentDensityClass());
@@ -63,8 +63,7 @@ export default class RacesTableController extends BaseTableController<RaceRow> {
     const navData: NavigationData = {
       isFirst: index === 0,
       isLast: index === count - 1,
-      disabled: false,
-      back: undefined
+      disabled: false
     };
     super.updateNavModel(navData);
     this.onItemChanged(race);

@@ -14,13 +14,13 @@ import { NavigationData } from "./model/Types";
  * @namespace de.regatta_hd.infoportal
  */
 export default class Component extends UIComponent {
-  private contentDensityClass: string;
+  private contentDensityClass?: string;
   private resourceBundle?: ResourceBundle;
-  private beforeUnloadListener?: (event: BeforeUnloadEvent) => void;
+  private beforeUnloadListener: ((event: BeforeUnloadEvent) => void) | undefined;
 
   // Memoised promises ensure concurrent callers share a single in-flight request and the cached model thereafter
-  private regattaModelPromise?: Promise<JSONModel>;
-  private filtersModelPromise?: Promise<JSONModel>;
+  private regattaModelPromise: Promise<JSONModel> | undefined;
+  private filtersModelPromise: Promise<JSONModel> | undefined;
 
   static readonly metadata = {
     manifest: "json",
@@ -82,7 +82,7 @@ export default class Component extends UIComponent {
    * Registers models and starts backend bootstrap, then initializes routing after translations are ready.
    * The hook remains synchronous; localization and backend failures are logged.
    */
-  init(): void {
+  override init(): void {
     super.init();
 
     // 1. Register all synchronous, view-bindable models *before* the router
@@ -125,7 +125,7 @@ export default class Component extends UIComponent {
     // The state ({@link NavigationData}) is intentionally kept *separate*
     // from the bound data models so that backend payloads are never
     // mutated with UI metadata.
-    const initialNavigationData: NavigationData = { isFirst: false, isLast: false, disabled: false, back: undefined };
+    const initialNavigationData: NavigationData = { isFirst: false, isLast: false, disabled: false };
     super.setModel(new JSONModel({ ...initialNavigationData }), ModelNames.RaceNavigation);
     super.setModel(new JSONModel({ ...initialNavigationData }), ModelNames.HeatNavigation);
 
@@ -157,7 +157,7 @@ export default class Component extends UIComponent {
   }
 
   /** Removes the component's browser unload handler before framework destruction. */
-  exit(): void {
+  override exit(): void {
     if (this.beforeUnloadListener) {
       globalThis.removeEventListener("beforeunload", this.beforeUnloadListener);
       this.beforeUnloadListener = undefined;

@@ -21,15 +21,15 @@ export default class AthletesTable extends BaseTableController<AthleteRow> {
   private static readonly ATHLETES_MODEL: string = "athletes";
   private static readonly CLUB_FILTER_MODEL: string = "clubFilter";
 
-  private clubFilter?: Filter;
-  private selectedClubId?: number;
+  private clubFilter: Filter | undefined;
+  private selectedClubId: number | undefined;
   private textSearchFilters: Filter[] = [];
 
   /**
    * Registers list models and both athlete routes.
    * Club restrictions are applied synchronously, even if the requested club has no loaded athletes.
    */
-  onInit(): void {
+  override onInit(): void {
     super.init(super.getView()?.byId("athletesTable") as Table);
 
     super.getView()?.addStyleClass(super.getContentDensityClass());

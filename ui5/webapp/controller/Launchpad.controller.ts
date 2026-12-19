@@ -26,12 +26,12 @@ export default class LaunchpadController extends BaseController {
   readonly formatter: Formatter = Formatter;
   private readonly credentialsModel: JSONModel = new JSONModel({ username: "", password: "" });
   private readonly notificationsModel: JSONModel = new JSONModel([]);
-  private notificationsTimer?: number;
+  private notificationsTimer: number | undefined;
   private popover?: ResponsivePopover;
   private popoverPromise?: Promise<ResponsivePopover>;
 
   /** Registers models, checks session identity, and scopes notification polling to view visibility. */
-  onInit(): void {
+  override onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.getView()?.addEventDelegate({ onBeforeShow: this.onBeforeShow, onBeforeHide: this.onBeforeHide }, this);
     super.setViewModel(this.credentialsModel, "credentials");
@@ -59,7 +59,7 @@ export default class LaunchpadController extends BaseController {
   }
 
   /** Stops polling on destruction and retains any implemented base cleanup. */
-  onExit(): void {
+  override onExit(): void {
     this.onBeforeHide();
     super.onExit?.();
   }
@@ -185,9 +185,10 @@ export default class LaunchpadController extends BaseController {
     } else {
       // check if fragment is already loaded or not
       // load fragment ...
+      const view = this.getView();
       this.popoverPromise ??= (
         Fragment.load({
-          id: this.getView()?.getId(),
+          ...(view ? { id: view.getId() } : {}),
           name: "de.regatta_hd.infoportal.view.LoginPopover",
           controller: this
         }) as Promise<ResponsivePopover>

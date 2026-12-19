@@ -18,11 +18,12 @@ import { Routes } from "../model/Routes";
  */
 export default class ScheduleTableController extends BaseController {
   formatter: Formatter = Formatter;
-  private table: Table;
+  // The XML view's table is assigned by UI5's onInit hook before event handlers run.
+  private table!: Table;
   private readonly scheduleModel: JSONModel = new JSONModel();
 
   /** Registers the schedule model and refreshes it when the schedule route matches. */
-  onInit(): void {
+  override onInit(): void {
     this.table = super.getView()?.byId("scheduleTable") as Table;
 
     super.getView()?.addStyleClass(super.getContentDensityClass());

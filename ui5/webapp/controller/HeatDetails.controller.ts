@@ -20,10 +20,10 @@ export default class HeatDetailsController extends BaseController {
   readonly formatter: Formatter = Formatter;
   // bind keyListener method to this context to have access to navigation methods
   private readonly keyListener: (event: KeyboardEvent) => void = this.onKeyDown.bind(this);
-  private heatId?: number | string;
+  private heatId?: number | string | undefined;
 
   /** Registers the entries model, visibility delegates, and route-triggered initial loading. */
-  onInit(): void {
+  override onInit(): void {
     // first initialize the view
     super.getView()?.addStyleClass(super.getContentDensityClass());
     super.getView()?.addEventDelegate({ onBeforeShow: this.onBeforeShow, onBeforeHide: this.onBeforeHide }, this);
@@ -38,7 +38,7 @@ export default class HeatDetailsController extends BaseController {
   }
 
   /** Releases visibility-scoped navigation listeners on destruction and retains inherited cleanup. */
-  onExit(): void {
+  override onExit(): void {
     this.onBeforeHide();
     super.onExit?.();
   }
@@ -65,7 +65,7 @@ export default class HeatDetailsController extends BaseController {
     const heat = super.getComponentJSONModel(ModelNames.Heat).getData() as HeatRow | undefined;
     const cameFromList = heat?.id != null && String(heat.id) === String(this.heatId);
     if (!cameFromList) {
-      const navData: NavigationData = { isFirst: false, isLast: false, disabled: true, back: undefined };
+      const navData: NavigationData = { isFirst: false, isLast: false, disabled: true };
       super.getComponentJSONModel(ModelNames.HeatNavigation).setData(navData);
     }
   }

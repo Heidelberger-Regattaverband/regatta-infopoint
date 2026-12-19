@@ -22,7 +22,7 @@ export default class AthleteDetailsController extends BaseController {
   private athleteId?: number | string;
 
   /** Registers detail models and loads them when the athlete route matches. */
-  onInit(): void {
+  override onInit(): void {
     super.getView()?.addStyleClass(super.getContentDensityClass());
 
     super.setViewModel(new JSONModel(), AthleteDetailsController.ENTRIES_MODEL);

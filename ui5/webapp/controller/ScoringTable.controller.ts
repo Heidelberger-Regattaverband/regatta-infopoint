@@ -16,11 +16,11 @@ import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
  * @namespace de.regatta_hd.infoportal.controller
  */
 export default class ScoringTableController extends BaseController {
-  private table?: Table;
+  private table: Table | undefined;
   private readonly scoringModel: JSONModel = new JSONModel();
 
   /** Registers the scoring model and refreshes it when the scoring route matches. */
-  onInit(): void {
+  override onInit(): void {
     this.table = super.getView()?.byId("scoringTable") as Table | undefined;
 
     super.getView()?.addStyleClass(super.getContentDensityClass());

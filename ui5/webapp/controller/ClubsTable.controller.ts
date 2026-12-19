@@ -21,7 +21,7 @@ export default class ClubsTableController extends BaseTableController<ClubRow> {
   private static readonly CLUBS_MODEL: string = "clubs";
 
   /** Registers route-triggered club loading and sorts the table by city initially. */
-  onInit(): void {
+  override onInit(): void {
     super.init(super.getView()?.byId("clubsTable") as Table);
 
     super.getView()?.addStyleClass(super.getContentDensityClass());
