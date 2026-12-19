@@ -12,7 +12,7 @@
       </headerContent>
 
       <content>
-        <PullToRefresh visible="{device>/system/phone}" refresh=".onPullToRefresh" />
+        <PullToRefresh visible="{device>/support/touch}" refresh=".onPullToRefresh" />
         <Table
           id="problemsTable"
           items="{problems>/}"

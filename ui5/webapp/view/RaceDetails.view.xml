@@ -127,7 +127,7 @@
 
           <f:content>
             <control:DynamicPageContent renderType="Bare" width="100%">
-              <PullToRefresh visible="{device>/system/phone}" refresh=".onPullToRefresh" />
+              <PullToRefresh visible="{device>/support/touch}" refresh=".onPullToRefresh" />
               <Table
                 id="raceEntriesTable"
                 headerText=""

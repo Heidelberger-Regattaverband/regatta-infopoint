@@ -798,12 +798,12 @@ test("pull refresh helper resets after synchronous loader throws and suppresses 
   assert.deepEqual(controller.feedback, [false]);
 });
 
-test("main table pages put phone-only pull-to-refresh first in the page's scrolling content", () => {
+test("main table pages put touch-enabled pull-to-refresh first in the page's scrolling content", () => {
   for (const [name] of [...pullRefreshPages, ["Notifications"]]) {
     const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
     assert.match(
       source,
-      /<content>\s*<PullToRefresh visible="\{device>\/system\/phone\}" refresh="\.onPullToRefresh"\s*\/>/,
+      /<content>\s*<PullToRefresh visible="\{device>\/support\/touch\}" refresh="\.onPullToRefresh"\s*\/>/,
       name
     );
     assert.doesNotMatch(source, /enableScrolling="false"|<ScrollContainer/, name);
@@ -815,7 +815,7 @@ test("main table pages put phone-only pull-to-refresh first in the page's scroll
   }
 });
 
-test("detail views put phone-only pull-to-refresh before their tables inside the DynamicPage's scrolling content", () => {
+test("detail views put touch-enabled pull-to-refresh before their tables inside the DynamicPage's scrolling content", () => {
   for (const [name] of pullRefreshDetails) {
     const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
     const pageTag = source.match(/<Page\b(?:[^>"']|"[^"]*"|'[^']*')*>/)?.[0];
@@ -825,7 +825,7 @@ test("detail views put phone-only pull-to-refresh before their tables inside the
     assert.match(source, /xmlns:control="de\.regatta_hd\.infoportal\.control"/);
     assert.match(
       source,
-      /<f:content>\s*<control:DynamicPageContent renderType="Bare" width="100%">\s*<PullToRefresh visible="\{device>\/system\/phone\}" refresh="\.onPullToRefresh"\s*\/>\s*<Table/
+      /<f:content>\s*<control:DynamicPageContent renderType="Bare" width="100%">\s*<PullToRefresh visible="\{device>\/support\/touch\}" refresh="\.onPullToRefresh"\s*\/>\s*<Table/
     );
     assert.match(source, /press="\.onRefreshButtonPress"/, `${name} retains the refresh button`);
     for (const handler of ["onFirstPress", "onPreviousPress", "onNextPress", "onLastPress", "onNavBack"]) {
@@ -838,14 +838,14 @@ for (const [name, entity, handlers, sticky] of [
   ["ClubDetails", "club", ["onCityPress", "onAthletesPress"], "ColumnHeaders,HeaderToolbar"],
   ["AthleteDetails", "athlete", ["onClubPress"], "ColumnHeaders"]
 ]) {
-  test(`${name} puts phone-only pull-to-refresh in its existing DynamicPage without another scroller`, () => {
+  test(`${name} puts touch-enabled pull-to-refresh in its existing DynamicPage without another scroller`, () => {
     const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
     assert.match(source, /xmlns:control="de\.regatta_hd\.infoportal\.control"/);
     assert.doesNotMatch(source, /<Page\b|<ScrollContainer\b/);
     assert.match(
       source,
       new RegExp(
-        `<f:content>\\s*<control:DynamicPageContent renderType="Bare" width="100%">\\s*<PullToRefresh visible="\\{device>\\/system\\/phone\\}" refresh="\\.onPullToRefresh"\\s*\\/>\\s*<Table\\s+id="${entity}EntriesTable"`
+        `<f:content>\\s*<control:DynamicPageContent renderType="Bare" width="100%">\\s*<PullToRefresh visible="\\{device>\\/support\\/touch\\}" refresh="\\.onPullToRefresh"\\s*\\/>\\s*<Table\\s+id="${entity}EntriesTable"`
       )
     );
     for (const handler of ["onRefreshButtonPress", "onNavBack", "onSelectionChange", ...handlers]) {
@@ -886,6 +886,28 @@ test("dynamic-page content reuses its parent's scroll delegate without creating 
   const replacement = {};
   content.parent = { getScrollDelegate: () => replacement };
   assert.equal(content.getScrollDelegate(), replacement, "the current parent supplies the delegate");
+});
+
+test("all 13 refresh views use native UI5 controls with touch-capability visibility rather than phone classification", () => {
+  for (const [name] of [
+    ...pullRefreshPages,
+    ...pullRefreshDetails,
+    ["ClubDetails"],
+    ["AthleteDetails"],
+    ["Notifications"]
+  ]) {
+    const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
+    const tags = source.match(/<PullToRefresh\b(?:[^>"']|"[^"]*"|'[^']*')*\/>/g) ?? [];
+    assert.equal(tags.length, 1, name);
+    const path = tags[0].match(/visible="\{device>([^}]+)\}"/)?.[1];
+    assert.equal(path, "/support/touch");
+    for (const system of [{ phone: true }, { tablet: true }, { desktop: true, combi: true }, { phone: false }]) {
+      for (const touch of [true, false]) {
+        const device = new JSONModel({ support: { touch }, system });
+        assert.equal(device.getProperty(path), touch, `${name}: capability is independent of device classification`);
+      }
+    }
+  }
 });
 
 test("detail pull refresh reloads the current selection or deep link without changing navigation state", async () => {
