@@ -3755,6 +3755,44 @@ test("component JSON model access accepts supported names and preserves its exis
   assert.equal(models.has(ModelNames.Filters), false, "the fallback remains unattached");
 });
 
+test("first-stage compiler checks are enabled and both frontend builds require type checking", () => {
+  const config = ts.readConfigFile(new URL("../tsconfig.json", import.meta.url).pathname, ts.sys.readFile);
+  assert.equal(config.error, undefined);
+  for (const flag of [
+    "noImplicitReturns",
+    "noFallthroughCasesInSwitch",
+    "noUnusedLocals",
+    "noUnusedParameters",
+    "noUncheckedSideEffectImports",
+    "noPropertyAccessFromIndexSignature",
+    "noUncheckedIndexedAccess"
+  ]) {
+    assert.equal(config.config.compilerOptions[flag], true, flag);
+  }
+  assert.equal(config.config.compilerOptions.strict, true);
+  const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  for (const name of ["build", "build:opt"]) {
+    assert.ok(scripts[name].startsWith("npm run ts-typecheck && ui5 build"), name);
+  }
+  assert.match(scripts["build:opt"], /self-contained/);
+});
+
+test("encoded filter decoding preserves first components, boolean conversion, and range values", () => {
+  const controller = new (loadController("BaseTable"))();
+  for (const [key, path, operator, value1, value2] of [
+    ["race/number___EQ___115a", "race/number", "EQ", "115a", undefined],
+    ["cancelled___EQ___true", "cancelled", "EQ", true, undefined],
+    ["cancelled___EQ___false", "cancelled", "EQ", false, undefined],
+    ["year___EQ___2000", "year", "EQ", "2000", undefined],
+    ["dateTime___BT___2026-05-23___2026-05-24", "dateTime", "BT", "2026-05-23", "2026-05-24"],
+    ["active___BT___true___false", "active", "BT", true, "false"],
+    ["", "", undefined, undefined, undefined]
+  ]) {
+    const filter = controller.createFilter(key);
+    assert.deepEqual({ ...filter.info }, { path, operator, value1, value2 }, key);
+  }
+});
+
 test("unowned controllers retain optional fallbacks and reject required router/backend operations", async () => {
   const controller = new BaseController();
   controller.component = undefined;
@@ -3858,7 +3896,15 @@ test("component model and channel signatures reject unsupported names and broad 
   const configPath = new URL("../tsconfig.json", import.meta.url).pathname;
   const config = ts.readConfigFile(configPath, ts.sys.readFile);
   const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, new URL("../", import.meta.url).pathname);
-  const options = { ...parsed.options, noEmit: true, composite: false, incremental: false };
+  // Type-probe declarations are intentionally unused; production unused checks run through ts-typecheck.
+  const options = {
+    ...parsed.options,
+    noEmit: true,
+    composite: false,
+    incremental: false,
+    noUnusedLocals: false,
+    noUnusedParameters: false
+  };
   const fixturePath = new URL("../webapp/model/ComponentModelNames.type-test.ts", import.meta.url).pathname;
   const fixture = `
     import BaseController from "../controller/Base.controller";

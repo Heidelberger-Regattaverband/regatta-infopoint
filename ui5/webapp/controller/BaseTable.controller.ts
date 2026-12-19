@@ -240,7 +240,8 @@ export default abstract class BaseTableController<Row = unknown> extends BaseCon
    */
   private createFilter(value: string): Filter {
     const split = value.split("___");
-    const path = split[0];
+    // Splitting a string always includes its first component, even when the key is empty.
+    const path = split[0] ?? "";
     const operator = split[1] as FilterOperator;
     const value1 = split[2] === "true" || (split[2] === "false" ? false : split[2]);
     const value2: string | undefined = split[3];

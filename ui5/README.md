@@ -19,8 +19,8 @@ TypeScript 6 version.
 | Prettier + XML plugin      | Formatting TypeScript, XML, JSON, CSS, HTML, and project configuration |
 | TypeScript compiler        | Type checking; not replaced by either linter                           |
 
-ESLint uses the recommended JavaScript/TypeScript rules. Existing `any` usage is
-allowed initially. Unused declarations, `const` suggestions, and unsafe promise handling are warnings;
+ESLint uses the recommended JavaScript/TypeScript rules and rejects explicit `any`.
+Its unused-declaration, `const`, and unsafe-promise checks remain warnings;
 prefix intentionally unused names with `_`. `eslint-config-prettier` disables
 overlapping style rules, so ESLint is not a second formatter.
 
@@ -32,11 +32,27 @@ attribute order, and existing attribute quote styles. The vendored Leaflet style
 dependencies, lockfiles, and local review reports are excluded. Images, SVGs,
 i18n properties, and other non-code assets are not selected by the format scripts.
 
+## Compiler checks
+
+`tsconfig.json` keeps `strict` enabled and additionally checks:
+
+- Missing return paths and accidental switch fallthrough (`noImplicitReturns`, `noFallthroughCasesInSwitch`).
+- Unused local declarations and parameters (`noUnusedLocals`, `noUnusedParameters`); prefix intentionally unused parameters with `_`.
+- Possibly missing array/indexed values (`noUncheckedIndexedAccess`).
+- Property access supplied only by an index signature (`noPropertyAccessFromIndexSignature`); use bracket access for those properties.
+- Unresolved side-effect imports (`noUncheckedSideEffectImports`).
+
+These compiler checks are separate from ESLint. Property-initialization checking
+remains disabled for the existing UI5 lifecycle-based setup. Both build commands
+run type checking first and stop before building if it fails.
+
 ## Everyday commands
 
 | Command                | Behavior                                                        |
 | ---------------------- | --------------------------------------------------------------- |
 | `npm run ts-typecheck` | Check types without emitting application assets                 |
+| `npm run build`        | Type check, then build assets into `dist/`                      |
+| `npm run build:opt`    | Type check, then run the self-contained optimized build         |
 | `npm run lint`         | Run both UI5 Linter and ESLint                                  |
 | `npm run lint:ui5`     | Run only UI5 Linter                                             |
 | `npm run lint:ts`      | Run only ESLint; warnings do not fail the command               |
