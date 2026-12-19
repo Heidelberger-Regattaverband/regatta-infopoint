@@ -9,6 +9,7 @@
     >
       <content>
 
+        <PullToRefresh visible="{device>/system/phone}" refresh=".onPullToRefresh" />
         <Table
           id="clubsTable"
           autoPopinMode="true"

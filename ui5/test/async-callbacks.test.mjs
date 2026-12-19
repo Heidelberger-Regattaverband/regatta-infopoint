@@ -179,6 +179,12 @@ const removeBrowserListener = (type, callback, capture = false) => {
 
 const popupState = { dialog: false, popover: false, toast: false };
 class FakeControl {}
+class FakePullToRefresh {
+  hidden = 0;
+  hide() {
+    this.hidden++;
+  }
+}
 class FakePopup {}
 const confirmations = [];
 const fakeMessageBox = {
@@ -413,6 +419,7 @@ function loadController(name) {
         }
       };
     if (id === "sap/ui/core/Control") return FakeControl;
+    if (id === "sap/m/PullToRefresh") return FakePullToRefresh;
     if (id === "sap/m/GroupHeaderListItem" || id === "sap/m/Dialog") return class {};
     if (id === "sap/m/ViewSettingsFilterItem" || id === "sap/m/ViewSettingsItem") return FakeViewSettingsItem;
     if (id === "sap/ui/model/Filter") return FakeFilter;
@@ -595,6 +602,121 @@ test("refresh helper handles synchronous loader throws and suppresses late rejec
   assert.deepEqual(enabled, [false, true, false, true]);
   assert.deepEqual(controller.feedback, [false]);
   assert.equal(errors.length, beforeErrors + 1);
+});
+
+const pullRefreshPages = [
+  ["RacesTable", "loadRacesModel"],
+  ["HeatsTable", "loadHeatsModel"],
+  ["AthletesTable", "loadModel"],
+  ["ClubsTable", "loadModel"],
+  ["ScheduleTable", "loadScheduleModel"],
+  ["ScoringTable", "loadScoringModel"],
+  ["Statistics", "loadStatistics"],
+  ["Problems", "loadProblems"]
+];
+
+for (const [name, loader] of pullRefreshPages) {
+  test(`${name} pull-to-refresh reloads once and resets after success, failure, or rejection`, async () => {
+    for (const outcome of [true, false, new Error("Synthetic pull refresh failure")]) {
+      const controller = new (loadController(name))();
+      const control = new FakePullToRefresh();
+      let resolve, reject;
+      const pending = new Promise((done, fail) => {
+        resolve = done;
+        reject = fail;
+      });
+      let loads = 0;
+      controller[loader] = () => {
+        loads++;
+        return pending;
+      };
+      const beforeErrors = errors.length;
+      assert.equal(controller.onPullToRefresh({ getSource: () => control }), undefined);
+      assert.equal(loads, 1);
+      assert.equal(control.hidden, 0, "indicator stays active while loading");
+      assert.deepEqual(controller.feedback, []);
+      if (outcome instanceof Error) reject(outcome);
+      else resolve(outcome);
+      await setImmediate();
+      assert.equal(control.hidden, 1);
+      assert.deepEqual(controller.feedback, [outcome instanceof Error ? false : outcome]);
+      assert.equal(errors.length - beforeErrors, outcome instanceof Error ? 1 : 0);
+    }
+  });
+}
+
+test("pull refresh helper resets after synchronous loader throws and suppresses late failure feedback", async () => {
+  const controller = new BaseController();
+  const control = new FakePullToRefresh();
+  await controller.refreshWithFeedback(
+    control,
+    () => {
+      throw new Error("Synchronous pull failure");
+    },
+    "Refresh:"
+  );
+  assert.equal(control.hidden, 1);
+  assert.deepEqual(controller.feedback, [false]);
+  controller.view.isDestroyed = () => true;
+  await controller.refreshWithFeedback(control, () => Promise.reject(new Error("Late pull failure")), "Refresh:");
+  assert.equal(control.hidden, 2);
+  assert.deepEqual(controller.feedback, [false]);
+});
+
+test("main table pages put phone-only pull-to-refresh first in the page's scrolling content", () => {
+  for (const [name] of [...pullRefreshPages, ["Notifications"]]) {
+    const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
+    assert.match(
+      source,
+      /<content>\s*<PullToRefresh visible="\{device>\/system\/phone\}" refresh="\.onPullToRefresh"\s*\/>/,
+      name
+    );
+    assert.doesNotMatch(source, /enableScrolling="false"|<ScrollContainer/, name);
+    const tableSource =
+      name === "HeatsTable"
+        ? readFileSync(new URL("../webapp/view/HeatsTable.fragment.xml", import.meta.url), "utf8")
+        : source;
+    assert.match(tableSource, /press="\.(?:onRefreshButtonPress|onRefresh)"/, `${name} retains the refresh button`);
+  }
+});
+
+test("notifications pull refresh waits for AJAX completion and resets after loading failures", async () => {
+  for (const outcome of ["success", "request failure", "regatta failure"]) {
+    const controller = new (loadController("Notifications"))();
+    const control = new FakePullToRefresh();
+    controller.component.getActiveRegatta = () =>
+      outcome === "regatta failure"
+        ? Promise.reject(new Error("Synthetic regatta failure"))
+        : Promise.resolve(new JSONModel({ id: 7 }));
+    const beforeRequests = ajaxRequests.length;
+    assert.equal(controller.onPullToRefresh({ getSource: () => control }), undefined);
+    await setImmediate();
+    if (outcome === "regatta failure") {
+      assert.equal(ajaxRequests.length, beforeRequests);
+    } else {
+      assert.equal(ajaxRequests.length, beforeRequests + 1);
+      const request = ajaxRequests.at(-1);
+      assert.equal(request.type, "GET");
+      assert.equal(request.url, "/api/regattas/7/notifications");
+      assert.equal(control.hidden, 0, "indicator must not reset at AJAX dispatch");
+      if (outcome === "success") {
+        const notifications = [{ id: 47, title: "Updated notification" }];
+        request.success(notifications);
+        assert.equal(controller.notificationsModel.getData(), notifications);
+      } else {
+        request.error({ status: 503 });
+      }
+      await setImmediate();
+    }
+    assert.equal(control.hidden, 1);
+    assert.deepEqual(controller.feedback, [], "notification loader retains its existing feedback");
+    assert.deepEqual(
+      controller.errorToasts,
+      outcome === "success"
+        ? []
+        : [outcome === "regatta failure" ? "notifications.error.regattaFailed" : "notifications.error.loadFailed"]
+    );
+  }
 });
 
 test("shared toast helpers preserve info/error/success styling without opening interactive popups", () => {

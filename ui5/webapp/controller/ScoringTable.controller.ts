@@ -8,6 +8,7 @@ import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
 import ListBinding from "sap/ui/model/ListBinding";
 import { Button$PressEvent } from "sap/m/Button";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 
 /**
@@ -55,6 +56,11 @@ export default class ScoringTableController extends BaseController {
    * @param event - Press event providing the refresh button to disable during loading.
    */
   onRefreshButtonPress(event: Button$PressEvent): void {
+    void super.refreshWithFeedback(event.getSource(), () => this.loadScoringModel(), "Failed to refresh scoring:");
+  }
+
+  /** Reloads scoring after a downward pull and resets the indicator when loading settles. */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(event.getSource(), () => this.loadScoringModel(), "Failed to refresh scoring:");
   }
 

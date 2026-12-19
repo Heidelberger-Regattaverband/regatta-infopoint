@@ -17,6 +17,7 @@
       </headerContent>
 
       <content>
+        <PullToRefresh visible="{device>/system/phone}" refresh=".onPullToRefresh" />
         <Table
           id="statisticsTable"
           items="{path:'statistics>/',sorter:{path:'group',descending:false,group:'.getGroup'},groupHeaderFactory:'.getGroupHeader'}"

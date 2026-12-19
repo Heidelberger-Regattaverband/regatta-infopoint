@@ -1,5 +1,6 @@
 import { Button$PressEvent } from "sap/m/Button";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Table from "sap/m/Table";
 import ViewSettingsDialog from "sap/m/ViewSettingsDialog";
@@ -101,6 +102,11 @@ export default class HeatsTableController extends BaseTableController {
    */
   async onRefreshButtonPress(event: Button$PressEvent): Promise<void> {
     await super.refreshWithFeedback(event.getSource(), () => this.loadHeatsModel(), "Failed to refresh heats:");
+  }
+
+  /** Reloads heats after a downward pull and resets the indicator when loading settles. */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
+    void super.refreshWithFeedback(event.getSource(), () => this.loadHeatsModel(), "Failed to refresh heats:");
   }
 
   /**

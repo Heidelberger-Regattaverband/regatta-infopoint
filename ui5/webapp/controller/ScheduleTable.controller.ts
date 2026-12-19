@@ -6,6 +6,7 @@ import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
 import ListBinding from "sap/ui/model/ListBinding";
 import { Button$PressEvent } from "sap/m/Button";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
@@ -57,6 +58,11 @@ export default class ScheduleTableController extends BaseController {
    * @param event - Press event providing the refresh button to disable during loading.
    */
   onRefreshButtonPress(event: Button$PressEvent): void {
+    void super.refreshWithFeedback(event.getSource(), () => this.loadScheduleModel(), "Failed to refresh schedule:");
+  }
+
+  /** Reloads the schedule after a downward pull and resets the indicator when loading settles. */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(event.getSource(), () => this.loadScheduleModel(), "Failed to refresh schedule:");
   }
 

@@ -1,4 +1,5 @@
 import { Button$PressEvent } from "sap/m/Button";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import Table from "sap/m/Table";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
@@ -31,6 +32,11 @@ export default class ProblemsController extends BaseController {
 
   onNavBack(): void {
     super.navToStartPage();
+  }
+
+  /** Reloads conflicts after a downward pull and resets the indicator when loading settles. */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
+    void super.refreshWithFeedback(event.getSource(), () => this.loadProblems(), "Failed to refresh problems:");
   }
 
   /**

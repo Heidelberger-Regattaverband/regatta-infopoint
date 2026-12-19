@@ -3,6 +3,7 @@ import { Button$PressEvent } from "sap/m/Button";
 import { ComboBox$SelectionChangeEvent } from "sap/m/ComboBox";
 import Dialog from "sap/m/Dialog";
 import MessageBox from "sap/m/MessageBox";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Switch$ChangeEvent } from "sap/m/Switch";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
@@ -43,6 +44,15 @@ export default class NotificationsController extends BaseController {
 
   onRefresh(): void {
     void this.loadNotifications();
+  }
+
+  /** Keeps the pull indicator active until notification loading and its existing error feedback settle. */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
+    const control = event.getSource();
+    super.runAsync(
+      this.loadNotifications().finally(() => control.hide()),
+      "Failed to refresh notifications:"
+    );
   }
 
   /** Opens a blank creation form without modifying an existing notification. */
@@ -152,11 +162,9 @@ export default class NotificationsController extends BaseController {
   }
 
   /**
-   * Starts a request for all active-regatta notifications, including invisible ones.
-   * The promise covers regatta lookup and AJAX dispatch only; the list updates in the success callback.
+   * Loads all active-regatta notifications, including invisible ones.
    *
-   * @returns A promise resolving after dispatch, or after a regatta-lookup failure is handled.
-   * It does not wait for the GET request to finish.
+   * @returns A promise resolving after the GET request completes or a loading failure is handled.
    */
   private async loadNotifications(): Promise<void> {
     try {
@@ -166,16 +174,20 @@ export default class NotificationsController extends BaseController {
       // Load all notifications for admin (including invisible ones)
       const url = `/api/regattas/${regattaId}/notifications`;
 
-      $.ajax({
-        type: "GET",
-        url: url,
-        success: (notifications: Notification[]) => {
-          this.notificationsModel.setData(notifications);
-        },
-        error: (xhr: any) => {
-          console.error("Failed to load notifications:", xhr);
-          super.showErrorMessageToast(super.i18n("notifications.error.loadFailed"));
-        }
+      await new Promise<void>((resolve) => {
+        $.ajax({
+          type: "GET",
+          url: url,
+          success: (notifications: Notification[]) => {
+            this.notificationsModel.setData(notifications);
+            resolve();
+          },
+          error: (xhr: any) => {
+            console.error("Failed to load notifications:", xhr);
+            super.showErrorMessageToast(super.i18n("notifications.error.loadFailed"));
+            resolve();
+          }
+        });
       });
     } catch (error) {
       console.error("Failed to get active regatta:", error);

@@ -1,4 +1,5 @@
 import { Button$PressEvent } from "sap/m/Button";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import ComboBox, { ComboBox$SelectionChangeEvent } from "sap/m/ComboBox";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
@@ -102,6 +103,11 @@ export default class AthletesTable extends BaseTableController {
    */
   async onRefreshButtonPress(event: Button$PressEvent): Promise<void> {
     await super.refreshWithFeedback(event.getSource(), () => this.loadModel(), "Failed to refresh athletes:");
+  }
+
+  /** Reloads athletes after a downward pull and resets the indicator when loading settles. */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
+    void super.refreshWithFeedback(event.getSource(), () => this.loadModel(), "Failed to refresh athletes:");
   }
 
   /**

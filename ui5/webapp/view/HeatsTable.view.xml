@@ -11,9 +11,8 @@
     <Page title="{i18n>common.heats}" class="sapUiNoContentPadding" showNavButton="true" navButtonPress=".onNavBack">
       <content>
 
-        <ScrollContainer horizontal="false" vertical="true" height="100%" width="100%">
-          <core:Fragment fragmentName="de.regatta_hd.infoportal.view.HeatsTable" type="XML" />
-        </ScrollContainer>
+        <PullToRefresh visible="{device>/system/phone}" refresh=".onPullToRefresh" />
+        <core:Fragment fragmentName="de.regatta_hd.infoportal.view.HeatsTable" type="XML" />
 
       </content>
     </Page>

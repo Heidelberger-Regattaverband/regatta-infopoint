@@ -1,4 +1,5 @@
 import { Button$PressEvent } from "sap/m/Button";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Table from "sap/m/Table";
@@ -70,6 +71,11 @@ export default class ClubsTableController extends BaseTableController {
    * @param event - Press event providing the refresh button to disable during loading.
    */
   onRefreshButtonPress(event: Button$PressEvent): void {
+    void super.refreshWithFeedback(event.getSource(), () => this.loadModel(), "Failed to refresh clubs:");
+  }
+
+  /** Reloads clubs after a downward pull and resets the indicator when loading settles. */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
     void super.refreshWithFeedback(event.getSource(), () => this.loadModel(), "Failed to refresh clubs:");
   }
 

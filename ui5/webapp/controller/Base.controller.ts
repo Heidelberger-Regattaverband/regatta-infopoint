@@ -3,6 +3,7 @@ import $ from "jquery";
 import { LatLng } from "leaflet";
 import Button from "sap/m/Button";
 import MessageToast from "sap/m/MessageToast";
+import PullToRefresh from "sap/m/PullToRefresh";
 import type { Table$PopinChangedEvent } from "sap/m/Table";
 import type { ToggleButton$PressEvent } from "sap/m/ToggleButton";
 import EventBus from "sap/ui/core/EventBus";
@@ -103,13 +104,15 @@ export default class BaseController extends Controller {
     $(".sapMMessageToast").addClass("sapMMessageToastSuccess");
   }
 
-  /** Disables a refresh button until loading and feedback settle, handling rejection once. */
+  /** Restores the refresh button or pull indicator after loading and feedback settle, handling rejection once. */
   protected async refreshWithFeedback(
-    button: Button,
+    control: Button | PullToRefresh,
     load: () => Promise<boolean>,
     errorContext: string
   ): Promise<void> {
-    button.setEnabled(false);
+    if (!(control instanceof PullToRefresh)) {
+      control.setEnabled(false);
+    }
     try {
       this.showDataUpdatedMessage(await load());
     } catch (error) {
@@ -120,7 +123,11 @@ export default class BaseController extends Controller {
         this.showDataUpdatedMessage(false);
       }
     } finally {
-      button.setEnabled(true);
+      if (control instanceof PullToRefresh) {
+        control.hide();
+      } else {
+        control.setEnabled(true);
+      }
     }
   }
 
