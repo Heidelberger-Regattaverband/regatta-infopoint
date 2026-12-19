@@ -86,7 +86,7 @@ export default class RaceDetailsController extends BaseController {
 
   /** Uses the stored navigation back target, falling back to the races list when none is set. */
   onNavBack(): void {
-    const navData: NavigationData | undefined = super.getComponentJSONModel(ModelNames.RaceNavigation).getData();
+    const navData = super.getComponentJSONModel(ModelNames.RaceNavigation).getData() as NavigationData | undefined;
     if (navData?.back) {
       super.navBack(navData.back);
     } else {

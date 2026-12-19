@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { ESLint } from "eslint";
 import ts from "typescript";
 
 // Exercise current TS controller code in memory, with no browser, build output,
@@ -3784,6 +3785,112 @@ test("strict compiler checks are enabled and both frontend builds require type c
   assert.match(scripts["build:opt"], /self-contained/);
 });
 
+test("all five type-aware unsafe rules are errors and detect untyped model usage", async () => {
+  const eslint = new ESLint({ cwd: new URL("../", import.meta.url).pathname });
+  const filePath = new URL("../webapp/Component.ts", import.meta.url).pathname;
+  const rules = [
+    "no-unsafe-assignment",
+    "no-unsafe-member-access",
+    "no-unsafe-call",
+    "no-unsafe-return",
+    "no-unsafe-argument"
+  ].map((name) => `@typescript-eslint/${name}`);
+  const config = await eslint.calculateConfigForFile(filePath);
+  for (const rule of rules) assert.equal(config.rules[rule][0], 2, rule);
+  const [result] = await eslint.lintText(
+    `
+      import JSONModel from "sap/ui/model/json/JSONModel";
+      const model = new JSONModel();
+      const data = model.getData();
+      data.method();
+      function readModel() { return model.getData(); }
+      function consume(value: string): void { console.log(value); }
+      consume(model.getProperty("/id"));
+      readModel();
+    `,
+    { filePath }
+  );
+  const findings = new Set(result.messages.map((message) => message.ruleId));
+  for (const rule of rules) assert.ok(findings.has(rule), `${rule}: ${JSON.stringify(result.messages)}`);
+});
+
+test("custom-data filters accept encoded strings and ignore non-string values", () => {
+  const controller = new (loadController("BaseTable"))();
+  let applied;
+  controller.table = {
+    getBinding: () => ({
+      filter: (filters) => {
+        applied = filters;
+      }
+    }),
+    getInfoToolbar: () => undefined
+  };
+  const item = {
+    getKey: () => "race/number___EQ___115a",
+    getCustomData: () =>
+      ["lane___EQ___1", undefined, null, false, 0, {}].map((value) => ({
+        getKey: () => "filter",
+        getValue: () => value
+      }))
+  };
+  controller.onHandleFilterDialogConfirm(controlEvent({ filterItems: [item], filterString: "Selected" }));
+  assert.deepEqual(
+    Array.from(applied, (filter) => ({ ...filter.info })),
+    [
+      { path: "lane", operator: "EQ", value1: "1", value2: undefined },
+      { path: "race/number", operator: "EQ", value1: "115a", value2: undefined }
+    ]
+  );
+});
+
+test("custom-data sort columns must be nonempty strings", () => {
+  const controller = new (loadController("BaseTable"))();
+  const sorts = [];
+  controller.sortTable = (...args) => sorts.push(args);
+  for (const value of [undefined, null, "", 7, false, {}]) {
+    controller.onSortDialogConfirm(
+      controlEvent({
+        sortItem: { getKey: () => "number", getCustomData: () => [{ getKey: () => "column", getValue: () => value }] },
+        sortDescending: true
+      })
+    );
+  }
+  assert.deepEqual(sorts, []);
+  controller.onSortDialogConfirm(
+    controlEvent({
+      sortItem: {
+        getKey: () => "number",
+        getCustomData: () => [{ getKey: () => "column", getValue: () => "raceNumber" }]
+      },
+      sortDescending: true
+    })
+  );
+  assert.deepEqual(sorts, [["raceNumber", true, "number"]]);
+});
+
+test("athlete club navigation accepts numeric IDs including zero and ignores nonnumeric model values", () => {
+  const controller = new (loadController("AthleteDetails"))();
+  const ids = [];
+  controller.component.getRouter = () => ({
+    navTo: (route, { clubId }) => {
+      assert.equal(route, Routes.ClubDetails);
+      ids.push(clubId);
+    }
+  });
+  const model = new JSONModel();
+  controller.models.set("athlete", model);
+  for (const value of [undefined, null, "7", false, {}]) {
+    model.getProperty = () => value;
+    controller.onClubPress();
+  }
+  assert.deepEqual(ids, []);
+  for (const value of [0, 7]) {
+    model.getProperty = () => value;
+    controller.onClubPress();
+  }
+  assert.deepEqual(ids, [0, 7]);
+});
+
 test("encoded filter decoding preserves first components, boolean conversion, and range values", () => {
   const controller = new (loadController("BaseTable"))();
   for (const [key, path, operator, value1, value2] of [
@@ -4978,6 +5085,7 @@ test("club-entry crew search safely rejects omitted, empty, and malformed crews"
     {},
     "not an array",
     [null, undefined, {}],
+    [42, "alice", { athlete: "alice" }, { athlete: [] }],
     [{ athlete: null }],
     [{ athlete: { firstName: 42, lastName: null } }]
   ]) {

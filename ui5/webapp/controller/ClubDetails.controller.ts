@@ -143,9 +143,16 @@ export default class ClubDetailsController extends BaseController {
               if (!Array.isArray(crews)) {
                 return false;
               }
-              return crews.some((crew) => {
-                const firstName = crew?.athlete?.firstName;
-                const lastName = crew?.athlete?.lastName;
+              return crews.some((crew: unknown) => {
+                if (typeof crew !== "object" || crew === null || !("athlete" in crew)) {
+                  return false;
+                }
+                const athlete = crew.athlete;
+                if (typeof athlete !== "object" || athlete === null) {
+                  return false;
+                }
+                const firstName = "firstName" in athlete ? athlete.firstName : undefined;
+                const lastName = "lastName" in athlete ? athlete.lastName : undefined;
                 return (
                   (typeof firstName === "string" && firstName.toLowerCase().includes(normalizedQuery)) ||
                   (typeof lastName === "string" && lastName.toLowerCase().includes(normalizedQuery))

@@ -204,8 +204,10 @@ export default abstract class BaseTableController<Row = unknown> extends BaseCon
       if (customData) {
         customData.forEach((data: CustomData) => {
           if (data.getKey() === "filter") {
-            const filter = this.createFilter(data.getValue());
-            this.filters.push(filter);
+            const value: unknown = data.getValue();
+            if (typeof value === "string") {
+              this.filters.push(this.createFilter(value));
+            }
           }
         });
       }
@@ -282,8 +284,8 @@ export default abstract class BaseTableController<Row = unknown> extends BaseCon
     const path = params.sortItem?.getKey();
 
     const customData = params.sortItem?.getCustomData()?.find((data: CustomData) => data.getKey() === "column");
-    const columnName: string | undefined = customData?.getValue();
-    if (columnName) {
+    const columnName: unknown = customData?.getValue();
+    if (typeof columnName === "string" && columnName) {
       this.sortTable(columnName, params.sortDescending ?? false, path);
     }
   }

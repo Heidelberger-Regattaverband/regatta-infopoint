@@ -284,7 +284,7 @@ export default class MapController extends BaseController {
     const marks: Marker[] = [];
     this.clubMarkers.clear();
     const data: unknown = this.participatingClubsModel.getData();
-    const clubs: (MapClub | null)[] = Array.isArray(data) ? data : [];
+    const clubs = Array.isArray(data) ? (data as (MapClub | null)[]) : [];
     clubs.forEach((club) => {
       const latitude = this.parseCoordinate(club?.latitude);
       const longitude = this.parseCoordinate(club?.longitude);

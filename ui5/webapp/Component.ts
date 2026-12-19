@@ -6,7 +6,7 @@ import JSONModel from "sap/ui/model/json/JSONModel";
 import ResourceModel from "sap/ui/model/resource/ResourceModel";
 import Formatter from "./model/Formatter";
 import { ModelNames } from "./model/ModelNames";
-import { NavigationData } from "./model/Types";
+import { NavigationData, type Regatta } from "./model/Types";
 
 /**
  * Application component owning shared models, routing, localization, and cached regatta data.
@@ -233,7 +233,8 @@ export default class Component extends UIComponent {
     const regattaModel = await this.getActiveRegatta();
     console.debug("Loading filters");
     const filtersModel = new JSONModel();
-    const regattaId = regattaModel.getData().id;
+    const regatta = regattaModel.getData() as Regatta;
+    const regattaId = regatta.id;
     await filtersModel.loadData(`/api/regattas/${regattaId}/filters`);
     console.debug("Filters loaded");
     return filtersModel;

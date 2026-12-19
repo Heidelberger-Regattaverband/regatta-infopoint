@@ -44,10 +44,8 @@ export default class AthleteDetailsController extends BaseController {
 
   /** Opens details for the athlete's club when the loaded athlete model provides its ID. */
   onClubPress(): void {
-    const clubId: number | undefined = super
-      .getViewJSONModel(AthleteDetailsController.ATHLETE_MODEL)
-      .getProperty("/club/id");
-    if (clubId !== undefined) {
+    const clubId: unknown = super.getViewJSONModel(AthleteDetailsController.ATHLETE_MODEL).getProperty("/club/id");
+    if (typeof clubId === "number") {
       super.navToClubDetails(clubId);
     }
   }

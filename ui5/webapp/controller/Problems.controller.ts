@@ -73,7 +73,7 @@ export default class ProblemsController extends BaseController {
     const succeeded = await super.updateJSONModel(this.dataLoader, `/api/regattas/${regatta.id}/races/club-conflicts`);
 
     if (succeeded) {
-      const conflicts: ClubConflictRace[] = this.dataLoader.getData() || [];
+      const conflicts = (this.dataLoader.getData() as ClubConflictRace[] | undefined) || [];
       // Flatten the nested structure into table rows:
       // Each row = one club conflict in one heat of one race
       const rows: ClubConflictRow[] = [];

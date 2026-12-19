@@ -12,6 +12,7 @@ import ListBinding from "sap/ui/model/ListBinding";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
+import type { Regatta } from "../model/Types";
 import BaseController from "./Base.controller";
 
 const SPLIT_START = "Start";
@@ -278,11 +279,11 @@ export default class TimekeepingController extends BaseController {
       super.getViewJSONModel(TimekeepingController.AQUARIUS_STATUS_MODEL).setData({ connected: null });
       console.debug("Timekeeping WebSocket Disconnected");
     };
-    socket.onmessage = (msgEvent: MessageEvent) => {
+    socket.onmessage = (msgEvent: MessageEvent<string>) => {
       if (this.socket !== socket) {
         return;
       }
-      const data: TimekeepingServerEvent = JSON.parse(msgEvent.data);
+      const data = JSON.parse(msgEvent.data) as TimekeepingServerEvent;
       if ("Error" in data) {
         this.timestripNeedsReload = true;
         console.error("Timekeeping WebSocket error:", data.Error.error);
@@ -332,7 +333,7 @@ export default class TimekeepingController extends BaseController {
       this.storeUnconfirmedCaptures();
     }
     const timestripModel = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL);
-    const existingTimestamps: TimekeepingTimestamp[] = timestripModel.getData() || [];
+    const existingTimestamps = (timestripModel.getData() as TimekeepingTimestamp[] | undefined) || [];
     const timestampIndex = existingTimestamps.findIndex((t) => this.timestampKey(t.time) === key);
     if (timestampIndex >= 0) {
       existingTimestamps[timestampIndex] = timestamp;
@@ -376,7 +377,7 @@ export default class TimekeepingController extends BaseController {
    */
   private deleteTimestamp(time: string): void {
     const timestripModel = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL);
-    const existingTimestamps: TimekeepingTimestamp[] = timestripModel.getData() || [];
+    const existingTimestamps = (timestripModel.getData() as TimekeepingTimestamp[] | undefined) || [];
     const key = this.timestampKey(time);
     if (this.unconfirmedCaptures.delete(key)) {
       this.storeUnconfirmedCaptures();
@@ -407,7 +408,8 @@ export default class TimekeepingController extends BaseController {
     if (this.captureStorageKey) {
       return;
     }
-    const regattaId = super.getComponentJSONModel(ModelNames.Regatta).getData().id as number | undefined;
+    const regatta = super.getComponentJSONModel(ModelNames.Regatta).getData() as Partial<Regatta>;
+    const regattaId = regatta.id;
     if (regattaId !== undefined) {
       this.restoreUnconfirmedCaptures(regattaId);
     } else {
@@ -457,7 +459,8 @@ export default class TimekeepingController extends BaseController {
         this.unconfirmedCaptures.set(this.timestampKey(timestamp.time), timestamp);
       }
       this.captureStorageKey = storageKey;
-      this.replaceTimestrip(super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL).getData() || []);
+      const timestripModel = super.getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL);
+      this.replaceTimestrip((timestripModel.getData() as TimekeepingTimestamp[] | undefined) || []);
       this.storeUnconfirmedCaptures();
     } catch (error) {
       console.error("Failed to restore pending timekeeping captures:", error);

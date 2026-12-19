@@ -85,7 +85,7 @@ export default class HeatDetailsController extends BaseController {
 
   /** Uses the stored navigation back target, falling back to the heats list when none is set. */
   onNavBack(): void {
-    const navData: NavigationData | undefined = super.getComponentJSONModel(ModelNames.HeatNavigation).getData();
+    const navData = super.getComponentJSONModel(ModelNames.HeatNavigation).getData() as NavigationData | undefined;
     if (navData?.back) {
       super.navBack(navData.back);
     } else {

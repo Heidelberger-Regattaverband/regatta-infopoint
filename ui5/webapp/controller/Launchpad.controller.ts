@@ -218,7 +218,7 @@ export default class LaunchpadController extends BaseController {
 
   /** Submits credentials, updates session identity on success, and clears the password model immediately. */
   private login(): void {
-    const credentials: LoginCredentials = this.credentialsModel.getData();
+    const credentials = this.credentialsModel.getData() as LoginCredentials;
 
     // see: https://api.jquery.com/jquery.ajax/
     $.ajax({

@@ -20,7 +20,12 @@ TypeScript 6 version.
 | TypeScript compiler        | Type checking; not replaced by either linter                           |
 
 ESLint uses the recommended JavaScript/TypeScript rules and rejects explicit `any`.
-Its unused-declaration, `const`, and unsafe-promise checks remain warnings;
+The type-aware `no-unsafe-assignment`, `no-unsafe-member-access`, `no-unsafe-call`,
+`no-unsafe-return`, and `no-unsafe-argument` rules are errors too. Known model and
+WebSocket payload contracts are asserted at untyped framework/JSON boundaries;
+these assertions are not runtime schema validation. Dynamic custom-data values
+and crew-search inputs use `unknown` and runtime narrowing before use.
+Unused-declaration, `const`, and unsafe-promise checks remain warnings;
 prefix intentionally unused names with `_`. `eslint-config-prettier` disables
 overlapping style rules, so ESLint is not a second formatter.
 

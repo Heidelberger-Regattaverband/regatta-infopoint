@@ -267,11 +267,11 @@ export default class MonitoringController extends BaseController {
       this.statusButton?.setIcon("sap-icon://disconnected");
       console.debug("Monitoring WebSocket Disconnected");
     };
-    socket.onmessage = (event: MessageEvent) => {
+    socket.onmessage = (event: MessageEvent<string>) => {
       if (this.socket !== socket) {
         return;
       }
-      const monitoring: MonitoringServerEvent = JSON.parse(event.data);
+      const monitoring = JSON.parse(event.data) as MonitoringServerEvent;
       if (monitoring.Update) {
         this.updateModel(monitoring.Update.monitoring);
       } else console.warn("Unknown Monitoring WebSocket Message", monitoring);

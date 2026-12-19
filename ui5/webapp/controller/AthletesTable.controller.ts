@@ -202,7 +202,7 @@ export default class AthletesTable extends BaseTableController<AthleteRow> {
    */
   private populateClubFilterModel(athletesModel: JSONModel): void {
     const data: unknown = athletesModel.getData();
-    const athletes: (AthleteRow | null)[] = Array.isArray(data) ? data : [];
+    const athletes = Array.isArray(data) ? (data as (AthleteRow | null)[]) : [];
     const clubs = new Map<number, string>();
     athletes.forEach((athlete) => {
       const club = athlete?.club;
