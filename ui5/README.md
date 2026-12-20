@@ -51,6 +51,19 @@ Timekeeping unit commands use JSON strings (`"GetHeatsStarted"` and
 `"GetHeatsReadyToStart"`), matching Rust's canonical enum representation. Existing
 object/null commands remain accepted by the backend; other wire formats are unchanged.
 
+## Watch builds
+
+`npm run watch` builds once at startup, then watches `webapp/` with the existing
+`watch` package. It excludes `webapp/model/generated/`, including new contracts,
+so type generation cannot retrigger its own build. The runner executes one build
+at a time and coalesces edits received during that build into one follow-up.
+Build failures are reported without preventing the next edit from rebuilding.
+Stopping watch mode drops queued work and terminates the active build.
+
+This serialization applies within one watch process; do not run a separate build
+against the same `dist/` while watch mode is active. `npm run test:types` includes
+isolated watcher/queue regressions and never builds application assets.
+
 ## Which tool does what?
 
 | Tool                       | Purpose                                                                |
@@ -112,6 +125,7 @@ run type checking first and stop before building if it fails.
 | `npm run lint:fix`       | Apply available ESLint fixes to source code; review the diff      |
 | `npm run test:async`     | Run isolated async-callback regression tests                      |
 | `npm run test:types`     | Test contract verification and synchronization in scratch folders |
+| `npm run watch`          | Watch sources, excluding generated types, and serialize builds    |
 | `npm run format`         | Format all selected source/configuration files; review the diff   |
 
 The setup does not bulk-format existing application sources. Initial formatting

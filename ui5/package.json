@@ -16,8 +16,8 @@
     "format:check": "prettier --check \"webapp/**/*.{ts,js,xml,json,css,html}\" \"test/**/*.mjs\" \"scripts/**/*.mjs\" \"*.{json,yaml,mjs,md}\" \".prettierrc.json\"",
     "check": "npm run ts-typecheck && npm run lint && npm run format:check",
     "test:async": "node --test test/async-callbacks.test.mjs",
-    "test:types": "node --test test/generated-types.test.mjs",
-    "watch": "watch 'npm run build' webapp"
+    "test:types": "node --test test/generated-types.test.mjs test/watch-build.test.mjs",
+    "watch": "node scripts/watch-build.mjs"
   },
   "dependencies": {
     "leaflet": "^1.9.4"
