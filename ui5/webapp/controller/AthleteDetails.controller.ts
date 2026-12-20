@@ -6,7 +6,8 @@ import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData, type EntryRow, type IdRouteArguments } from "../model/Types";
+import type { NavigationData, IdRouteArguments } from "../model/Types";
+import type { Entry } from "../model/generated/rest/Entry";
 import BaseController from "./Base.controller";
 
 /**
@@ -59,7 +60,7 @@ export default class AthleteDetailsController extends BaseController {
     const entry = event
       .getParameter("listItem")
       ?.getBindingContext(AthleteDetailsController.ENTRIES_MODEL)
-      ?.getObject() as EntryRow | undefined;
+      ?.getObject() as Entry | undefined;
     if (!entry?.race) {
       return;
     }

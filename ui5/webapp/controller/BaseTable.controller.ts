@@ -13,7 +13,7 @@ import ListBinding from "sap/ui/model/ListBinding";
 import Sorter from "sap/ui/model/Sorter";
 import { EventBusEvents, type EventBusChannel } from "../model/EventBus";
 import type { ComponentModelName } from "../model/ModelNames";
-import { NavigationData } from "../model/Types";
+import type { NavigationData } from "../model/Types";
 import BaseController from "./Base.controller";
 
 /**

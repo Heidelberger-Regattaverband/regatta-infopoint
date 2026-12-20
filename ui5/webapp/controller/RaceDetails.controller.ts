@@ -7,7 +7,9 @@ import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData, type EntryRow, type IdRouteArguments, type RaceRow } from "../model/Types";
+import type { NavigationData, IdRouteArguments } from "../model/Types";
+import type { Entry } from "../model/generated/rest/Entry";
+import type { Race } from "../model/generated/rest/Race";
 import BaseController from "./Base.controller";
 
 /**
@@ -63,7 +65,7 @@ export default class RaceDetailsController extends BaseController {
    * view via a deep link instead of via the races list — see {@link onPatternMatched}.
    */
   private updateNavOnPatternMatched(): void {
-    const race = super.getComponentJSONModel(ModelNames.Race).getData() as RaceRow | undefined;
+    const race = super.getComponentJSONModel(ModelNames.Race).getData() as Race | undefined;
     const cameFromList = race?.id != null && String(race.id) === String(this.raceId);
     if (!cameFromList) {
       const navData: NavigationData = { isFirst: false, isLast: false, disabled: true };
@@ -141,7 +143,7 @@ export default class RaceDetailsController extends BaseController {
     const entry = event
       .getParameter("listItem")
       ?.getBindingContext(RaceDetailsController.RACE_ENTRIES_MODEL)
-      ?.getObject() as EntryRow | undefined;
+      ?.getObject() as Entry | undefined;
     const heat = entry?.heats?.[0];
     if (!heat) {
       return;
@@ -158,7 +160,7 @@ export default class RaceDetailsController extends BaseController {
    * @returns Whether the race-detail request succeeded.
    */
   private async loadRaceModel(): Promise<boolean> {
-    const race = super.getComponentJSONModel(ModelNames.Race).getData() as RaceRow | undefined;
+    const race = super.getComponentJSONModel(ModelNames.Race).getData() as Race | undefined;
     if (race?.id) {
       this.raceId = race.id;
     }

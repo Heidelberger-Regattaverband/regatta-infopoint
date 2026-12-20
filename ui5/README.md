@@ -31,10 +31,13 @@ credentials. Ordinary Cargo export tests write raw bindings under `target/typesc
 not into frontend sources. Plain `cargo build` does not export types. Standalone frontend
 checks use the committed contracts and do not require Rust.
 
-Use `import type` for communication types. `model/Types.ts` re-exports complete
-contracts and retains UI-only state and formatter inputs derived with `Pick` /
-`Partial`. Dialog priorities can be strings locally, but notification requests
-are checked against the generated types after converting priorities to numbers.
+Import communication types directly from `model/generated/` with `import type`,
+using their generated names (`Race`, `Heat`, `Athlete`, etc.), not separate row
+aliases. `model/Types.ts` contains only UI models, navigation state, and numeric
+display constants. Formatters derive narrow input types locally with `Pick` /
+`Partial` when they support incomplete label data; these are not backend payload
+types. Dialog priorities can be strings locally, but notification requests are
+checked against the generated types after converting priorities to numbers.
 
 Model the actual JSON representation: `Option<T>` is nullable unless Serde omits
 it, in which case use `#[ts(optional)]`. Request options that permit omission and

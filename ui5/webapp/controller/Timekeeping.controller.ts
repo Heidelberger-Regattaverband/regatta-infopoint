@@ -15,7 +15,7 @@ import ListBinding from "sap/ui/model/ListBinding";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import type { Regatta } from "../model/Types";
+import type { Regatta } from "../model/generated/rest/Regatta";
 import type { Split as TimekeepingSplit } from "../model/generated/timekeeping/Split";
 import type { Timestamp as TimekeepingTimestamp } from "../model/generated/timekeeping/Timestamp";
 import type { TimekeepingCommand } from "../model/generated/ws/TimekeepingCommand";

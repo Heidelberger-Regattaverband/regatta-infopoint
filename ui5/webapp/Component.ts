@@ -6,7 +6,8 @@ import JSONModel from "sap/ui/model/json/JSONModel";
 import ResourceModel from "sap/ui/model/resource/ResourceModel";
 import Formatter from "./model/Formatter";
 import { ModelNames } from "./model/ModelNames";
-import { NavigationData, type Regatta } from "./model/Types";
+import type { NavigationData } from "./model/Types";
+import type { Regatta } from "./model/generated/rest/Regatta";
 
 /**
  * Application component owning shared models, routing, localization, and cached regatta data.

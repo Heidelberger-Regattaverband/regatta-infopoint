@@ -9,7 +9,7 @@ import FilterOperator from "sap/ui/model/FilterOperator";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import ListBinding from "sap/ui/model/ListBinding";
 import { Routes } from "../model/Routes";
-import type { ClubRow } from "../model/Types";
+import type { Club } from "../model/generated/rest/Club";
 import BaseTableController from "./BaseTable.controller";
 
 /**
@@ -17,7 +17,7 @@ import BaseTableController from "./BaseTable.controller";
  *
  * @namespace de.regatta_hd.infoportal.controller
  */
-export default class ClubsTableController extends BaseTableController<ClubRow> {
+export default class ClubsTableController extends BaseTableController<Club> {
   private static readonly CLUBS_MODEL: string = "clubs";
 
   /** Registers route-triggered club loading and sorts the table by city initially. */
@@ -91,7 +91,7 @@ export default class ClubsTableController extends BaseTableController<ClubRow> {
    */
   onItemPress(event: ListBase$SelectionChangeEvent): void {
     const club = event.getParameters().listItem?.getBindingContext(ClubsTableController.CLUBS_MODEL)?.getObject() as
-      ClubRow | undefined;
+      Club | undefined;
     if (!club) {
       return;
     }
@@ -103,7 +103,7 @@ export default class ClubsTableController extends BaseTableController<ClubRow> {
    *
    * @param _item - Selected club data; unused because no shared detail state is maintained.
    */
-  protected onItemChanged(_item: ClubRow): void {
+  protected onItemChanged(_item: Club): void {
     // nothing to do yet
   }
 

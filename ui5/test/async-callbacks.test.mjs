@@ -4648,6 +4648,56 @@ test("component JSON model access accepts supported names and preserves its exis
   assert.equal(models.has(ModelNames.Filters), false, "the fallback remains unattached");
 });
 
+test("shared UI types do not redefine or re-export generated communication contracts", () => {
+  const source = ts.createSourceFile(
+    "Types.ts",
+    readFileSync(new URL("../webapp/model/Types.ts", import.meta.url), "utf8"),
+    ts.ScriptTarget.Latest,
+    true
+  );
+  const declarations = source.statements.filter(
+    (statement) =>
+      ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement) || ts.isEnumDeclaration(statement)
+  );
+  assert.deepEqual(
+    declarations.map((statement) => statement.name.text).sort(),
+    [
+      "NavigationData",
+      "NotificationDraft",
+      "IdRouteArguments",
+      "TableGroup",
+      "MetricRow",
+      "ClubConflictRow",
+      "RaceState",
+      "HeatState",
+      "GroupValue"
+    ].sort()
+  );
+  assert.equal(source.statements.some(ts.isExportDeclaration), false);
+  assert.equal(
+    source.statements.some(
+      (statement) => ts.isImportDeclaration(statement) && statement.moduleSpecifier.text.startsWith("./generated/")
+    ),
+    false
+  );
+});
+
+test("formatter domain imports come directly from generated contracts and remain type-only", () => {
+  const text = readFileSync(new URL("../webapp/model/Formatter.ts", import.meta.url), "utf8");
+  const source = ts.createSourceFile("Formatter.ts", text, ts.ScriptTarget.Latest, true);
+  const generatedImports = source.statements.filter(
+    (statement) => ts.isImportDeclaration(statement) && statement.moduleSpecifier.text.startsWith("./generated/")
+  );
+  assert.ok(generatedImports.length > 0);
+  for (const statement of generatedImports) {
+    assert.equal(statement.importClause.isTypeOnly, true, statement.moduleSpecifier.text);
+  }
+  const { outputText } = ts.transpileModule(text, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  });
+  assert.doesNotMatch(outputText, /require\(["']\.\/generated\//);
+});
+
 test("strict compiler checks are enabled and both frontend builds require type checking", () => {
   const config = ts.readConfigFile(new URL("../tsconfig.json", import.meta.url).pathname, ts.sys.readFile);
   assert.equal(config.error, undefined);
@@ -4962,7 +5012,20 @@ test("component model and channel signatures reject unsupported names and broad 
     import type Table from "sap/m/Table";
     import { ModelNames, type ComponentModelName } from "./ModelNames";
     import { EventBusChannels, EventBusEvents, type EventBusChannel, type EventBusEventId } from "./EventBus";
-    import type { NavigationData, RaceRow, Regatta, Filters, Notification, NotificationDraft, AthleteRow, ClubRow, EntryRow, IdRouteArguments, LoginCredentials, Statistics, MonitoringData, MonitoringServerEvent, MetricRow, ClubConflictRace, ClubConflictRow, MapClub } from "./Types";
+    import type { NavigationData, NotificationDraft, IdRouteArguments, MetricRow, ClubConflictRow } from "./Types";
+    import Formatter from "./Formatter";
+    import type { Race } from "./generated/rest/Race";
+    import type { Regatta } from "./generated/rest/Regatta";
+    import type { Filters } from "./generated/rest/Filters";
+    import type { Notification } from "./generated/rest/Notification";
+    import type { Athlete } from "./generated/rest/Athlete";
+    import type { Club } from "./generated/rest/Club";
+    import type { Entry } from "./generated/rest/Entry";
+    import type { Credentials } from "./generated/rest/Credentials";
+    import type { Statistics } from "./generated/rest/Statistics";
+    import type { ClubConflictRace } from "./generated/rest/ClubConflictRace";
+    import type { Monitoring } from "./generated/monitoring/Monitoring";
+    import type { MonitoringEvent } from "./generated/ws/MonitoringEvent";
     import type { Heat } from "./generated/rest/Heat";
     import type { Timestamp } from "./generated/timekeeping/Timestamp";
     import type { TimekeepingCommand } from "./generated/ws/TimekeepingCommand";
@@ -4990,8 +5053,8 @@ test("component model and channel signatures reject unsupported names and broad 
     const navigation: NavigationData = { isFirst: false, isLast: false, disabled: true };
     // @ts-expect-error An omitted back route is not an explicitly undefined route.
     const undefinedBack: NavigationData = { isFirst: false, isLast: false, disabled: true, back: undefined };
-    // @ts-expect-error Optional domain fields must be omitted when no value is available.
-    const undefinedRaceNumber: RaceRow = { id: 47, number: undefined };
+    // @ts-expect-error Required backend fields cannot be replaced with undefined.
+    const undefinedRaceNumber: Race = { id: 47, number: undefined };
     class MissingOverrideProbe extends BaseController {
       // @ts-expect-error Lifecycle overrides require the override modifier.
       onInit(): void {}
@@ -5003,18 +5066,34 @@ test("component model and channel signatures reject unsupported names and broad 
       uninitialized: string;
     }
 
-    const race: RaceRow = { id: 47, number: "115a", shortLabel: "M1x", longLabel: "Single", comment: "", distance: 1500, lightweight: false, state: 0, cancelled: false, entriesCount: 1, seeded: false, groupMode: 0, heatsCount: 1 };
+    const race: Race = { id: 47, number: "115a", shortLabel: "M1x", longLabel: "Single", comment: "", distance: 1500, lightweight: false, state: 0, cancelled: false, entriesCount: 1, seeded: false, groupMode: 0, heatsCount: 1 };
     // @ts-expect-error Backend race numbers are strings, not numbers.
-    const numericRace: RaceRow = { id: 47, number: 115 };
+    const numericRace: Race = { id: 47, number: 115 };
     const regatta: Regatta = { id: 7, title: "Test", subTitle: "", venue: "Heidelberg", startDate: "2026-05-23", endDate: "2026-05-24", url: "" };
     const filters: Filters = { boatClasses: [], ageClasses: [], distances: [1500], dates: ["2026-05-23"], lightweight: [false, true], rounds: [{ id: 4, code: "V" }], blocks: [{ begin: "2026-05-23T08:00:00Z", end: "2026-05-23T12:00:00Z", heats: 5 }] };
     const notification: Notification = { id: 1, title: "Test", priority: 2, visible: true, modifiedAt: "2026-05-23T08:00:00Z", eventId: 7 };
     const draft: NotificationDraft = { title: "Test", priority: "2", text: null, visible: true };
-    const club: ClubRow = { id: 1, shortName: "Club", city: "Heidelberg" };
-    const athlete: AthleteRow = { id: 1, firstName: "Ada", lastName: "Example", gender: "W", year: "2000", club };
+    const club: Club = { id: 1, shortName: "Club", city: "Heidelberg" };
+    const athlete: Athlete = { id: 1, firstName: "Ada", lastName: "Example", gender: "W", year: "2000", club };
     // @ts-expect-error Birth years are serialized as text by Rust.
-    const numericYear: AthleteRow = { ...athlete, year: 2000 };
-    const entry: EntryRow = { id: 1, shortLabel: "Club", cancelled: false, club, race, heats: [{ id: 2, number: 1, roundCode: "F", groupValue: 0, state: 0, cancelled: false, round: 64 }] };
+    const numericYear: Athlete = { ...athlete, year: 2000 };
+    const entry: Entry = { id: 1, shortLabel: "Club", cancelled: false, club, race, heats: [{ id: 2, number: 1, roundCode: "F", groupValue: 0, state: 0, cancelled: false, round: 64 }] };
+
+    // Full generated payloads remain distinct from the narrow inputs accepted by label helpers.
+    Formatter.raceLabel(race);
+    Formatter.raceLabel({ shortLabel: "M1x", comment: "Final" });
+    Formatter.nrRaceLabel({ number: "115a", shortLabel: "M1x" });
+    Formatter.heatLabel({ roundCode: "F", groupValue: 0, race: { ageClass: { numSubClasses: 1 } } });
+    Formatter.heatEntryHighlight({ entry: { cancelled: false }, result: { rankSort: 1 } });
+    Formatter.athleteLabel({ firstName: "Ada", lastName: "Example", year: "2000", club: { shortName: "Club" } });
+    Formatter.crewLabel([{ athlete, cox: true }]);
+    Formatter.bibBoatLabel(0, { shortLabel: "Club", bib: 1 });
+    // @ts-expect-error A partial label input is not a complete backend race payload.
+    const incompleteRace: Race = { shortLabel: "M1x" };
+    // @ts-expect-error Narrow formatter inputs still retain generated string race numbers.
+    Formatter.nrRaceLabel({ number: 115 });
+    // @ts-expect-error Narrow formatter inputs still retain generated numeric bibs.
+    Formatter.bibBoatLabel(0, { bib: "1" });
 
     function bundleContract(component: Component): void {
       const pending: ResourceBundle | undefined = component.getResourceBundle();
@@ -5026,16 +5105,16 @@ test("component model and channel signatures reject unsupported names and broad 
     const route: IdRouteArguments<"raceId"> = { raceId: "47" };
     // @ts-expect-error UI5 route arguments remain strings until explicitly converted.
     const numericRoute: IdRouteArguments<"raceId"> = { raceId: 47 };
-    const credentials: LoginCredentials = { username: "operator", password: "test" };
+    const credentials: Credentials = { username: "operator", password: "test" };
     // @ts-expect-error Login fields are text, not arbitrary model values.
-    const numericCredentials: LoginCredentials = { username: 47, password: "test" };
+    const numericCredentials: Credentials = { username: 47, password: "test" };
     const statistics: Statistics = { races: { all: 3, driven: 2, cancelled: 1 }, heats: { all: 3, cancelled: 0, scheduled: 3, seeded: 0, started: 0, finished: 0, official: 0 }, entries: { all: 3, cancelled: 0, registeringClubs: 1, athletes: 3, athletesMale: 1, athletesFemale: 2, clubs: 1, seats: 3, seatsCox: 0 }, athletes: null, medals: { rowers: 4, coxes: 1 } };
     // @ts-expect-error Statistics totals are numbers, not display strings.
     const textStatistics: Statistics = { races: { all: "3", driven: 2, cancelled: 1 } };
-    const monitoring: MonitoringData = { app: { memCurrent: 1024, memMax: 2048 }, sys: { cpus: [{ name: "CPU", usage: 42.5, frequency: 1000, brand: "CPU", vendor: "Vendor" }], mem: { total: 1024, used: 512, available: 512, free: 512 }, disks: [], uptime: { secs: 123, nanos: 0 } }, db: { connections: { total: 1, used: 0, idle: 1, created: 1, closedIdleTimeout: 0, closedMaxLifetime: 0, closedError: 0 }, userPools: [], caches: { accesses: 1, hits: 1, misses: 0, entries: 1, hitRate: 100 } } };
-    const update: MonitoringServerEvent = { Update: { monitoring } };
+    const monitoring: Monitoring = { app: { memCurrent: 1024, memMax: 2048 }, sys: { cpus: [{ name: "CPU", usage: 42.5, frequency: 1000, brand: "CPU", vendor: "Vendor" }], mem: { total: 1024, used: 512, available: 512, free: 512 }, disks: [], uptime: { secs: 123, nanos: 0 } }, db: { connections: { total: 1, used: 0, idle: 1, created: 1, closedIdleTimeout: 0, closedMaxLifetime: 0, closedError: 0 }, userPools: [], caches: { accesses: 1, hits: 1, misses: 0, entries: 1, hitRate: 100 } } };
+    const update: MonitoringEvent = { Update: { monitoring } };
     // @ts-expect-error CPU percentages must support numeric formatting.
-    const textMonitoring: MonitoringData = { sys: { cpus: [{ name: "CPU", usage: "42.5" }] } };
+    const textMonitoring: Monitoring = { sys: { cpus: [{ name: "CPU", usage: "42.5" }] } };
     const metric: MetricRow = { name: "Total", value: 3, group: "1" };
     // @ts-expect-error Metric values are numeric totals or formatted text, not booleans.
     const booleanMetric: MetricRow = { name: "Total", value: true, group: "1" };
@@ -5044,10 +5123,10 @@ test("component model and channel signatures reject unsupported names and broad 
     // @ts-expect-error Conflict payload bibs are numeric, not joined display text.
     const textConflict: ClubConflictRace = { raceId: 47, raceNumber: "115a", raceShortLabel: "Race", raceLongLabel: "Test race", heats: [{ heatNumber: 1, conflicts: [{ clubId: 7, clubName: "Club", bibs: "1, 2" }] }] };
     // Rust Decimal coordinates serialize as strings; missing coordinates are omitted.
-    const mapClub: MapClub = { id: 7, city: "Heidelberg", latitude: "49.4" };
+    const mapClub: Club = { id: 7, city: "Heidelberg", latitude: "49.4" };
 
-    class TypedRaceTableProbe extends BaseTableController<RaceRow> {
-      protected onItemChanged(item: RaceRow): void {
+    class TypedRaceTableProbe extends BaseTableController<Race> {
+      protected onItemChanged(item: Race): void {
         const id: number = item.id;
         // @ts-expect-error The generic row hook preserves the race ID type.
         const wrongId: string = item.id;
@@ -5055,7 +5134,7 @@ test("component model and channel signatures reject unsupported names and broad 
         item.firstName;
       }
     }
-    class WrongRowTableProbe extends BaseTableController<RaceRow> {
+    class WrongRowTableProbe extends BaseTableController<Race> {
       // @ts-expect-error A subclass cannot replace the numeric row identity with text.
       protected onItemChanged(item: { id: string }): void {}
     }

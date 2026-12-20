@@ -6,7 +6,8 @@ import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData, type HeatRow, type IdRouteArguments } from "../model/Types";
+import type { NavigationData, IdRouteArguments } from "../model/Types";
+import type { Heat } from "../model/generated/rest/Heat";
 import BaseController from "./Base.controller";
 
 /**
@@ -62,7 +63,7 @@ export default class HeatDetailsController extends BaseController {
    * view via a deep link instead of via the heats list — see {@link onPatternMatched}.
    */
   private updateNavOnPatternMatched(): void {
-    const heat = super.getComponentJSONModel(ModelNames.Heat).getData() as HeatRow | undefined;
+    const heat = super.getComponentJSONModel(ModelNames.Heat).getData() as Heat | undefined;
     const cameFromList = heat?.id != null && String(heat.id) === String(this.heatId);
     if (!cameFromList) {
       const navData: NavigationData = { isFirst: false, isLast: false, disabled: true };
@@ -138,7 +139,7 @@ export default class HeatDetailsController extends BaseController {
    * @returns Whether the heat-detail request succeeded.
    */
   private async loadHeatModel(): Promise<boolean> {
-    const heat = super.getComponentJSONModel(ModelNames.Heat).getData() as HeatRow | undefined;
+    const heat = super.getComponentJSONModel(ModelNames.Heat).getData() as Heat | undefined;
     if (heat?.id) {
       this.heatId = heat.id;
     }

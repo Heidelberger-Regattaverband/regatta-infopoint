@@ -9,7 +9,8 @@ import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { Routes } from "../model/Routes";
-import type { AthleteRow, IdRouteArguments } from "../model/Types";
+import type { IdRouteArguments } from "../model/Types";
+import type { Athlete } from "../model/generated/rest/Athlete";
 import BaseTableController from "./BaseTable.controller";
 
 /**
@@ -17,7 +18,7 @@ import BaseTableController from "./BaseTable.controller";
  *
  * @namespace de.regatta_hd.infoportal.controller
  */
-export default class AthletesTable extends BaseTableController<AthleteRow> {
+export default class AthletesTable extends BaseTableController<Athlete> {
   private static readonly ATHLETES_MODEL: string = "athletes";
   private static readonly CLUB_FILTER_MODEL: string = "clubFilter";
 
@@ -122,7 +123,7 @@ export default class AthletesTable extends BaseTableController<AthleteRow> {
    */
   onItemPress(event: ListBase$SelectionChangeEvent): void {
     const athlete = event.getParameters().listItem?.getBindingContext(AthletesTable.ATHLETES_MODEL)?.getObject() as
-      AthleteRow | undefined;
+      Athlete | undefined;
     if (!athlete) {
       return;
     }
@@ -134,7 +135,7 @@ export default class AthletesTable extends BaseTableController<AthleteRow> {
    *
    * @param _item - Selected athlete data; unused because no shared detail state is maintained.
    */
-  protected onItemChanged(_item: AthleteRow): void {
+  protected onItemChanged(_item: Athlete): void {
     // nothing to do yet
   }
 
@@ -202,7 +203,7 @@ export default class AthletesTable extends BaseTableController<AthleteRow> {
    */
   private populateClubFilterModel(athletesModel: JSONModel): void {
     const data: unknown = athletesModel.getData();
-    const athletes = Array.isArray(data) ? (data as (AthleteRow | null)[]) : [];
+    const athletes = Array.isArray(data) ? (data as (Athlete | null)[]) : [];
     const clubs = new Map<number, string>();
     athletes.forEach((athlete) => {
       const club = athlete?.club;
