@@ -1,5 +1,7 @@
 import Button from "sap/m/Button";
 import GroupHeaderListItem from "sap/m/GroupHeaderListItem";
+import type PullToRefresh from "sap/m/PullToRefresh";
+import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import type Context from "sap/ui/model/Context";
 import JSONModel from "sap/ui/model/json/JSONModel";
@@ -17,6 +19,7 @@ export default class MonitoringController extends BaseController {
   private readonly monitoringModel: JSONModel = new JSONModel();
   private socket?: WebSocket;
   private statusButton: Button | undefined;
+  private refreshControl: PullToRefresh | undefined;
 
   /** Registers the monitoring model, route-triggered connection, and disconnect-on-hide delegate. */
   override onInit(): void {
@@ -51,6 +54,16 @@ export default class MonitoringController extends BaseController {
   /** Replaces the monitoring connection and waits for the new stream's status callbacks. */
   onStatusButtonPress(): void {
     this.connect();
+  }
+
+  /**
+   * Establishes or replaces the monitoring socket and keeps the pull indicator active until open or failure.
+   * Hiding the view or replacing the attempt also resets its indicator.
+   *
+   * @param event - Pull-to-refresh event providing the indicator for this connection attempt.
+   */
+  onPullToRefresh(event: PullToRefresh$RefreshEvent): void {
+    this.connect(event.getSource());
   }
 
   /**
@@ -234,52 +247,82 @@ export default class MonitoringController extends BaseController {
   }
 
   /**
-   * Replaces the monitoring stream, using WSS on HTTPS pages and disabling reconnect until open or close.
+   * Replaces the monitoring stream, using WSS on HTTPS pages and disabling reconnect until it opens or fails.
    * Only callbacks from the currently owned socket may update metrics or connection status.
+   *
+   * @param refreshControl - Optional pull indicator to reset when this connection opens, fails, or is cancelled.
    */
-  private connect() {
-    this.statusButton?.setEnabled(false);
-
+  private connect(refreshControl?: PullToRefresh): void {
     this.disconnect();
-    this.statusButton?.setIcon("sap-icon://disconnected");
+    this.refreshControl = refreshControl;
+    this.updateConnectionStatus("connecting");
 
     const location = globalThis.location;
     const proto = location.protocol.startsWith("https") ? "wss" : "ws";
 
     console.debug("Connecting Monitoring WebSocket ...");
-    const socket = new WebSocket(`${proto}://${location.host}/api/monitoring`);
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(`${proto}://${location.host}/api/monitoring`);
+    } catch (error) {
+      this.finishPullToRefresh();
+      this.updateConnectionStatus("disconnected");
+      console.error("Failed to establish Monitoring WebSocket", error);
+      return;
+    }
     this.socket = socket;
 
     socket.onopen = (_event: Event) => {
-      if (this.socket !== socket) {
-        return;
+      if (this.socket === socket) {
+        this.updateConnectionStatus("connected");
+        this.finishPullToRefresh();
+        console.debug("Monitoring WebSocket Connected");
       }
-      this.statusButton?.setEnabled(true);
-      this.statusButton?.setIcon("sap-icon://connected");
-      console.debug("Monitoring WebSocket Connected");
     };
     socket.onclose = (_event: CloseEvent) => {
-      if (this.socket !== socket) {
-        return;
+      if (this.socket === socket) {
+        delete this.socket;
+        this.updateConnectionStatus("disconnected");
+        this.finishPullToRefresh();
+        console.debug("Monitoring WebSocket Disconnected");
       }
-      delete this.socket;
-      this.statusButton?.setEnabled(true);
-      this.statusButton?.setIcon("sap-icon://disconnected");
-      console.debug("Monitoring WebSocket Disconnected");
+    };
+    socket.onerror = (_event: Event) => {
+      if (this.socket === socket) {
+        this.disconnect();
+        this.updateConnectionStatus("disconnected");
+        console.error("Monitoring WebSocket connection failed");
+      }
     };
     socket.onmessage = (event: MessageEvent<string>) => {
-      if (this.socket !== socket) {
-        return;
+      if (this.socket === socket) {
+        const monitoring = JSON.parse(event.data) as MonitoringServerEvent;
+        if (monitoring.Update) {
+          this.updateModel(monitoring.Update.monitoring);
+        } else console.warn("Unknown Monitoring WebSocket Message", monitoring);
       }
-      const monitoring = JSON.parse(event.data) as MonitoringServerEvent;
-      if (monitoring.Update) {
-        this.updateModel(monitoring.Update.monitoring);
-      } else console.warn("Unknown Monitoring WebSocket Message", monitoring);
     };
+  }
+
+  /**
+   * Updates reconnect availability and the status icon for the current connection state.
+   *
+   * @param state - Connecting disables reconnect; connected and disconnected enable it with the matching icon.
+   */
+  private updateConnectionStatus(state: "connecting" | "connected" | "disconnected"): void {
+    this.statusButton?.setEnabled(state !== "connecting");
+    this.statusButton?.setIcon(state === "connected" ? "sap-icon://connected" : "sap-icon://disconnected");
+  }
+
+  /** Resets the indicator belonging to the current connection attempt, if the attempt came from a pull. */
+  private finishPullToRefresh(): void {
+    this.refreshControl?.hide();
+    this.refreshControl = undefined;
   }
 
   /** Invalidates socket ownership and detaches callbacks before closing; safe to call more than once. */
   private disconnect() {
+    this.finishPullToRefresh();
     const socket = this.socket;
     if (socket) {
       delete this.socket;

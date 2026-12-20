@@ -328,8 +328,10 @@ class FakeWebSocket {
   static CONNECTING = 0;
   static OPEN = 1;
   static CLOSED = 3;
+  static creationError;
 
   constructor(url) {
+    if (FakeWebSocket.creationError) throw FakeWebSocket.creationError;
     this.url = url;
     this.readyState = 0;
     this.sent = [];
@@ -801,7 +803,7 @@ test("pull refresh helper resets after synchronous loader throws and suppresses 
 });
 
 test("main table pages put touch-enabled pull-to-refresh first in the page's scrolling content", () => {
-  for (const [name] of [...pullRefreshPages, ["Notifications"]]) {
+  for (const [name] of [...pullRefreshPages, ["Notifications"], ["Monitoring"]]) {
     const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
     assert.match(
       source,
@@ -813,7 +815,11 @@ test("main table pages put touch-enabled pull-to-refresh first in the page's scr
       name === "HeatsTable"
         ? readFileSync(new URL("../webapp/view/HeatsTable.fragment.xml", import.meta.url), "utf8")
         : source;
-    assert.match(tableSource, /press="\.(?:onRefreshButtonPress|onRefresh)"/, `${name} retains the refresh button`);
+    assert.match(
+      tableSource,
+      /press="\.(?:onRefreshButtonPress|onRefresh|onStatusButtonPress)"/,
+      `${name} retains its refresh/reconnect button`
+    );
   }
 });
 
@@ -910,13 +916,14 @@ test("dynamic-page content reuses its parent's scroll delegate without creating 
   assert.equal(content.getScrollDelegate(), replacement, "the current parent supplies the delegate");
 });
 
-test("all 13 refresh views use native UI5 controls with touch-capability visibility rather than phone classification", () => {
+test("all 14 refresh views use native UI5 controls with touch-capability visibility rather than phone classification", () => {
   for (const [name] of [
     ...pullRefreshPages,
     ...pullRefreshDetails,
     ["ClubDetails"],
     ["AthleteDetails"],
-    ["Notifications"]
+    ["Notifications"],
+    ["Monitoring"]
   ]) {
     const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
     const tags = source.match(/<PullToRefresh\b(?:[^>"']|"[^"]*"|'[^']*')*\/>/g) ?? [];
@@ -4200,6 +4207,169 @@ function monitoringFixture() {
   controller.routes.get(Routes.Monitoring)({});
   return { controller, icons, enabled };
 }
+
+test("monitoring status helper maps connecting, connected, and disconnected states without resetting pull feedback", () => {
+  const { controller, icons, enabled } = monitoringFixture();
+  const control = new FakePullToRefresh();
+  controller.refreshControl = control;
+  for (const [state, available, icon] of [
+    ["connecting", false, "sap-icon://disconnected"],
+    ["connected", true, "sap-icon://connected"],
+    ["disconnected", true, "sap-icon://disconnected"]
+  ]) {
+    controller.updateConnectionStatus(state);
+    assert.equal(enabled.at(-1), available);
+    assert.equal(icons.at(-1), icon);
+    assert.equal(control.hidden, 0, "status updates do not own indicator cleanup");
+    assert.equal(controller.refreshControl, control);
+  }
+  controller.statusButton = undefined;
+  assert.doesNotThrow(() => controller.updateConnectionStatus("disconnected"));
+  controller.onBeforeHide();
+  assert.equal(control.hidden, 1);
+});
+
+test("monitoring pull-to-refresh establishes or replaces the socket and waits for it to open", () => {
+  for (const state of ["disconnected", "connecting", "connected"]) {
+    const { controller, icons, enabled } = monitoringFixture();
+    const previous = controller.socket;
+    if (state === "disconnected") controller.disconnect();
+    if (state === "connected") {
+      previous.readyState = FakeWebSocket.OPEN;
+      previous.onopen({});
+    }
+    const metrics = [{ name: "previous metrics", value: 1, group: "7" }];
+    controller.models.get("monitoring").setData(metrics);
+    const control = new FakePullToRefresh();
+    assert.equal(controller.onPullToRefresh(controlEvent({}, control)), undefined);
+    const socket = controller.socket;
+    assert.notEqual(socket, previous);
+    assert.equal(socket.url, "wss://test.invalid/api/monitoring");
+    assert.equal(previous.closeCalls, 1);
+    assert.equal(enabled.at(-1), false);
+    assert.equal(icons.at(-1), "sap-icon://disconnected");
+    assert.equal(control.hidden, 0, "do not reset the pull indicator at connection dispatch");
+    assert.equal(controller.models.get("monitoring").getData(), metrics);
+    socket.readyState = FakeWebSocket.OPEN;
+    socket.onopen({});
+    assert.equal(control.hidden, 1);
+    assert.equal(controller.refreshControl, undefined);
+    assert.equal(enabled.at(-1), true);
+    assert.equal(icons.at(-1), "sap-icon://connected");
+    socket.onmessage({ data: JSON.stringify({ Update: { monitoring: { sys: { uptime: { secs: 123 } } } } }) });
+    assert.equal(controller.models.get("monitoring").getData()[0].value, "2m 3s");
+    controller.onBeforeHide();
+    assert.equal(control.hidden, 1);
+  }
+});
+
+for (const outcome of ["close", "error"]) {
+  test(`monitoring pull-to-refresh resets on connection ${outcome} and permits another attempt`, () => {
+    const { controller, icons, enabled } = monitoringFixture();
+    const control = new FakePullToRefresh();
+    controller.onPullToRefresh(controlEvent({}, control));
+    const socket = controller.socket;
+    const close = socket.onclose;
+    if (outcome === "error") socket.onerror({});
+    else close({});
+    assert.equal(controller.socket, undefined);
+    assert.equal(controller.refreshControl, undefined);
+    assert.equal(control.hidden, 1);
+    assert.equal(enabled.at(-1), true);
+    assert.equal(icons.at(-1), "sap-icon://disconnected");
+    close({});
+    assert.equal(control.hidden, 1, "a later close must not reset a finished indicator twice");
+    const retryControl = new FakePullToRefresh();
+    controller.onPullToRefresh(controlEvent({}, retryControl));
+    assert.notEqual(controller.socket, socket);
+    assert.equal(retryControl.hidden, 0);
+    controller.socket.onopen({});
+    assert.equal(retryControl.hidden, 1);
+    controller.onBeforeHide();
+  });
+}
+
+test("obsolete monitoring callbacks cannot complete a replacement pull refresh or change its status", () => {
+  const { controller, icons, enabled } = monitoringFixture();
+  const firstControl = new FakePullToRefresh();
+  controller.onPullToRefresh(controlEvent({}, firstControl));
+  const previous = controller.socket;
+  const queued = {
+    open: previous.onopen,
+    close: previous.onclose,
+    error: previous.onerror,
+    message: previous.onmessage
+  };
+  const metrics = [{ name: "current metrics", value: 1, group: "7" }];
+  controller.models.get("monitoring").setData(metrics);
+  const control = new FakePullToRefresh();
+  controller.onPullToRefresh(controlEvent({}, control));
+  const socket = controller.socket;
+  const iconUpdates = icons.length;
+  const enabledUpdates = enabled.length;
+  assert.equal(firstControl.hidden, 1, "the replaced attempt's indicator is reset");
+  queued.open({});
+  queued.close({});
+  queued.error({});
+  queued.message({ data: "obsolete malformed JSON" });
+  assert.equal(controller.socket, socket);
+  assert.equal(controller.refreshControl, control);
+  assert.equal(control.hidden, 0);
+  assert.equal(icons.length, iconUpdates);
+  assert.equal(enabled.length, enabledUpdates);
+  assert.equal(controller.models.get("monitoring").getData(), metrics);
+  socket.onopen({});
+  assert.equal(control.hidden, 1);
+  controller.onBeforeHide();
+});
+
+test("monitoring view cleanup and button/route reconnection reset a pending pull indicator", () => {
+  for (const action of ["hide", "destroy", "button", "route"]) {
+    const { controller } = monitoringFixture();
+    const control = new FakePullToRefresh();
+    controller.onPullToRefresh(controlEvent({}, control));
+    const previous = controller.socket;
+    const open = previous.onopen;
+    if (action === "hide") controller.onBeforeHide();
+    if (action === "destroy") controller.onExit();
+    if (action === "button") controller.onStatusButtonPress();
+    if (action === "route") controller.routes.get(Routes.Monitoring)({});
+    assert.equal(previous.closeCalls, 1);
+    assert.equal(control.hidden, 1);
+    assert.equal(controller.refreshControl, undefined);
+    open({});
+    assert.equal(control.hidden, 1);
+    controller.onBeforeHide();
+  }
+});
+
+test("monitoring socket-construction failure resets pull feedback and restores reconnect", () => {
+  const { controller, icons, enabled } = monitoringFixture();
+  const previous = controller.socket;
+  const control = new FakePullToRefresh();
+  const error = new Error("Synthetic WebSocket construction failure");
+  FakeWebSocket.creationError = error;
+  try {
+    assert.doesNotThrow(() => controller.onPullToRefresh(controlEvent({}, control)));
+    assert.equal(controller.socket, undefined);
+    assert.equal(previous.closeCalls, 1);
+    assert.equal(controller.refreshControl, undefined);
+    assert.equal(control.hidden, 1);
+    assert.equal(enabled.at(-1), true);
+    assert.equal(icons.at(-1), "sap-icon://disconnected");
+    assert.ok(
+      errors.some(([context, value]) => context === "Failed to establish Monitoring WebSocket" && value === error)
+    );
+  } finally {
+    FakeWebSocket.creationError = undefined;
+  }
+  const retryControl = new FakePullToRefresh();
+  controller.onPullToRefresh(controlEvent({}, retryControl));
+  assert.ok(controller.socket);
+  controller.socket.onopen({});
+  assert.equal(retryControl.hidden, 1);
+  controller.onBeforeHide();
+});
 
 test("monitoring reconnect invalidates and detaches the previous socket before closing it", () => {
   const { controller } = monitoringFixture();

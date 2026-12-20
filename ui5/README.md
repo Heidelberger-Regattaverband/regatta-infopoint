@@ -89,6 +89,12 @@ Controller helper methods used only by the class/subclasses use `private` or
 handlers and formatter functions, remain public. UI5 lifecycle overrides also
 remain public because the installed TypeScript declarations require it.
 
+Monitoring's native pull-to-refresh establishes or replaces its WebSocket connection
+instead of loading an HTTP model. The indicator stays active until the socket opens
+or fails, and resets if the view is hidden or the attempt is replaced. Metrics then
+continue arriving through the backend's existing push stream. The reconnect button
+remains available; native UI5's hybrid-device click fallback is unchanged.
+
 Route names are centralized in `webapp/model/Routes.ts`. Use `Routes.Races`,
 `Routes.RaceDetails`, etc. for `navTo`, `getRoute`, and back-navigation targets.
 `RouteName` constrains the `navBack` argument and `NavigationData.back` to known

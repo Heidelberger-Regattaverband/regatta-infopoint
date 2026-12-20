@@ -18,6 +18,7 @@
       </headerContent>
 
       <content>
+        <PullToRefresh visible="{device>/support/touch}" refresh=".onPullToRefresh" />
         <Table
           id="monitoringTable"
           items="{path:'monitoring>/',sorter:{path:'group',descending:false,group:'.getGroup'},groupHeaderFactory:'.getGroupHeader'}"
