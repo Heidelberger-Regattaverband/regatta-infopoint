@@ -8,7 +8,8 @@ import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
 import BaseController from "./Base.controller";
-import type { MetricRow, Statistics, TableGroup } from "../model/Types";
+import type { MetricRow, TableGroup } from "../model/Types";
+import type { Statistics } from "../model/generated/rest/Statistics";
 
 /**
  * Regatta statistics view transforming backend totals into localized, grouped table rows.
@@ -75,7 +76,7 @@ export default class StatisticsController extends BaseController {
     const regatta = await super.getActiveRegatta();
     // load statistic data from backend
     const succeeded = await super.updateJSONModel(this.dataLoader, `/api/regattas/${regatta.id}/statistics`);
-    const statistics = succeeded ? (this.dataLoader.getData() as Statistics) : {};
+    const statistics: Partial<Statistics> = succeeded ? (this.dataLoader.getData() as Statistics) : {};
 
     const all: MetricRow[] = [];
 

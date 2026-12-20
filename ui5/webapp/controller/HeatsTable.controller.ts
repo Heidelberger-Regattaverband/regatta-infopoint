@@ -11,7 +11,8 @@ import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData, type HeatRow } from "../model/Types";
+import type { NavigationData } from "../model/Types";
+import type { Heat } from "../model/generated/rest/Heat";
 import BaseTableController from "./BaseTable.controller";
 import { insertFilterCategory } from "./FilterCategory";
 
@@ -20,7 +21,7 @@ import { insertFilterCategory } from "./FilterCategory";
  *
  * @namespace de.regatta_hd.infoportal.controller
  */
-export default class HeatsTableController extends BaseTableController<HeatRow> {
+export default class HeatsTableController extends BaseTableController<Heat> {
   private static readonly FILTER_DIALOG: string = "de.regatta_hd.infoportal.view.HeatsFilterDialog";
   private static readonly SORT_DIALOG: string = "de.regatta_hd.infoportal.view.HeatsSortDialog";
   private static readonly HEATS_MODEL: string = "heats";
@@ -54,7 +55,7 @@ export default class HeatsTableController extends BaseTableController<HeatRow> {
    */
   onItemPress(event: ListBase$SelectionChangeEvent): void {
     const selectedItem = event.getParameters().listItem;
-    const heat = selectedItem?.getBindingContext(HeatsTableController.HEATS_MODEL)?.getObject() as HeatRow | undefined;
+    const heat = selectedItem?.getBindingContext(HeatsTableController.HEATS_MODEL)?.getObject() as Heat | undefined;
     if (!selectedItem || !heat) {
       return;
     }
@@ -116,7 +117,7 @@ export default class HeatsTableController extends BaseTableController<HeatRow> {
    *
    * @param item - Selected heat data to place in the component's shared heat model.
    */
-  protected onItemChanged(item: HeatRow): void {
+  protected onItemChanged(item: Heat): void {
     super.getComponentJSONModel(ModelNames.Heat).setData(item);
     super.getEventBus()?.publish(EventBusChannels.Heat, EventBusEvents.ItemChanged, {});
   }

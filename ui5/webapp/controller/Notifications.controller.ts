@@ -9,7 +9,10 @@ import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
-import type { Notification, NotificationDraft } from "../model/Types";
+import type { NotificationDraft } from "../model/Types";
+import type { Notification } from "../model/generated/rest/Notification";
+import type { CreateNotificationRequest } from "../model/generated/rest/CreateNotificationRequest";
+import type { UpdateNotificationRequest } from "../model/generated/rest/UpdateNotificationRequest";
 import BaseController from "./Base.controller";
 
 const MODEL_NOTIFICATIONS: string = "notifications";
@@ -221,10 +224,10 @@ export default class NotificationsController extends BaseController {
         contentType: "application/json",
         data: JSON.stringify({
           title: data.title,
-          text: data.text,
+          ...(data.text !== undefined ? { text: data.text } : {}),
           priority: Number.parseInt(String(data.priority), 10),
           visible: data.visible
-        }),
+        } satisfies CreateNotificationRequest),
         success: () => {
           super.showSuccessMessageToast(super.i18n("notifications.success.created"));
           void this.loadNotifications();
@@ -254,10 +257,10 @@ export default class NotificationsController extends BaseController {
       contentType: "application/json",
       data: JSON.stringify({
         title: data.title,
-        text: data.text,
+        ...(data.text !== undefined ? { text: data.text } : {}),
         priority: Number.parseInt(String(data.priority), 10),
         visible: data.visible
-      }),
+      } satisfies UpdateNotificationRequest),
       success: () => {
         super.showSuccessMessageToast(super.i18n("notifications.success.updated"));
         void this.loadNotifications();
@@ -283,7 +286,7 @@ export default class NotificationsController extends BaseController {
       contentType: "application/json",
       data: JSON.stringify({
         visible: visible
-      }),
+      } satisfies UpdateNotificationRequest),
       success: () => {
         super.showSuccessMessageToast(super.i18n("notifications.success.visibilityUpdated"));
         void this.loadNotifications();

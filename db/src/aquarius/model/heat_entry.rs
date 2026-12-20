@@ -25,7 +25,8 @@ use ::tiberius::Row;
 use ::utoipa::ToSchema;
 
 /// A entry of a boat in a heat.
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct HeatEntry {
     /// The unique id of the entry.
@@ -39,6 +40,7 @@ pub struct HeatEntry {
 
     /// The result of the boat in the heat
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     result: Option<HeatResult>,
 }
 

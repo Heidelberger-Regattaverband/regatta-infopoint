@@ -56,11 +56,13 @@ const PAGE_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A timekeeping command sent from the client to trigger timekeeping actions on the server.
 /// Direction: Client -> Server
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ::ts_rs::TS)]
+#[ts(export, export_to = "ws/")]
 enum TimekeepingCommand {
     /// Add a start or finish capture; an omitted time samples the server clock.
     AddTimestamp {
         /// The time of the timestamp to add; if omitted, the server clock is used.
+        #[ts(optional = nullable)]
         time: Option<DateTime<Utc>>,
         /// The split (start or finish) for the timestamp to add
         split: Split,
@@ -79,11 +81,13 @@ enum TimekeepingCommand {
         /// The new heat, or the expected saved heat when bib is provided.
         heat_nr: i16,
         /// When present, assign this bib to the already-saved finish heat without changing the heat.
+        #[ts(optional = nullable)]
         bib: Option<i16>,
     },
     /// Read a fresh 50-row database page using an exclusive timestamp cursor.
     GetTimestripPage {
         /// The timestamp before which to read the page; if None, reads from the latest timestamp
+        #[ts(optional = nullable)]
         before: Option<DateTime<Utc>>,
         request_id: u32,
     },
@@ -97,7 +101,8 @@ enum TimekeepingCommand {
 /// Direction: Server -> Client
 #[derive(ActixMessage)]
 #[rtype(result = "()")]
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ::ts_rs::TS)]
+#[ts(export, export_to = "ws/", rename = "TimekeepingServerEvent")]
 enum ServerEvent {
     /// Reports the server's connection to Aquarius independently of the WebSocket and heat list
     AquariusConnectionStatus {
@@ -578,6 +583,31 @@ mod tests {
     use ::std::thread;
     use ::std::time::Duration;
     use ::std::time::Instant;
+    use ::ts_rs::Config;
+    use ::ts_rs::TS;
+
+    #[test]
+    fn export_bindings_contract_matches_commands_and_flattened_pages() {
+        let config = Config::default();
+        let commands = TimekeepingCommand::decl(&config);
+        assert!(commands.contains("time?: string | null"));
+        assert!(commands.contains("bib?: number | null"));
+        assert!(commands.contains("\"GetHeatsReadyToStart\""));
+        assert!(commands.contains("\"GetHeatsStarted\""));
+        for command in ["GetHeatsReadyToStart", "GetHeatsStarted"] {
+            assert!(serde_json::from_value::<TimekeepingCommand>(json!(command)).is_ok());
+            // Legacy frontend commands remain accepted; only the sender changes.
+            assert!(serde_json::from_value::<TimekeepingCommand>(json!({ (command): null })).is_ok());
+        }
+
+        let events = ServerEvent::decl(&config);
+        assert!(events.contains("\"TimeStripPage\":"), "{events}");
+        assert!(events.contains("request_id: number"));
+        assert!(events.contains("time_stamps: Array<Timestamp>"));
+        assert!(events.contains("next_before: string | null"));
+        assert!(!events.contains("page: TimeStripPage"));
+        assert!(events.contains("Array<AquariusHeat>"));
+    }
 
     const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 

@@ -1,0 +1,6 @@
+[env]
+# Ordinary cargo tests must not overwrite committed, Prettier-formatted contracts.
+# The frontend generation script overrides this with a fresh temporary directory.
+TS_RS_EXPORT_DIR = { value = "target/typescript", relative = true }
+# serde_json emits JSON numbers, not JavaScript bigint values.
+TS_RS_LARGE_INT = "number"

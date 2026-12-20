@@ -25,7 +25,8 @@ pub(super) const CITY: &str = "Club_City";
 const LATITUDE: &str = "Club_HRV_Latitude";
 const LONGITUDE: &str = "Club_HRV_Longitude";
 
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct Club {
     /// The internal ID of the club.
@@ -33,18 +34,22 @@ pub struct Club {
 
     /// This is the ID used by the external system to identify the club.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     extern_id: Option<i32>,
 
     /// The short name of the club.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     short_name: Option<String>,
 
     /// The long name of the club.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     long_name: Option<String>,
 
     /// A very short abbreviation of the club.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     abbreviation: Option<String>,
 
     /// The location of the club.
@@ -52,26 +57,33 @@ pub struct Club {
 
     /// The number of times this club has been a participant.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     participations_count: Option<i32>,
 
     /// The number of athletes in this club that are participating.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     athletes_count: Option<i32>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     athletes_female_count: Option<i32>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     athletes_male_count: Option<i32>,
 
     /// An optional URL showing the flag of the club.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     flag_url: Option<String>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(as = "Option<String>", optional)]
     latitude: Option<Decimal>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(as = "Option<String>", optional)]
     longitude: Option<Decimal>,
 }
 

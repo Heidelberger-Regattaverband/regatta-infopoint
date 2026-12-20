@@ -14,7 +14,8 @@ const FIRST_NAME: &str = "Referee_FirstName";
 const LAST_NAME: &str = "Referee_LastName";
 const CITY: &str = "Referee_City";
 
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct Referee {
     id: i32,

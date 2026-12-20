@@ -26,7 +26,8 @@ const BOAT_NUMBER: &str = "Entry_BoatNumber";
 const GROUP_VALUE: &str = "Entry_GroupValue";
 pub(crate) const CANCELLED: &str = "Entry_CancelValue";
 
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     /** The unique identifier of this entry. */
@@ -34,6 +35,7 @@ pub struct Entry {
 
     /** The race for which the entry was made. */
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     #[schema(no_recursion)]
     race: Option<Race>,
 
@@ -42,24 +44,29 @@ pub struct Entry {
 
     /** The crew of the registered boat. */
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub crew: Option<Vec<Crew>>,
 
     /** The start number of the boat. May be None if bib number draw has not yet taken place. */
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub bib: Option<i16>,
 
     /** An optional boat number, if several boats from the same club are registered. */
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     boat_number: Option<i16>,
 
     /** An optional comment to the entry with additional information. */
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     comment: Option<String>,
 
     /// A short label of the entry. Could be a club name or the name of a racing community.
     short_label: String,
 
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     group_value: Option<i16>,
 
     /** Indicates whether or not the entry has been canceled. */
@@ -67,6 +74,7 @@ pub struct Entry {
 
     /// The heats of the entry.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     #[schema(no_recursion)]
     heats: Option<Vec<Heat>>,
 }

@@ -15,7 +15,8 @@ use ::sysinfo::System;
 use ::utoipa::ToSchema;
 
 /// The monitoring struct contains the database state, system information and metrics.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "monitoring/")]
 pub(crate) struct Monitoring {
     /// The database state.
     db: Db,
@@ -130,7 +131,8 @@ fn get_cpu_and_memory() -> (Vec<Cpu>, Memory) {
 }
 
 /// The sysinfo struct contains the cpus and memory information.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, ::ts_rs::TS)]
+#[ts(export_to = "monitoring/")]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SysInfo {
     /// The CPUs information.
@@ -140,11 +142,13 @@ pub(crate) struct SysInfo {
     /// The disks information.
     disks: Vec<Disk>,
     /// The system uptime
+    #[ts(type = "{ secs: number; nanos: number }")]
     uptime: Duration,
 }
 
 /// The cpu struct contains the usage, name and frequency of the CPU.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, ::ts_rs::TS)]
+#[ts(export_to = "monitoring/")]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Cpu {
     /// The usage of the CPU.
@@ -160,7 +164,8 @@ pub(crate) struct Cpu {
 }
 
 /// The memory struct contains the total, used, free and available memory of the system.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, ::ts_rs::TS)]
+#[ts(export_to = "monitoring/")]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Memory {
     /// The total memory of the system.
@@ -191,7 +196,8 @@ impl From<&sysinfo::Cpu> for Cpu {
 }
 
 /// The disk struct contains the name, mount point and file system of the disk.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, ::ts_rs::TS)]
+#[ts(export_to = "monitoring/")]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Disk {
     /// The name of the disk.
@@ -232,7 +238,8 @@ impl From<&sysinfo::Disk> for Disk {
 }
 
 /// The Db struct contains the connections of the database.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, ::ts_rs::TS)]
+#[ts(export_to = "monitoring/")]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Db {
     /// The connections of the database.
@@ -244,7 +251,8 @@ pub(crate) struct Db {
 }
 
 /// An active user session with its pool reference count.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, ::ts_rs::TS)]
+#[ts(export_to = "monitoring/")]
 #[serde(rename_all = "camelCase")]
 struct UserSession {
     /// The username.
@@ -253,7 +261,8 @@ struct UserSession {
     sessions: u64,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, ::ts_rs::TS)]
+#[ts(export_to = "monitoring/")]
 #[serde(rename_all = "camelCase")]
 struct Caches {
     pub accesses: u64,
@@ -276,7 +285,8 @@ impl From<&CacheStats> for Caches {
 }
 
 /// The connections struct contains the current, idle and created connections.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, ::ts_rs::TS)]
+#[ts(export_to = "monitoring/")]
 #[serde(rename_all = "camelCase")]
 struct Connections {
     /// The total number of connections.
@@ -296,11 +306,35 @@ struct Connections {
 }
 
 /// The AppInfo struct contains the current and peak memory usage.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, ::ts_rs::TS)]
+#[ts(export_to = "monitoring/")]
 #[serde(rename_all = "camelCase")]
 struct AppInfo {
     /// The current memory usage.
     mem_current: usize,
     /// The peak memory usage.
     mem_max: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Memory;
+    use super::SysInfo;
+    use ::std::time::Duration;
+    use ::ts_rs::Config;
+    use ::ts_rs::TS;
+
+    #[test]
+    fn export_bindings_contract_matches_json_numbers_and_duration() {
+        let config = Config::from_env();
+        let memory = Memory::decl(&config);
+        assert!(memory.contains("total: number"));
+        assert!(!memory.contains("bigint"));
+        let system = SysInfo::decl(&config);
+        assert!(system.contains("uptime: { secs: number; nanos: number }"));
+        assert_eq!(
+            ::serde_json::to_value(Duration::new(123, 456)).unwrap(),
+            ::serde_json::json!({ "secs": 123, "nanos": 456 })
+        );
+    }
 }

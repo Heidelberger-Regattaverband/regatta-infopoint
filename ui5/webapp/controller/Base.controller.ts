@@ -15,7 +15,8 @@ import JSONModel from "sap/ui/model/json/JSONModel";
 import { Model$RequestFailedEventParameters } from "sap/ui/model/Model";
 import { ModelNames, type ComponentModelName } from "../model/ModelNames";
 import { Routes, type RouteName } from "../model/Routes";
-import type { Filters, Regatta } from "../model/Types";
+import type { Filters } from "../model/generated/rest/Filters";
+import type { Regatta } from "../model/generated/rest/Regatta";
 
 /**
  * Shared model access, translations, navigation, and asynchronous error reporting for view controllers.

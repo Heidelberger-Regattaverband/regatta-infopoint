@@ -26,14 +26,16 @@ use ::serde::Serialize;
 use ::tiberius::Query;
 use ::tiberius::Row;
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, ::ts_rs::TS)]
+#[ts(export_to = "rest/")]
 struct RacesStatistics {
     all: i32,
     driven: i32,
     cancelled: i32,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, ::ts_rs::TS)]
+#[ts(export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 struct HeatsStatistics {
     all: i32,
@@ -45,7 +47,8 @@ struct HeatsStatistics {
     official: i32,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, ::ts_rs::TS)]
+#[ts(export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 struct EntriesStatistics {
     all: i32,
@@ -59,7 +62,8 @@ struct EntriesStatistics {
     seats_cox: i32,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct Statistics {
     races: RacesStatistics,
@@ -69,7 +73,8 @@ pub struct Statistics {
     medals: MedalsStatistics,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, ::ts_rs::TS)]
+#[ts(export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct MedalsStatistics {
     rowers: i32,
@@ -119,13 +124,16 @@ impl From<&Row> for Statistics {
     }
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, ::ts_rs::TS)]
+#[ts(export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 struct Athletes {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     oldest_woman: Option<Athlete>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     oldest_man: Option<Athlete>,
 }
 

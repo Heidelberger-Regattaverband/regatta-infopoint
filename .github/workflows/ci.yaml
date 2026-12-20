@@ -14,7 +14,7 @@ jobs:
   ui5_checks:
     name: Check UI5 frontend
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
     defaults:
@@ -36,6 +36,15 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Setup Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+
+      - name: Restore build & cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Verify generated Rust contracts
+        run: npm run check:types
+
       - name: Check frontend formatting
         run: npm run format:check
 
@@ -47,6 +56,9 @@ jobs:
 
       - name: Test async callbacks
         run: npm run test:async
+
+      - name: Test contract synchronization
+        run: npm run test:types
 
   build_and_test:
     name: Build and test rust project

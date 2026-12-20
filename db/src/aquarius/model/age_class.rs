@@ -15,7 +15,8 @@ pub(super) const AC_MIN_AGE: &str = "AgeClass_MinAge";
 pub(super) const AC_MAX_AGE: &str = "AgeClass_MaxAge";
 
 /// An age class defines the age range of athletes.
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct AgeClass {
     /// The internal ID of the age class.
@@ -38,10 +39,12 @@ pub struct AgeClass {
 
     /// The minimum age in this class
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     min_age: Option<u8>,
 
     /// The maximum age in this class
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     max_age: Option<u8>,
 }
 

@@ -40,6 +40,7 @@ strum_macros = { version = "0.28" }
 # serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0" }
+ts-rs = { version = "12.0", features = ["chrono-impl"] }
 
 # logging
 tracing = { version = "0.1" }

@@ -20,7 +20,8 @@ const HEAT_NR: &str = "heatNr";
 const BIB: &str = "bib";
 
 /// A time stamp of an event, such as a start or finish time stamp in a race.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "timekeeping/")]
 pub struct Timestamp {
     /// The time of the event.
     pub time: DateTime<Utc>,
@@ -253,7 +254,8 @@ const SPLIT_START: u8 = 0;
 const SPLIT_FINISH: u8 = 64;
 
 /// The type of a time stamp.
-#[derive(Debug, Clone, PartialEq, Eq, Display, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Display, Deserialize, Serialize, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "timekeeping/")]
 pub enum Split {
     /// A start time stamp.
     #[strum(to_string = "Start")]

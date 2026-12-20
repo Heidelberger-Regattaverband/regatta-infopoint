@@ -23,7 +23,8 @@ const VISIBLE: &str = "visible";
 const MODIFIED_AT: &str = "modifiedAt";
 
 /// Represents a notification with a priority level and text content.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct Notification {
     /// The unique identifier of the notification.
@@ -31,6 +32,7 @@ pub struct Notification {
 
     /// The priority level of the notification. Higher values indicate more severe notifications.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     priority: Option<u8>,
 
     /// The title of the notification.
@@ -38,6 +40,7 @@ pub struct Notification {
 
     /// The text of the notification.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     text: Option<String>,
 
     /// Whether the notification is visible.
@@ -51,20 +54,24 @@ pub struct Notification {
 }
 
 /// Request structure for creating a new notification.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct CreateNotificationRequest {
     /// The priority level of the notification. Higher values indicate more severe notifications.
+    #[ts(optional = nullable)]
     pub priority: Option<u8>,
 
     /// The title of the notification.
     pub title: String,
 
     /// The text of the notification.
+    #[ts(optional = nullable)]
     pub text: Option<String>,
 
     /// Whether the notification is visible. Defaults to true if not provided.
     #[serde(default = "default_visible")]
+    #[ts(as = "Option<bool>", optional)]
     pub visible: bool,
 }
 
@@ -84,27 +91,32 @@ pub enum UpdateField<T> {
 
 /// Partial update: omitted fields are unchanged. Explicit null clears priority
 /// and text, but is rejected for the non-nullable title and visible fields.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateNotificationRequest {
     /// Omit to keep the priority, use null to clear it, or supply a new value.
     #[serde(default)]
     #[schema(value_type = Option<u8>)]
+    #[ts(as = "Option<u8>", optional = nullable)]
     pub priority: UpdateField<Option<u8>>,
 
     /// Omit to keep the title. A supplied title must be non-null and non-empty.
     #[serde(default)]
     #[schema(value_type = String, nullable = false)]
+    #[ts(as = "Option<String>", optional)]
     pub title: UpdateField<String>,
 
     /// Omit to keep the text, use null to clear it, or supply a new value.
     #[serde(default)]
     #[schema(value_type = Option<String>)]
+    #[ts(as = "Option<String>", optional = nullable)]
     pub text: UpdateField<Option<String>>,
 
     /// Omit to keep visibility. A supplied value must be a non-null boolean.
     #[serde(default)]
     #[schema(value_type = bool, nullable = false)]
+    #[ts(as = "Option<bool>", optional)]
     pub visible: UpdateField<bool>,
 }
 

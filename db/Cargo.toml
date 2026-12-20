@@ -12,6 +12,7 @@ futures.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 serde.workspace = true
+ts-rs.workspace = true
 tracing.workspace = true
 scraper.workspace = true
 thiserror.workspace = true

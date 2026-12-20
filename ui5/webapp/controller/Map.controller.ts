@@ -22,7 +22,7 @@ import { HTML$AfterRenderingEvent } from "sap/ui/core/HTML";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { Routes } from "../model/Routes";
-import type { MapClub } from "../model/Types";
+import type { Club } from "../model/generated/rest/Club";
 import BaseController from "./Base.controller";
 
 /**
@@ -284,7 +284,7 @@ export default class MapController extends BaseController {
     const marks: Marker[] = [];
     this.clubMarkers.clear();
     const data: unknown = this.participatingClubsModel.getData();
-    const clubs = Array.isArray(data) ? (data as (MapClub | null)[]) : [];
+    const clubs = Array.isArray(data) ? (data as (Club | null)[]) : [];
     clubs.forEach((club) => {
       const latitude = this.parseCoordinate(club?.latitude);
       const longitude = this.parseCoordinate(club?.longitude);
@@ -336,7 +336,7 @@ export default class MapController extends BaseController {
    * @param club - Club ID, long name, and city used to build the text-only linked popup.
    * @returns An anchor element linking to club details, with name and city separated by a line break.
    */
-  private buildClubPopup(club: { id: number | string; longName?: string; city?: string }): HTMLElement {
+  private buildClubPopup(club: Pick<Club, "id" | "longName" | "city">): HTMLElement {
     const link = document.createElement("a");
     // The id is interpolated as a string but only into a hash-route, so it
     // cannot break out of the `href` attribute; still, force a numeric/string

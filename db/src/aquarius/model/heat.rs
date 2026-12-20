@@ -33,7 +33,8 @@ pub(super) const HEAT_DATE_TIME: &str = "Comp_DateTime";
 pub(super) const HEAT_ROUND: &str = "Comp_Round";
 const CE_ENTRY_ID_FK: &str = "CE_Entry_ID_FK";
 
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct Heat {
     /// The unique identifier of this heat.
@@ -44,6 +45,7 @@ pub struct Heat {
 
     /// The race the heat belongs to.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     #[schema(no_recursion)]
     race: Option<Race>,
 
@@ -52,6 +54,7 @@ pub struct Heat {
 
     /// An optional division label, e.g. "1" or "2"
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     label: Option<String>,
 
     group_value: i16,
@@ -65,14 +68,17 @@ pub struct Heat {
 
     /// The umpires of this heat.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<Referee>>", optional)]
     referees: Vec<Referee>,
 
     /// The date and time of the heat.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     date_time: Option<DateTime<Utc>>,
 
     /// The entries assigned to this heat.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub(crate) entries: Option<Vec<HeatEntry>>,
 
     /// The round of this heat: 64 - final, 4 - Vorlauf

@@ -11,18 +11,21 @@ use ::utoipa::ToSchema;
 
 /// The credentials struct contains the username and the password of the user.
 /// The credentials are used to authenticate the user.
-#[derive(Clone, Hash, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Clone, Hash, PartialEq, Eq, Deserialize, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 pub struct Credentials {
     /// The username of the user.
     pub username: String,
     /// The password of the user.
     #[schema(value_type = String, format = "Password")]
+    #[ts(as = "String")]
     pub password: SecretString<String>,
 }
 
 /// The scope enum contains the possible scopes of the user.
 /// The scope is used to determine the permissions of the user.
-#[derive(Serialize, Default, ToSchema)]
+#[derive(Serialize, Default, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Scope {
     /// The user is a guest.
@@ -45,7 +48,8 @@ impl Scope {
 }
 
 /// The user struct contains the username and the scope of the user.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct User {
     /// The username of the user.

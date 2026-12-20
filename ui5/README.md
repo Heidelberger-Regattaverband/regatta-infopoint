@@ -10,6 +10,65 @@ Use a Node.js version supported by the package engines (the repository currently
 uses Node.js 24). The installed typescript-eslint supports the project's
 TypeScript 6 version.
 
+## Rust communication contracts
+
+REST payloads and both WebSocket protocols are generated with `ts-rs` into
+`webapp/model/generated/`. These files are committed; do not edit them manually.
+Add `::ts_rs::TS` to Rust payload types and `#[ts(export, export_to = "rest/")]`
+(or `ws/`, `timekeeping/`, `aquarius/`, `monitoring/`) to export roots. Referenced
+types also need `TS` and an `export_to` directory, but need not have `export`.
+
+```bash
+npm run generate:types # regenerate and format contracts; requires the pinned Rust toolchain
+npm run check:types    # generate into a temporary directory and compare without modifying sources
+```
+
+Both build commands regenerate contracts before type checking. Docker uses the
+same build command. CI verifies missing, modified, and obsolete contracts before
+checking the frontend. Generation runs only `export_bindings` tests in `db`,
+`aquarius`, and `infoportal`; it does not start the server or require database
+credentials. Ordinary Cargo export tests write raw bindings under `target/typescript`,
+not into frontend sources. Plain `cargo build` does not export types. Standalone frontend
+checks use the committed contracts and do not require Rust.
+
+Import communication types directly from `model/generated/` with `import type`,
+using their generated names (`Race`, `Heat`, `Athlete`, etc.), not separate row
+aliases. `model/Types.ts` contains only UI models, navigation state, and numeric
+display constants. Formatters derive narrow input types locally with `Pick` /
+`Partial` when they support incomplete label data; these are not backend payload
+types. Dialog priorities can be strings locally, but notification requests are
+checked against the generated types after converting priorities to numbers.
+
+Model the actual JSON representation: `Option<T>` is nullable unless Serde omits
+it, in which case use `#[ts(optional)]`. Request options that permit omission and
+null use `#[ts(optional = nullable)]`. Empty omitted vectors need an optional
+type override. Decimal coordinates and chrono dates/timestamps are strings;
+monitoring durations are `{ secs, nanos }`. Large integers map to `number` to
+match `JSON.parse`, with JavaScript's usual safe-integer limit. Generated types
+are compile-time contracts, not runtime JSON validators or endpoint clients.
+
+Timekeeping unit commands use JSON strings (`"GetHeatsStarted"` and
+`"GetHeatsReadyToStart"`), matching Rust's canonical enum representation. Existing
+object/null commands remain accepted by the backend; other wire formats are unchanged.
+
+## Watch builds
+
+`npm run watch` uses the standard `onchange` CLI, with no custom watch runner:
+
+```bash
+onchange --initial --jobs 1 --exclude "webapp/model/generated/**" "webapp/**/*" -- npm run build
+```
+
+It builds once at startup and excludes generated contracts, including newly
+created files, so generation cannot retrigger its own build. `--jobs 1` queues
+source-change builds sequentially. It does not kill an active build or coalesce
+queued source changes; each queued command finishes before the next starts.
+Build failures do not prevent queued or later source changes from rebuilding.
+
+This serialization applies within one watcher; do not run a separate build
+against the same `dist/` while watch mode is active. `npm run test:types` includes
+isolated watcher/queue regressions and never builds application assets.
+
 ## Which tool does what?
 
 | Tool                       | Purpose                                                                |
@@ -55,20 +114,24 @@ run type checking first and stop before building if it fails.
 
 ## Everyday commands
 
-| Command                | Behavior                                                        |
-| ---------------------- | --------------------------------------------------------------- |
-| `npm run ts-typecheck` | Check types without emitting application assets                 |
-| `npm run build`        | Type check, then build assets into `dist/`                      |
-| `npm run build:opt`    | Type check, then run the self-contained optimized build         |
-| `npm run lint`         | Run both UI5 Linter and ESLint                                  |
-| `npm run lint:ui5`     | Run only UI5 Linter                                             |
-| `npm run lint:ts`      | Run only ESLint; warnings do not fail the command               |
-| `npm run lint:strict`  | Run both linters and fail on ESLint warnings too                |
-| `npm run format:check` | Check formatting without changing files                         |
-| `npm run check`        | Run type checking, both linters, then formatting checks         |
-| `npm run lint:fix`     | Apply available ESLint fixes to source code; review the diff    |
-| `npm run test:async`   | Run isolated async-callback regression tests                    |
-| `npm run format`       | Format all selected source/configuration files; review the diff |
+| Command                  | Behavior                                                          |
+| ------------------------ | ----------------------------------------------------------------- |
+| `npm run ts-typecheck`   | Check types without emitting application assets                   |
+| `npm run generate:types` | Regenerate and format Rust communication contracts                |
+| `npm run check:types`    | Verify committed contracts without modifying source files         |
+| `npm run build`          | Generate contracts, type check, then build assets into `dist/`    |
+| `npm run build:opt`      | Generate contracts, type check, then build optimized assets       |
+| `npm run lint`           | Run both UI5 Linter and ESLint                                    |
+| `npm run lint:ui5`       | Run only UI5 Linter                                               |
+| `npm run lint:ts`        | Run only ESLint; warnings do not fail the command                 |
+| `npm run lint:strict`    | Run both linters and fail on ESLint warnings too                  |
+| `npm run format:check`   | Check formatting without changing files                           |
+| `npm run check`          | Run type checking, both linters, then formatting checks           |
+| `npm run lint:fix`       | Apply available ESLint fixes to source code; review the diff      |
+| `npm run test:async`     | Run isolated async-callback regression tests                      |
+| `npm run test:types`     | Test contract verification and synchronization in scratch folders |
+| `npm run watch`          | Use onchange to exclude generated types and serialize builds      |
+| `npm run format`         | Format all selected source/configuration files; review the diff   |
 
 The setup does not bulk-format existing application sources. Initial formatting
 checks may flag existing files. Run `npm run format` when ready to adopt the
@@ -114,13 +177,13 @@ npx --no-install prettier --write webapp/controller/ClubsTable.controller.ts
 Do not append a filename to `npm run format` expecting a single-file operation:
 that script already includes the entire source/configuration selection.
 
-To match CI locally, run `npm run format:check`, `npm run lint:strict`,
-`npm run ts-typecheck`, and `npm run test:async`. These checks do not build or
+To match CI locally, run `npm run check:types`, `npm run format:check`, `npm run lint:strict`,
+`npm run ts-typecheck`, `npm run test:async`, and `npm run test:types`. These checks do not build or
 regenerate `dist/`.
 
 The repository's `.github/workflows/ci.yaml` runs a separate **Check UI5 frontend**
 job on pushes and pull requests targeting `main`, and on manual workflow runs.
-It uses Node.js 24 and cached npm dependencies, then runs formatting checks,
+It uses Node.js 24, Rust, and cached dependencies, then verifies generated contracts and runs formatting checks,
 strict linting, TypeScript checking, and `test:async`. It does not require database
 credentials or Tailscale and runs independently of the existing Rust job. All
 checks are read-only; CI never applies formatting fixes or rebuilds `dist/`.

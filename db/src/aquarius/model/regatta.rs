@@ -18,7 +18,8 @@ const START_DATE: &str = "Event_StartDate";
 const END_DATE: &str = "Event_EndDate";
 const URL: &str = "Event_Url";
 
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct Regatta {
     /// The internal ID of the regatta.

@@ -11,7 +11,8 @@ import ListBinding from "sap/ui/model/ListBinding";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData, type EntryRow, type IdRouteArguments } from "../model/Types";
+import type { NavigationData, IdRouteArguments } from "../model/Types";
+import type { Entry } from "../model/generated/rest/Entry";
 import BaseController from "./Base.controller";
 
 /**
@@ -69,7 +70,7 @@ export default class ClubDetailsController extends BaseController {
     const entry = oEvent
       .getParameter("listItem")
       ?.getBindingContext(ClubDetailsController.ENTRIES_MODEL)
-      ?.getObject() as EntryRow | undefined;
+      ?.getObject() as Entry | undefined;
     if (!entry?.race) {
       return;
     }

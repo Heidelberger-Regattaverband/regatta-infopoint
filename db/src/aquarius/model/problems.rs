@@ -10,7 +10,8 @@ use ::utoipa::ToSchema;
 const LANES: usize = 4;
 
 /// A race that has club conflicts in its hypothetical heat assignments.
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct ClubConflictRace {
     /// The race identifier.
@@ -30,7 +31,8 @@ pub struct ClubConflictRace {
 }
 
 /// A hypothetical heat that contains multiple boats from the same club.
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictHeat {
     /// The heat number (1-based).
@@ -41,7 +43,8 @@ pub struct ConflictHeat {
 }
 
 /// Boats from the same club that ended up in the same heat.
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct ClubConflict {
     /// The club identifier.

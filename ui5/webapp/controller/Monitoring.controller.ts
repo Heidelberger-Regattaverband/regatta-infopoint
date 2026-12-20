@@ -7,7 +7,9 @@ import type Context from "sap/ui/model/Context";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import BaseController from "./Base.controller";
 import { Routes } from "../model/Routes";
-import type { MetricRow, MonitoringData, MonitoringServerEvent, TableGroup } from "../model/Types";
+import type { MetricRow, TableGroup } from "../model/Types";
+import type { Monitoring } from "../model/generated/monitoring/Monitoring";
+import type { MonitoringEvent } from "../model/generated/ws/MonitoringEvent";
 
 /**
  * Live monitoring dashboard mapping WebSocket snapshots to localized, grouped metric rows.
@@ -72,7 +74,7 @@ export default class MonitoringController extends BaseController {
    * @param monitoring - Monitoring snapshot with optional `db`, `app`, and `sys` categories.
    * An empty object clears the displayed rows.
    */
-  private updateModel(monitoring: MonitoringData) {
+  private updateModel(monitoring: Partial<Monitoring>) {
     const all: MetricRow[] = [];
 
     if (monitoring?.db?.connections) {
@@ -296,7 +298,7 @@ export default class MonitoringController extends BaseController {
     };
     socket.onmessage = (event: MessageEvent<string>) => {
       if (this.socket === socket) {
-        const monitoring = JSON.parse(event.data) as MonitoringServerEvent;
+        const monitoring = JSON.parse(event.data) as MonitoringEvent;
         if (monitoring.Update) {
           this.updateModel(monitoring.Update.monitoring);
         } else console.warn("Unknown Monitoring WebSocket Message", monitoring);

@@ -4,7 +4,8 @@ import Table from "sap/m/Table";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { Routes } from "../model/Routes";
-import type { ClubConflictRace, ClubConflictRow } from "../model/Types";
+import type { ClubConflictRow } from "../model/Types";
+import type { ClubConflictRace } from "../model/generated/rest/ClubConflictRace";
 import BaseController from "./Base.controller";
 
 /**

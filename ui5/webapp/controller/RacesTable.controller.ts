@@ -11,7 +11,8 @@ import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
-import { NavigationData, type RaceRow } from "../model/Types";
+import type { NavigationData } from "../model/Types";
+import type { Race } from "../model/generated/rest/Race";
 import BaseTableController from "./BaseTable.controller";
 import { insertFilterCategory } from "./FilterCategory";
 
@@ -20,7 +21,7 @@ import { insertFilterCategory } from "./FilterCategory";
  *
  * @namespace de.regatta_hd.infoportal.controller
  */
-export default class RacesTableController extends BaseTableController<RaceRow> {
+export default class RacesTableController extends BaseTableController<Race> {
   private static readonly FILTER_DIALOG: string = "de.regatta_hd.infoportal.view.RacesFilterDialog";
   private static readonly SORT_DIALOG: string = "de.regatta_hd.infoportal.view.RacesSortDialog";
   private static readonly RACES_MODEL: string = "races";
@@ -54,7 +55,7 @@ export default class RacesTableController extends BaseTableController<RaceRow> {
    */
   onItemPress(event: ListBase$SelectionChangeEvent): void {
     const selectedItem = event.getParameters().listItem;
-    const race = selectedItem?.getBindingContext(RacesTableController.RACES_MODEL)?.getObject() as RaceRow | undefined;
+    const race = selectedItem?.getBindingContext(RacesTableController.RACES_MODEL)?.getObject() as Race | undefined;
     if (!selectedItem || !race) {
       return;
     }
@@ -165,7 +166,7 @@ export default class RacesTableController extends BaseTableController<RaceRow> {
    *
    * @param item - Selected race data to place in the component's shared race model.
    */
-  protected onItemChanged(item: RaceRow): void {
+  protected onItemChanged(item: Race): void {
     super.getComponentJSONModel(ModelNames.Race).setData(item);
     super.getEventBus()?.publish(EventBusChannels.Race, EventBusEvents.ItemChanged, {});
   }

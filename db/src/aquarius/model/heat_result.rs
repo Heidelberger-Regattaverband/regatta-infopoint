@@ -11,7 +11,8 @@ const DELTA: &str = "Result_Delta";
 const DISPLAY_VALUE: &str = "Result_DisplayValue";
 const NET_TIME: &str = "Result_NetTime";
 
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct HeatResult {
     /// The rank which can be used for sorting, e.g. DNS or DNF is rank 99
@@ -25,6 +26,7 @@ pub struct HeatResult {
     pub net_time: i32,
 
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub delta: Option<String>,
 
     /// The points given for the result

@@ -24,7 +24,8 @@ use ::serde::Serialize;
 use ::tiberius::Query;
 use ::tiberius::Row;
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct Score {
     rank: Option<i16>,

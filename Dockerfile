@@ -34,7 +34,7 @@ RUN git config --system safe.directory '*' && cargo fetch && cargo build --relea
 WORKDIR /code/ui5
 
 # build UI5 application
-RUN npm ci && npx ui5 build --clean-dest
+RUN npm ci && npm run build
 
 ###############
 ## run stage ##
