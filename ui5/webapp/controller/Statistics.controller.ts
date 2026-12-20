@@ -75,7 +75,7 @@ export default class StatisticsController extends BaseController {
     const regatta = await super.getActiveRegatta();
     // load statistic data from backend
     const succeeded = await super.updateJSONModel(this.dataLoader, `/api/regattas/${regatta.id}/statistics`);
-    const statistics = succeeded ? (this.dataLoader.getData() as Statistics) : {};
+    const statistics: Partial<Statistics> = succeeded ? (this.dataLoader.getData() as Statistics) : {};
 
     const all: MetricRow[] = [];
 

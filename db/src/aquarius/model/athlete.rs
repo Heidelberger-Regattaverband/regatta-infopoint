@@ -25,7 +25,8 @@ const DOB: &str = "Athlet_DOB";
 const ENTRIES_COUNT: &str = "Athlet_Entries_Count";
 
 /// An athlete is a person who participates in a regatta.
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct Athlete {
     /// The internal ID of the athlete.
@@ -48,6 +49,7 @@ pub struct Athlete {
 
     /// The number of non-cancelled entries the athlete has in the requested regatta.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     entries_count: Option<i32>,
 }
 

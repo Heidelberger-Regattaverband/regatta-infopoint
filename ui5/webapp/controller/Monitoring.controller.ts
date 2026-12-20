@@ -72,7 +72,7 @@ export default class MonitoringController extends BaseController {
    * @param monitoring - Monitoring snapshot with optional `db`, `app`, and `sys` categories.
    * An empty object clears the displayed rows.
    */
-  private updateModel(monitoring: MonitoringData) {
+  private updateModel(monitoring: Partial<MonitoringData>) {
     const all: MetricRow[] = [];
 
     if (monitoring?.db?.connections) {

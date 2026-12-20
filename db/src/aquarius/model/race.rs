@@ -39,7 +39,8 @@ const HEATS_COUNT: &str = "Heats_Count";
 const RACE_STATE: &str = "Race_State";
 const RACE_DATE_TIME: &str = "Race_DateTime";
 
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct Race {
     /// The unique identifier of the race.
@@ -77,10 +78,12 @@ pub struct Race {
 
     /// The age class of this race.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     age_class: Option<AgeClass>,
 
     /// The boat class of this race.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     boat_class: Option<BoatClass>,
 
     /// The group mode of this race. Known values: 2 = Masters / Age Classes
@@ -88,14 +91,17 @@ pub struct Race {
 
     /// The date and time of the first heat of this race.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     date_time: Option<DateTime<Utc>>,
 
     /// All entries for this race.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub entries: Option<Vec<Entry>>,
 
     /// All heats for this race.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub heats: Option<Vec<Heat>>,
 
     /// The number of heats for this race.

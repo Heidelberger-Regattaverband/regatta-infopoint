@@ -1,7 +1,7 @@
 import Log from "sap/base/Log";
 import ResourceBundle from "sap/base/i18n/ResourceBundle";
 import { IndicationColor } from "sap/ui/core/library";
-import { Race, Heat, Entry, HeatEntry, Athlete, Crew, RaceState, HeatState, RoundCode, GroupValue } from "./Types";
+import { Race, Heat, Entry, HeatEntry, Athlete, Crew, RaceState, HeatState, GroupValue } from "./Types";
 import { Priority } from "sap/m/library";
 
 /**
@@ -525,7 +525,7 @@ export default class Formatter {
    * Formatter.roundLabel(undefined); // undefined
    * ```
    */
-  static roundLabel(roundCode?: RoundCode): string | undefined {
+  static roundLabel(roundCode?: Heat["roundCode"]): string | undefined {
     if (!roundCode) {
       return undefined;
     }

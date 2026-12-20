@@ -15,7 +15,8 @@ use ::serde::Serialize;
 use ::tiberius::Query;
 use ::tiberius::Row;
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct Schedule {
     /// The date and time when the schedule was generated
@@ -25,7 +26,8 @@ pub struct Schedule {
     entries: Vec<ScheduleEntry>,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleEntry {
     /// The race number
@@ -48,10 +50,12 @@ pub struct ScheduleEntry {
 
     /// The date and time when the finals start
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     final_start: Option<DateTime<Utc>>,
 
     /// The date and time when the forerun starts
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     forerun_start: Option<DateTime<Utc>>,
 }
 

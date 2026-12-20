@@ -3628,9 +3628,7 @@ test("heat choice loading requests seeded heats for Start and started heats for 
         getBinding: () => ({ resume: () => resumed++ })
       })
     });
-    assert.deepEqual(controller.socket.sent, [
-      split === "Start" ? { GetHeatsReadyToStart: null } : { GetHeatsStarted: null }
-    ]);
+    assert.deepEqual(controller.socket.sent, [split === "Start" ? "GetHeatsReadyToStart" : "GetHeatsStarted"]);
     assert.equal(resumed, 1);
     assert.equal(controller.models.get("timestrip").getData()[0].bib, 12);
   }
@@ -4674,7 +4672,7 @@ test("strict compiler checks are enabled and both frontend builds require type c
   }
   const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   for (const name of ["build", "build:opt"]) {
-    assert.ok(scripts[name].startsWith("npm run ts-typecheck && ui5 build"), name);
+    assert.ok(scripts[name].startsWith("npm run generate:types && npm run ts-typecheck && ui5 build"), name);
   }
   assert.match(scripts["build:opt"], /self-contained/);
 });
@@ -4939,10 +4937,7 @@ test("optional control and binding lookups keep their existing missing-value pat
       )
     );
   }
-  assert.deepEqual(
-    commands.map((command) => ({ ...command })),
-    [{ GetHeatsReadyToStart: null }, { GetHeatsStarted: null }]
-  );
+  assert.deepEqual(commands, ["GetHeatsReadyToStart", "GetHeatsStarted"]);
 });
 
 test("component model and channel signatures reject unsupported names and broad strings while view-local access stays unrestricted", () => {
@@ -4968,6 +4963,29 @@ test("component model and channel signatures reject unsupported names and broad 
     import { ModelNames, type ComponentModelName } from "./ModelNames";
     import { EventBusChannels, EventBusEvents, type EventBusChannel, type EventBusEventId } from "./EventBus";
     import type { NavigationData, RaceRow, Regatta, Filters, Notification, NotificationDraft, AthleteRow, ClubRow, EntryRow, IdRouteArguments, LoginCredentials, Statistics, MonitoringData, MonitoringServerEvent, MetricRow, ClubConflictRace, ClubConflictRow, MapClub } from "./Types";
+    import type { Heat } from "./generated/rest/Heat";
+    import type { Timestamp } from "./generated/timekeeping/Timestamp";
+    import type { TimekeepingCommand } from "./generated/ws/TimekeepingCommand";
+    import type { TimekeepingServerEvent } from "./generated/ws/TimekeepingServerEvent";
+    import type { UpdateNotificationRequest } from "./generated/rest/UpdateNotificationRequest";
+
+    const omittedCaptureTime: TimekeepingCommand = { AddTimestamp: { split: "Start" } };
+    const nullCaptureTime: TimekeepingCommand = { AddTimestamp: { split: "Finish", time: null } };
+    const unitCommand: TimekeepingCommand = "GetHeatsStarted";
+    // @ts-expect-error Rust's canonical unit variant is a string, not a null-valued object.
+    const legacyUnit: TimekeepingCommand = { GetHeatsStarted: null };
+    const nullableTimestamp: Timestamp = { time: "2026-05-23T08:00:00Z", split: "Start", heat_nr: null, bib: null, persisted: false };
+    // @ts-expect-error Nullable response properties are required, not omitted.
+    const missingBib: Timestamp = { time: "2026-05-23T08:00:00Z", split: "Start", heat_nr: null, persisted: false };
+    const heatWithoutOptionalFields: Heat = { id: 1, number: 1, roundCode: "F", groupValue: 0, state: 0, cancelled: false, round: 64 };
+    // @ts-expect-error Serde omits missing heat dates, rather than emitting null.
+    const nullHeatDate: Heat = { ...heatWithoutOptionalFields, dateTime: null };
+    const flattenedPage: TimekeepingServerEvent = { TimeStripPage: { request_id: 1, time_stamps: [nullableTimestamp], next_before: null } };
+    // @ts-expect-error serde(flatten) does not wrap the cursor/page fields in another page object.
+    const nestedPage: TimekeepingServerEvent = { TimeStripPage: { request_id: 1, page: { time_stamps: [], next_before: null } } };
+    const clearNotification: UpdateNotificationRequest = { text: null, priority: null };
+    // @ts-expect-error Notification title cannot be cleared with null.
+    const nullNotificationTitle: UpdateNotificationRequest = { title: null };
 
     const navigation: NavigationData = { isFirst: false, isLast: false, disabled: true };
     // @ts-expect-error An omitted back route is not an explicitly undefined route.
@@ -4985,16 +5003,18 @@ test("component model and channel signatures reject unsupported names and broad 
       uninitialized: string;
     }
 
-    const race: RaceRow = { id: 47, number: "115a", distance: 1500 };
+    const race: RaceRow = { id: 47, number: "115a", shortLabel: "M1x", longLabel: "Single", comment: "", distance: 1500, lightweight: false, state: 0, cancelled: false, entriesCount: 1, seeded: false, groupMode: 0, heatsCount: 1 };
     // @ts-expect-error Backend race numbers are strings, not numbers.
     const numericRace: RaceRow = { id: 47, number: 115 };
-    const regatta: Regatta = { id: 7, title: "Test", startDate: "2026-05-23" };
-    const filters: Filters = { boatClasses: [{ id: 1, caption: "Single", abbreviation: "1x" }], ageClasses: [{ id: 2, caption: "Senior", suffix: "A" }], distances: [1500], dates: ["2026-05-23"], lightweight: [false, true], rounds: [{ id: 4, code: "V" }], blocks: [{ begin: "2026-05-23T08:00:00Z", end: "2026-05-23T12:00:00Z", heats: 5 }] };
-    const notification: Notification = { id: 1, title: "Test", priority: 2, visible: true };
+    const regatta: Regatta = { id: 7, title: "Test", subTitle: "", venue: "Heidelberg", startDate: "2026-05-23", endDate: "2026-05-24", url: "" };
+    const filters: Filters = { boatClasses: [], ageClasses: [], distances: [1500], dates: ["2026-05-23"], lightweight: [false, true], rounds: [{ id: 4, code: "V" }], blocks: [{ begin: "2026-05-23T08:00:00Z", end: "2026-05-23T12:00:00Z", heats: 5 }] };
+    const notification: Notification = { id: 1, title: "Test", priority: 2, visible: true, modifiedAt: "2026-05-23T08:00:00Z", eventId: 7 };
     const draft: NotificationDraft = { title: "Test", priority: "2", text: null, visible: true };
-    const athlete: AthleteRow = { id: 1, firstName: "Ada", lastName: "Example", year: 2000, club: { shortName: "Club" } };
-    const club: ClubRow = { id: 1, shortName: "Club" };
-    const entry: EntryRow = { race, heats: [{ id: 2 }] };
+    const club: ClubRow = { id: 1, shortName: "Club", city: "Heidelberg" };
+    const athlete: AthleteRow = { id: 1, firstName: "Ada", lastName: "Example", gender: "W", year: "2000", club };
+    // @ts-expect-error Birth years are serialized as text by Rust.
+    const numericYear: AthleteRow = { ...athlete, year: 2000 };
+    const entry: EntryRow = { id: 1, shortLabel: "Club", cancelled: false, club, race, heats: [{ id: 2, number: 1, roundCode: "F", groupValue: 0, state: 0, cancelled: false, round: 64 }] };
 
     function bundleContract(component: Component): void {
       const pending: ResourceBundle | undefined = component.getResourceBundle();
@@ -5009,10 +5029,10 @@ test("component model and channel signatures reject unsupported names and broad 
     const credentials: LoginCredentials = { username: "operator", password: "test" };
     // @ts-expect-error Login fields are text, not arbitrary model values.
     const numericCredentials: LoginCredentials = { username: 47, password: "test" };
-    const statistics: Statistics = { races: { all: 3, driven: 2, cancelled: 1 }, medals: { rowers: 4, coxes: 1 } };
+    const statistics: Statistics = { races: { all: 3, driven: 2, cancelled: 1 }, heats: { all: 3, cancelled: 0, scheduled: 3, seeded: 0, started: 0, finished: 0, official: 0 }, entries: { all: 3, cancelled: 0, registeringClubs: 1, athletes: 3, athletesMale: 1, athletesFemale: 2, clubs: 1, seats: 3, seatsCox: 0 }, athletes: null, medals: { rowers: 4, coxes: 1 } };
     // @ts-expect-error Statistics totals are numbers, not display strings.
     const textStatistics: Statistics = { races: { all: "3", driven: 2, cancelled: 1 } };
-    const monitoring: MonitoringData = { app: { memCurrent: 1024, memMax: 2048 }, sys: { cpus: [{ name: "CPU", usage: 42.5 }] } };
+    const monitoring: MonitoringData = { app: { memCurrent: 1024, memMax: 2048 }, sys: { cpus: [{ name: "CPU", usage: 42.5, frequency: 1000, brand: "CPU", vendor: "Vendor" }], mem: { total: 1024, used: 512, available: 512, free: 512 }, disks: [], uptime: { secs: 123, nanos: 0 } }, db: { connections: { total: 1, used: 0, idle: 1, created: 1, closedIdleTimeout: 0, closedMaxLifetime: 0, closedError: 0 }, userPools: [], caches: { accesses: 1, hits: 1, misses: 0, entries: 1, hitRate: 100 } } };
     const update: MonitoringServerEvent = { Update: { monitoring } };
     // @ts-expect-error CPU percentages must support numeric formatting.
     const textMonitoring: MonitoringData = { sys: { cpus: [{ name: "CPU", usage: "42.5" }] } };
@@ -5023,8 +5043,8 @@ test("component model and channel signatures reject unsupported names and broad 
     const conflictRow: ClubConflictRow = { raceId: 47, raceNumber: "115a", raceShortLabel: "Race", raceLongLabel: "Test race", heatNumber: 1, clubId: 7, clubName: "Club", bibs: "1, 2" };
     // @ts-expect-error Conflict payload bibs are numeric, not joined display text.
     const textConflict: ClubConflictRace = { raceId: 47, raceNumber: "115a", raceShortLabel: "Race", raceLongLabel: "Test race", heats: [{ heatNumber: 1, conflicts: [{ clubId: 7, clubName: "Club", bibs: "1, 2" }] }] };
-    // Coordinates stay unknown until the existing runtime parser checks them.
-    const mapClub: MapClub = { id: "7", latitude: "49.4", longitude: null };
+    // Rust Decimal coordinates serialize as strings; missing coordinates are omitted.
+    const mapClub: MapClub = { id: 7, city: "Heidelberg", latitude: "49.4" };
 
     class TypedRaceTableProbe extends BaseTableController<RaceRow> {
       protected onItemChanged(item: RaceRow): void {

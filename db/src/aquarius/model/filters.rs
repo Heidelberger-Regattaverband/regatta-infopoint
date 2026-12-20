@@ -21,7 +21,8 @@ use ::tiberius::Query;
 use ::utoipa::ToSchema;
 
 /// A struct containing all available filter values for a regatta.
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct Filters {
     /// Available distances of all races.
@@ -46,7 +47,8 @@ pub struct Filters {
     blocks: Vec<Block>,
 }
 
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 struct Round {
     /// the round id: 4 - Vorlauf, 16 - Hoffnungslauf, 32 - Semifinal, 64 - Final

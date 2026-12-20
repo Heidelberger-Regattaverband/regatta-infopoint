@@ -3,6 +3,10 @@ metadata:
   name: infoportal
 type: application
 builder:
+  resources:
+    excludes:
+      # Contracts are imported with `import type`; they have no browser runtime.
+      - "/model/generated/**"
   customTasks:
     - name: ui5-tooling-modules-task
       afterTask: replaceVersion

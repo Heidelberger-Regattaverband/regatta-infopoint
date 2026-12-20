@@ -75,7 +75,8 @@ impl TimeStrip {
 }
 
 /// A bounded database page. A cursor indicates another page; `None` marks the end.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ::ts_rs::TS)]
+#[ts(export, export_to = "timekeeping/")]
 pub struct TimeStripPage {
     pub time_stamps: Vec<Timestamp>,
     pub next_before: Option<DateTime<Utc>>,

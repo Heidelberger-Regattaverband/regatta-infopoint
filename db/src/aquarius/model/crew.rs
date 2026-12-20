@@ -19,7 +19,8 @@ const ROUND_FROM: &str = "Crew_RoundFrom";
 pub(super) const ROUND_TO: &str = "Crew_RoundTo";
 const ENTRY_ID_FK: &str = "Crew_Entry_ID_FK";
 
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct Crew {
     id: i32,

@@ -12,7 +12,8 @@ pub(super) const BC_NUM_ROWERS: &str = "BoatClass_NumRowers";
 pub(super) const BC_COXED: &str = "BoatClass_Coxed";
 
 /// A boat class is a combination of boat type and number of rowers.
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 #[serde(rename_all = "camelCase")]
 pub struct BoatClass {
     /// The internal ID of the boat class.

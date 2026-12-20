@@ -106,7 +106,8 @@ impl StreamHandler<Result<Message, ProtocolError>> for MonitoringActor {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ::ts_rs::TS)]
+#[ts(export, export_to = "ws/")]
 enum MonitoringEvent {
     /// Event to update the monitoring data on the client.
     Update { monitoring: Monitoring },

@@ -11,7 +11,8 @@ use ::tiberius::Row;
 use ::utoipa::ToSchema;
 
 /// A block of heats.
-#[derive(Debug, Serialize, Clone, ToSchema)]
+#[derive(Debug, Serialize, Clone, ToSchema, ::ts_rs::TS)]
+#[ts(export, export_to = "rest/")]
 pub struct Block {
     /// Begin of the heat block
     begin: DateTime<Utc>,

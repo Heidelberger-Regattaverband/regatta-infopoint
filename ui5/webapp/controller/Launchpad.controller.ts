@@ -12,6 +12,7 @@ import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
 import type { LoginCredentials } from "../model/Types";
+import type { User } from "../model/generated/rest/User";
 import BaseController from "./Base.controller";
 
 /** Refresh cadence while the launchpad is visible. */
@@ -226,7 +227,7 @@ export default class LaunchpadController extends BaseController {
       url: "/api/login",
       data: JSON.stringify(credentials),
       contentType: "application/json",
-      success: (result: { username: string; scope: string }) => {
+      success: (result: User) => {
         this.updateIdentity(true, result.username, result.scope);
         super.showSuccessMessageToast(super.i18n("msg.loginSucceeded"));
       },
@@ -256,7 +257,7 @@ export default class LaunchpadController extends BaseController {
       type: "GET",
       url: "/api/identity",
       contentType: "application/json",
-      success: (result: { username: string; scope: string }) => {
+      success: (result: User) => {
         this.updateIdentity(true, result.username, result.scope);
       },
       error: () => {

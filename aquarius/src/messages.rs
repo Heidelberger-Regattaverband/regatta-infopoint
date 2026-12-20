@@ -148,7 +148,8 @@ impl EventHeatChanged {
 }
 
 /// A heat in a competition.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ::ts_rs::TS)]
+#[ts(export, export_to = "aquarius/", rename = "AquariusHeat")]
 pub struct Heat {
     // The heat identifier.
     pub id: u16,
@@ -200,7 +201,8 @@ impl Display for Heat {
 }
 
 /// A boat in a heat.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ::ts_rs::TS)]
+#[ts(export, export_to = "aquarius/")]
 pub struct Boat {
     /// The lane number the boat is starting in.
     pub lane: Lane,

@@ -44,7 +44,7 @@ export default defineConfig(
     rules: { "no-undef": "off" }
   },
   {
-    files: ["test/**/*.mjs"],
+    files: ["test/**/*.mjs", "scripts/**/*.mjs"],
     extends: [js.configs.recommended],
     languageOptions: { globals: globals.node }
   },

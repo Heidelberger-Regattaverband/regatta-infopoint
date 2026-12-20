@@ -16,26 +16,15 @@ import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
 import { Routes } from "../model/Routes";
 import type { Regatta } from "../model/Types";
+import type { Split as TimekeepingSplit } from "../model/generated/timekeeping/Split";
+import type { Timestamp as TimekeepingTimestamp } from "../model/generated/timekeeping/Timestamp";
+import type { TimekeepingCommand } from "../model/generated/ws/TimekeepingCommand";
+import type { TimekeepingServerEvent } from "../model/generated/ws/TimekeepingServerEvent";
 import BaseController from "./Base.controller";
 
 const SPLIT_START = "Start";
 const SPLIT_FINISH = "Finish";
-type TimekeepingSplit = typeof SPLIT_START | typeof SPLIT_FINISH;
-
-/** Timestamp payload serialized by the Rust timekeeping endpoint. */
-interface TimekeepingTimestamp {
-  time: string;
-  split: TimekeepingSplit;
-  heat_nr: number | null;
-  bib: number | null;
-  persisted: boolean;
-}
-
-interface TimestripPage {
-  request_id: number;
-  time_stamps: TimekeepingTimestamp[];
-  next_before: string | null;
-}
+type TimestripPage = Extract<TimekeepingServerEvent, { TimeStripPage: unknown }>["TimeStripPage"];
 
 interface PageRequest {
   id: number;
@@ -45,26 +34,6 @@ interface PageRequest {
 
 const PAGE_SIZE = 50;
 const INITIAL_PAGE_STATE = { busy: false, atTop: true };
-
-type TimekeepingCommand =
-  | { AddTimestamp: { time: string; split: TimekeepingSplit } }
-  | { RetryTimestamp: { time: string; split: TimekeepingSplit } }
-  | { DeleteTimestamp: { time: string } }
-  | { UpdateTimestamp: { time: string; heat_nr: number; bib?: number } }
-  | { GetTimestripPage: { before: string | null; request_id: number } }
-  | { GetHeatsStarted: null }
-  | { GetHeatsReadyToStart: null };
-
-type TimekeepingServerEvent =
-  | { Error: { error: string } }
-  | { AquariusConnectionStatus: { connected: boolean } }
-  | { AquariusHeats: { heats: unknown[] } }
-  | { Timestamp: { timestamp: TimekeepingTimestamp } }
-  | { TimestampDeleted: { time: string } }
-  | { TimeStripPage: TimestripPage }
-  | { TimeStripPageError: { request_id: number; error: string } }
-  | { HeatsStarted: { heats: unknown[] } }
-  | { HeatsReadyToStart: { heats: unknown[] } };
 
 /**
  * Live timestrip and Aquarius heat view with WebSocket commands for start/finish timestamps and assignments.
@@ -341,7 +310,7 @@ export default class TimekeepingController extends BaseController {
     const timestamp = event.getSource().getBindingContext(TimekeepingController.TIMESTRIP_MODEL)?.getObject() as
       TimekeepingTimestamp | undefined;
     if (!timestamp) return;
-    this.sendCommand(timestamp.split === SPLIT_FINISH ? { GetHeatsStarted: null } : { GetHeatsReadyToStart: null });
+    this.sendCommand(timestamp.split === SPLIT_FINISH ? "GetHeatsStarted" : "GetHeatsReadyToStart");
     const binding = event.getSource().getBinding("items") as ListBinding | undefined;
     if (binding) {
       binding.resume();
