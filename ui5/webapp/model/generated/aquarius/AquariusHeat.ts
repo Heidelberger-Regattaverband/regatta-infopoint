@@ -4,4 +4,21 @@ import type { Boat } from "./Boat";
 /**
  * A heat in a competition.
  */
-export type AquariusHeat = { id: number; number: number; state: number; boats: Array<Boat> | null };
+export type AquariusHeat = {
+  /**
+   * The heat identifier.
+   */
+  id: number;
+  /**
+   * The heat number.
+   */
+  number: number;
+  /**
+   * The heat state.
+   */
+  state: number;
+  /**
+   * The boats in the heat.
+   */
+  boats: Array<Boat> | null;
+};

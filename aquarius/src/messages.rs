@@ -151,13 +151,13 @@ impl EventHeatChanged {
 #[derive(Debug, Clone, PartialEq, Serialize, ::ts_rs::TS)]
 #[ts(export, export_to = "aquarius/", rename = "AquariusHeat")]
 pub struct Heat {
-    // The heat identifier.
+    /// The heat identifier.
     pub id: u16,
-    // The heat number.
+    /// The heat number.
     pub number: HeatNr,
-    // The heat state.
+    /// The heat state.
     state: u8,
-    // The boats in the heat.
+    /// The boats in the heat.
     pub boats: Option<Vec<Boat>>,
 }
 
