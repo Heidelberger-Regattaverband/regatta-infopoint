@@ -261,14 +261,20 @@ struct UserSession {
     sessions: u64,
 }
 
+/// The cache statistics struct.
 #[derive(Serialize, ToSchema, ::ts_rs::TS)]
 #[ts(export_to = "monitoring/")]
 #[serde(rename_all = "camelCase")]
 struct Caches {
+    /// The number of cache accesses.
     pub accesses: u64,
+    /// The number of cache hits.
     pub hits: u64,
+    /// The number of cache misses.
     pub misses: u64,
+    /// The number of cache entries.
     pub entries: u64,
+    /// The cache hit rate.
     pub hit_rate: f64,
 }
 
