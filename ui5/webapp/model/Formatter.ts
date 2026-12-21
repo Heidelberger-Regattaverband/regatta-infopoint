@@ -29,6 +29,51 @@ type AthleteLabelInput = Pick<Athlete, "firstName" | "lastName" | "year"> & {
 
 type CrewLabelInput = Partial<Pick<Crew, "cox" | "pos">> & { athlete: AthleteLabelInput };
 
+/** Translation key and optional highlight belonging to one backend state code. */
+interface StateDescription {
+  label: string;
+  color?: IndicationColor;
+}
+const RACE_STATES = new Map<number, StateDescription>([
+  [RaceState.Initial, { label: "common.scheduled", color: IndicationColor.Indication05 }],
+  [RaceState.Scheduled, { label: "common.scheduled", color: IndicationColor.Indication05 }],
+  [RaceState.Started, { label: "heat.state.started", color: IndicationColor.Indication03 }],
+  [RaceState.Unknown, { label: "heat.state.started", color: IndicationColor.Indication03 }],
+  [RaceState.Official, { label: "common.finished", color: IndicationColor.Indication04 }],
+  [RaceState.Finished, { label: "heat.state.started", color: IndicationColor.Indication03 }],
+  [RaceState.PhotoFinish, { label: "heat.state.started", color: IndicationColor.Indication03 }]
+]);
+const HEAT_STATES = new Map<number, StateDescription>([
+  [HeatState.Initial, { label: "common.scheduled" }],
+  [HeatState.Seeded, { label: "common.seeded", color: IndicationColor.Indication05 }],
+  [HeatState.Started, { label: "heat.state.started", color: IndicationColor.Indication03 }],
+  [HeatState.Official, { label: "heat.state.official", color: IndicationColor.Indication04 }],
+  [HeatState.Finished, { label: "heat.state.finished", color: IndicationColor.Indication06 }],
+  [HeatState.PhotoFinish, { label: "heat.state.photoFinish", color: IndicationColor.Indication07 }]
+]);
+const ROUND_LABELS = new Map([
+  ["A", "heat.label.division"],
+  ["H", "heat.label.repechage"],
+  ["R", "heat.label.mainRace"],
+  ["V", "heat.label.forerun"],
+  ["S", "heat.label.semifinal"],
+  ["F", "heat.label.final"]
+]);
+const WEEKDAY_LABELS = new Map([
+  [0, "weekday.sunday.short"],
+  [1, "weekday.monday.short"],
+  [2, "weekday.tuesday.short"],
+  [3, "weekday.wednesday.short"],
+  [4, "weekday.thursday.short"],
+  [5, "weekday.friday.short"],
+  [6, "weekday.saturday.short"]
+]);
+const PRIORITIES = new Map([
+  [1, Priority.Low],
+  [2, Priority.Medium],
+  [3, Priority.High]
+]);
+
 /**
  * XML-binding formatters for regatta labels, backend state codes, and highlight colors.
  * The component injects a shared resource bundle; localized formatters return keys until it is available.
@@ -62,16 +107,7 @@ export default class Formatter {
    * @returns The matching UI5 priority, or `Priority.None` for missing or unrecognized codes.
    */
   static priority(priority?: number): Priority {
-    switch (priority) {
-      case 3:
-        return Priority.High;
-      case 2:
-        return Priority.Medium;
-      case 1:
-        return Priority.Low;
-      default:
-        return Priority.None;
-    }
+    return PRIORITIES.get(priority ?? 0) ?? Priority.None;
   }
 
   /**
@@ -169,20 +205,7 @@ export default class Formatter {
       return IndicationColor.Indication02; // cancelled -> red
     }
 
-    switch (race.state) {
-      case RaceState.Initial:
-      case RaceState.Scheduled:
-        return IndicationColor.Indication05; // scheduled -> blue
-      case RaceState.Started:
-      case RaceState.Unknown:
-      case RaceState.Finished:
-      case RaceState.PhotoFinish:
-        return IndicationColor.Indication03; // started -> orange
-      case RaceState.Official:
-        return IndicationColor.Indication04; // official -> green
-      default:
-        return undefined;
-    }
+    return RACE_STATES.get(race.state ?? -1)?.color;
   }
 
   /**
@@ -200,20 +223,7 @@ export default class Formatter {
       return Formatter.i18n("heat.state.cancelled");
     }
 
-    switch (race.state) {
-      case RaceState.Initial:
-      case RaceState.Scheduled:
-        return Formatter.i18n("common.scheduled");
-      case RaceState.Started:
-      case RaceState.Unknown:
-      case RaceState.Finished:
-      case RaceState.PhotoFinish:
-        return Formatter.i18n("heat.state.started");
-      case RaceState.Official:
-        return Formatter.i18n("common.finished");
-      default:
-        return Formatter.i18n("common.scheduled");
-    }
+    return Formatter.i18n(RACE_STATES.get(race.state ?? -1)?.label ?? "common.scheduled");
   }
 
   /**
@@ -466,22 +476,7 @@ export default class Formatter {
    * @returns The localized state label, falling back to the scheduled label for missing or unknown codes.
    */
   static heatStateLabel2(heatState?: number): string | undefined {
-    switch (heatState) {
-      case HeatState.Initial:
-        return Formatter.i18n("common.scheduled");
-      case HeatState.Seeded:
-        return Formatter.i18n("common.seeded");
-      case HeatState.Started:
-        return Formatter.i18n("heat.state.started");
-      case HeatState.Official:
-        return Formatter.i18n("heat.state.official");
-      case HeatState.Finished:
-        return Formatter.i18n("heat.state.finished");
-      case HeatState.PhotoFinish:
-        return Formatter.i18n("heat.state.photoFinish");
-      default:
-        return Formatter.i18n("common.scheduled");
-    }
+    return Formatter.i18n(HEAT_STATES.get(heatState ?? -1)?.label ?? "common.scheduled");
   }
 
   /**
@@ -500,21 +495,7 @@ export default class Formatter {
       return IndicationColor.Indication02; // cancelled -> red
     }
 
-    switch (heat.state) {
-      default:
-      case HeatState.Initial:
-        return undefined; // initial -> no color
-      case HeatState.Seeded:
-        return IndicationColor.Indication05; // scheduled -> blue
-      case HeatState.Started:
-        return IndicationColor.Indication03; // started -> orange
-      case HeatState.Official:
-        return IndicationColor.Indication04; // official -> green
-      case HeatState.Finished:
-        return IndicationColor.Indication06; // finished -> dark green
-      case HeatState.PhotoFinish:
-        return IndicationColor.Indication07; // photo finish -> custom color
-    }
+    return HEAT_STATES.get(heat.state ?? -1)?.color;
   }
 
   /**
@@ -560,26 +541,8 @@ export default class Formatter {
    * ```
    */
   static roundLabel(roundCode?: Heat["roundCode"]): string | undefined {
-    if (!roundCode) {
-      return undefined;
-    }
-
-    switch (roundCode) {
-      case "A":
-        return Formatter.i18n("heat.label.division");
-      case "H":
-        return Formatter.i18n("heat.label.repechage");
-      case "R":
-        return Formatter.i18n("heat.label.mainRace");
-      case "V":
-        return Formatter.i18n("heat.label.forerun");
-      case "S":
-        return Formatter.i18n("heat.label.semifinal");
-      case "F":
-        return Formatter.i18n("heat.label.final");
-      default:
-        return undefined;
-    }
+    const key = ROUND_LABELS.get(roundCode ?? "");
+    return key === undefined ? undefined : Formatter.i18n(key);
   }
 
   // -----------------
@@ -637,25 +600,8 @@ export default class Formatter {
    * @returns The localized weekday abbreviation, or empty text for an unsupported weekday number.
    */
   private static weekdayLabel(weekday: number): string {
-    switch (weekday) {
-      case 0:
-      case 7:
-        return Formatter.i18n("weekday.sunday.short");
-      case 1:
-        return Formatter.i18n("weekday.monday.short");
-      case 2:
-        return Formatter.i18n("weekday.tuesday.short");
-      case 3:
-        return Formatter.i18n("weekday.wednesday.short");
-      case 4:
-        return Formatter.i18n("weekday.thursday.short");
-      case 5:
-        return Formatter.i18n("weekday.friday.short");
-      case 6:
-        return Formatter.i18n("weekday.saturday.short");
-      default:
-        return "";
-    }
+    const key = WEEKDAY_LABELS.get(weekday === 7 ? 0 : weekday);
+    return key === undefined ? "" : Formatter.i18n(key);
   }
 
   /**

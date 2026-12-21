@@ -4,13 +4,13 @@ import { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Table from "sap/m/Table";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
-import Filter from "sap/ui/model/Filter";
-import FilterOperator from "sap/ui/model/FilterOperator";
+import type Filter from "sap/ui/model/Filter";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import ListBinding from "sap/ui/model/ListBinding";
 import { Routes } from "../model/Routes";
 import type { Club } from "../model/generated/rest/Club";
 import BaseTableController from "./BaseTable.controller";
+import { createTextSearchFilters } from "../model/Filters";
 
 /**
  * Participating-club list with name/location search, sorting, and links to club details.
@@ -114,17 +114,7 @@ export default class ClubsTableController extends BaseTableController<Club> {
    * @returns One compound OR filter combining all supported club search fields.
    */
   private createSearchFilters(query: string): Filter[] {
-    return [
-      new Filter({
-        filters: [
-          new Filter("shortName", FilterOperator.Contains, query),
-          new Filter("longName", FilterOperator.Contains, query),
-          new Filter("abbreviation", FilterOperator.Contains, query),
-          new Filter("city", FilterOperator.Contains, query)
-        ],
-        and: false
-      })
-    ];
+    return createTextSearchFilters(query, ["shortName", "longName", "abbreviation", "city"]);
   }
 
   /**

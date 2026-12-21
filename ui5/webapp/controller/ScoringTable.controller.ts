@@ -3,12 +3,12 @@ import BaseController from "./Base.controller";
 import { Routes } from "../model/Routes";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
-import Filter from "sap/ui/model/Filter";
-import FilterOperator from "sap/ui/model/FilterOperator";
+import type Filter from "sap/ui/model/Filter";
 import ListBinding from "sap/ui/model/ListBinding";
 import { Button$PressEvent } from "sap/m/Button";
 import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
+import { createTextSearchFilters } from "../model/Filters";
 
 /**
  * Club scoring table with text search and on-demand refresh for the active regatta.
@@ -75,17 +75,7 @@ export default class ScoringTableController extends BaseController {
    * @returns One compound OR filter combining all supported club search fields.
    */
   private createSearchFilters(query: string): Filter[] {
-    return [
-      new Filter({
-        filters: [
-          new Filter("club/shortName", FilterOperator.Contains, query),
-          new Filter("club/longName", FilterOperator.Contains, query),
-          new Filter("club/city", FilterOperator.Contains, query),
-          new Filter("club/abbreviation", FilterOperator.Contains, query)
-        ],
-        and: false
-      })
-    ];
+    return createTextSearchFilters(query, ["club/shortName", "club/longName", "club/city", "club/abbreviation"]);
   }
 
   /**

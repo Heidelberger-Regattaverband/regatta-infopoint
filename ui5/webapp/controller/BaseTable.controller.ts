@@ -5,7 +5,6 @@ import Text from "sap/m/Text";
 import ViewSettingsDialog, { ViewSettingsDialog$ConfirmEvent } from "sap/m/ViewSettingsDialog";
 import ViewSettingsItem from "sap/m/ViewSettingsItem";
 import CustomData from "sap/ui/core/CustomData";
-import Fragment from "sap/ui/core/Fragment";
 import { SortOrder } from "sap/ui/core/library";
 import Filter from "sap/ui/model/Filter";
 import FilterOperator from "sap/ui/model/FilterOperator";
@@ -38,6 +37,7 @@ export default abstract class BaseTableController<Row = unknown> extends BaseCon
   protected table!: Table;
   private filters: Filter[] = [];
   private searchFilters: Filter[] = [];
+  private filterDialogPromise: Promise<void> | undefined;
   private bindingModel = "";
   /**
    * Identifier of the event-bus channel this controller subscribed to in {@link init}.
@@ -173,12 +173,10 @@ export default abstract class BaseTableController<Row = unknown> extends BaseCon
     // instead of each kicking off a duplicate Fragment.load.
     let pending = this.viewSettingsDialogPromises.get(dialogFragmentName);
     if (!pending) {
-      const view = this.getView();
-      pending = Fragment.load({ ...(view ? { id: view.getId() } : {}), name: dialogFragmentName, controller: this })
+      pending = this.loadFragment({ name: dialogFragmentName })
         .then((loaded) => {
           const dialog = loaded as ViewSettingsDialog;
           dialog.addStyleClass(super.getContentDensityClass());
-          this.getView()?.addDependent(dialog);
           return dialog;
         })
         .catch((error: unknown) => {
@@ -189,6 +187,71 @@ export default abstract class BaseTableController<Row = unknown> extends BaseCon
       this.viewSettingsDialogPromises.set(dialogFragmentName, pending);
     }
     return pending;
+  }
+
+  /**
+   * Shares filter-category initialization between route and button callbacks.
+   * A failed initialization is discarded so a later call can retry it.
+   *
+   * @param populate - Loader that adds this controller's dynamic filter categories.
+   * @returns The cached promise resolving when all categories are ready.
+   * @throws The population error when initialization fails.
+   */
+  protected initializeFilterDialog(populate: () => Promise<void>): Promise<void> {
+    this.filterDialogPromise ??= populate().catch((error: unknown) => {
+      this.filterDialogPromise = undefined;
+      throw error;
+    });
+    return this.filterDialogPromise;
+  }
+
+  /**
+   * Opens a filtering dialog only after its categories are ready.
+   * Initialization/loading failures are logged and reported without opening an incomplete dialog.
+   *
+   * @param name - Fully qualified filter-dialog fragment name.
+   * @param initialize - Callback ensuring that the dynamic categories have been populated.
+   * @returns A promise resolving after opening or handled failure feedback.
+   */
+  protected async openFilterDialog(name: string, initialize: () => Promise<void>): Promise<void> {
+    try {
+      await initialize();
+      (await this.getViewSettingsDialog(name)).open();
+    } catch (error) {
+      console.error("Failed to load filter dialog:", error);
+      this.showDataUpdatedMessage(false);
+    }
+  }
+
+  /**
+   * Clears dialog filters and reapplies the current text search.
+   * Local filters are cleared even when the dialog fragment cannot load.
+   *
+   * @param name - Fully qualified filter-dialog fragment name.
+   * @returns A promise resolving after the reset attempt and binding update.
+   */
+  protected async clearFilterDialog(name: string): Promise<void> {
+    try {
+      (await this.getViewSettingsDialog(name)).clearFilters();
+    } catch (error) {
+      console.error("Failed to load filter dialog:", error);
+    }
+    this.clearFilters();
+    this.applyFilters();
+  }
+
+  /**
+   * Opens a sorting dialog without altering the table's existing sort on loading failure.
+   *
+   * @param name - Fully qualified sort-dialog fragment name.
+   * @returns A promise resolving after opening or logging a handled loading failure.
+   */
+  protected async openSortDialog(name: string): Promise<void> {
+    try {
+      (await this.getViewSettingsDialog(name)).open();
+    } catch (error) {
+      console.error("Failed to load sort dialog:", error);
+    }
   }
 
   /**
