@@ -21,6 +21,9 @@ import type { Regatta } from "../model/generated/rest/Regatta";
 import { EventBusEvents, type EventBusChannel, type EventBusEventId } from "../model/EventBus";
 import type { NavigationData } from "../model/Types";
 
+/**
+ * Key mappings for list navigation using arrow keys and home/end keys.
+ */
 const LIST_NAVIGATION_KEYS = new Map<string, EventBusEventId>([
   ["ArrowLeft", EventBusEvents.Previous],
   ["ArrowRight", EventBusEvents.Next],
