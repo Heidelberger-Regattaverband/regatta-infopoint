@@ -13,7 +13,7 @@ import { Routes } from "../model/Routes";
 import type { NavigationData } from "../model/Types";
 import type { Race } from "../model/generated/rest/Race";
 import BaseTableController from "./BaseTable.controller";
-import { insertRaceFilterCategories } from "./FilterCategory";
+import { insertFilterCategory } from "./FilterCategory";
 import { createTextSearchFilters } from "../model/Filters";
 
 /**
@@ -172,18 +172,47 @@ export default class RacesTableController extends BaseTableController<Race> {
   private async populateFilterDialog(): Promise<void> {
     const filters = await super.getFilters();
     const viewSettingsDialog = await super.getViewSettingsDialog(RacesTableController.FILTER_DIALOG);
-    insertRaceFilterCategories(
-      viewSettingsDialog,
-      filters,
-      "",
-      {
-        boatClass: 0,
-        ageClass: 1,
-        distance: 2,
-        lightweight: 5
-      },
-      (key) => this.i18n(key)
-    );
+    if (filters.boatClasses && filters.boatClasses.length > 1) {
+      insertFilterCategory(
+        viewSettingsDialog,
+        { multiSelect: true, key: "boatClass", text: "{i18n>common.boatClass}" },
+        filters.boatClasses.map((boatClass) => ({
+          text: `${boatClass.caption} (${boatClass.abbreviation})`,
+          key: `boatClass/id___EQ___${boatClass.id}`
+        })),
+        0
+      );
+    }
+    if (filters.ageClasses && filters.ageClasses.length > 1) {
+      insertFilterCategory(
+        viewSettingsDialog,
+        { multiSelect: true, key: "ageClass", text: "{i18n>common.ageClass}" },
+        filters.ageClasses.map((ageClass) => ({
+          text: `${ageClass.caption} ${ageClass.suffix}`,
+          key: `ageClass/id___EQ___${ageClass.id}`
+        })),
+        1
+      );
+    }
+    if (filters.distances && filters.distances.length > 1) {
+      insertFilterCategory(
+        viewSettingsDialog,
+        { multiSelect: true, key: "distance", text: "{i18n>common.distance}" },
+        filters.distances.map((distance) => ({ text: distance + "m", key: `distance___EQ___${distance}` })),
+        2
+      );
+    }
+    if (filters.lightweight && filters.lightweight.length > 1) {
+      insertFilterCategory(
+        viewSettingsDialog,
+        { multiSelect: false, key: "lightweight", text: "{i18n>common.lightweight}" },
+        filters.lightweight.map((lightweight) => ({
+          text: lightweight ? this.i18n("common.yes") : this.i18n("common.no"),
+          key: `lightweight___EQ___${lightweight}`
+        })),
+        5
+      );
+    }
   }
 
   /**

@@ -4945,7 +4945,6 @@ test("new shared helpers document every argument and return value", () => {
       "controller/BaseTable.controller.ts",
       ["initializeFilterDialog", "openFilterDialog", "clearFilterDialog", "openSortDialog"]
     ],
-    ["controller/FilterCategory.ts", ["insertRaceFilterCategories"]],
     ["controller/Notifications.controller.ts", ["notificationPayload", "mutateNotification"]],
     ["model/Filters.ts", ["createTextSearchFilters"]]
   ]) {
