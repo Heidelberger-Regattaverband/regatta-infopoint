@@ -1,4 +1,19 @@
-# UI5 development checks and formatting
+# OpenUI5 frontend
+
+The TypeScript frontend for Regatta Infopoint displays races, heats, entries,
+athletes, clubs, schedules, notifications, scoring, statistics, and live
+timekeeping. It contains 18 XML views and 10 fragments, with German and English
+translations and Leaflet 1.9.x for the map.
+
+`webapp/index.html` loads OpenUI5 **1.154.1** from the SDK CDN using the Horizon
+theme and asynchronous `ComponentSupport`. `index_v2.html` is an experimental
+UI5 v2 nightly entry point. The application uses TypeScript 6 and UI5 CLI 4 with
+the module-bundling and TypeScript-transpilation tasks in `ui5.yaml`.
+
+See [AGENTS.md](../AGENTS.md) for backend configuration and repository conventions,
+and the [root README](../README.md) for server deployment.
+
+## Install, build, and run
 
 Install the locked dependencies from this directory:
 
@@ -6,9 +21,35 @@ Install the locked dependencies from this directory:
 npm ci
 ```
 
-Use a Node.js version supported by the package engines (the repository currently
-uses Node.js 24). The installed typescript-eslint supports the project's
-TypeScript 6 version.
+Use Node.js **24**, matching CI and Docker. Contract generation and both build
+commands also require the repository's pinned Rust **1.100.1** toolchain. The
+installed typescript-eslint supports the project's TypeScript 6 version.
+
+```bash
+npm run build
+```
+
+The normal build generates communication types, checks TypeScript, and writes
+application assets to `dist/`. That directory is ignored, not committed. Docker
+runs `npm ci && npm run build` and copies the built assets into its runtime image.
+Use `npm run build:opt` only when a self-contained optimized build is wanted.
+
+From the repository root, configure `.env` with `DB_HOST`, `DB_NAME`, `DB_USER`,
+and `DB_PASSWORD`, then run:
+
+```bash
+cargo run -p infoportal
+```
+
+The server serves the built frontend at <http://localhost:8080/infoportal/> and
+the experimental entry point at `/infoportal2/`. Public reads work over HTTP;
+login and authenticated features need HTTPS because session cookies are Secure.
+Configure a readable PEM certificate and PKCS#8 key with `HTTPS_CERT_PATH` and
+`HTTPS_KEY_PATH` (defaults: `./ssl/cert.pem`, `./ssl/key.pem`); HTTPS defaults to
+port 8443. Login sends JSON username/password to `/api/login`, not HTTP Basic
+credentials. Scoring, statistics, monitoring, and timekeeping require a session;
+notification management requires admin scope. The REST reference is available
+at `/swagger-ui/`, with examples in [docs/rest_api.http](../docs/rest_api.http).
 
 ## Rust communication contracts
 
@@ -34,9 +75,10 @@ checks use the committed contracts and do not require Rust.
 Import communication types directly from `model/generated/` with `import type`,
 using their generated names (`Race`, `Heat`, `Athlete`, etc.), not separate row
 aliases. `model/Types.ts` contains only UI models, navigation state, and numeric
-display constants. Formatters derive narrow input types locally with `Pick` /
-`Partial` when they support incomplete label data; these are not backend payload
-types. Dialog priorities can be strings locally, but notification requests are
+display constants. Formatters use the complete generated domain types directly;
+optional arguments allow missing data while bindings initialize. Do not widen
+their inputs with `Pick` / `Partial` just to accommodate incomplete test fixtures.
+Dialog priorities can be strings locally, but notification requests are
 checked against the generated types after converting priorities to numbers.
 
 Model the actual JSON representation: `Option<T>` is nullable unless Serde omits
@@ -50,6 +92,54 @@ are compile-time contracts, not runtime JSON validators or endpoint clients.
 Timekeeping unit commands use JSON strings (`"GetHeatsStarted"` and
 `"GetHeatsReadyToStart"`), matching Rust's canonical enum representation. Existing
 object/null commands remain accepted by the backend; other wire formats are unchanged.
+
+## Shared controllers and application state
+
+- `webapp/controller/Base.controller.ts` centralizes component/view model access,
+  refresh feedback, translations, race/heat keyboard navigation, and back navigation.
+- `BaseTable.controller.ts` adds generic row navigation, filtering, sorting, and
+  settings dialogs. Native `Controller.loadFragment` provides view-scoped IDs and
+  ownership; cached promises prevent duplicate loads, and failed loads can retry.
+  The login popover uses the same native loading mechanism.
+- `webapp/model/Filters.ts` builds text-search filters without UI-control dependencies.
+  `webapp/controller/FilterCategory.ts` builds dialog filter controls. Keep these
+  helpers separate. Race and heat controllers construct their categories explicitly
+  to preserve their different binding paths and insertion order.
+- `webapp/model/ModelNames.ts`, `EventBus.ts`, and `Routes.ts` define component-model,
+  event-channel/event-ID, and route constants. View-local model names remain local.
+  Race/heat selections and `raceNav` / `heatNav` navigation state use separate
+  component models, without adding UI metadata to backend payloads.
+- `webapp/model/Formatter.ts` uses lookup maps for state colors/labels, priorities,
+  rounds, and weekdays, preserving cancellation precedence and unknown-code defaults.
+  The component initializes its shared resource bundle before starting routing;
+  localized formatters fall back to translation keys until the bundle is ready.
+- Notification writes await completion, convert request priorities to numbers,
+  and prevent duplicate Save requests. Launchpad polling and monitoring/timekeeping
+  sockets follow view visibility and release their own resources on cleanup.
+
+## Responsive tables and refresh
+
+Table details selections live independently in the component's `tableSettings`
+model for one application lifetime. Phones initially hide low-priority details;
+other devices show them. `popinChanged` controls whether a table needs its details
+toggle; resizing or changing one table does not reset the others.
+
+Race and heat lists use `ObjectIdentifier` for the primary label and secondary
+race description. Race, heat, and club entry tables use it for boat/bib labels
+and crews. List descriptions are hidden on phones, but detail-table crews remain
+visible. Result/delta cells and page headings retain their existing layouts.
+Titles are non-clickable; row selection/navigation retains its existing behavior.
+
+`webapp/css/style.css` reduces UI5's default `0.5rem` title-to-description margin
+to `0.125rem` inside application tables. This override targets the framework's
+`sapMObjectIdentifierTextBellow` CSS class; verify it when upgrading UI5.
+Cancellation strikethrough still uses row `CustomData` (`data-cancelled`) and the
+`.sapMText` selector, which also matches the identifier's internal text controls.
+
+Native `PullToRefresh` is enabled using device touch support, not phone detection.
+`webapp/control/DynamicPageContent.ts` exposes the owning DynamicPage's existing
+scroll delegate to pull-to-refresh without creating a nested scroller. Refresh
+buttons and pull indicators share completion/error feedback and cleanup.
 
 ## Watch builds
 
@@ -128,15 +218,14 @@ run type checking first and stop before building if it fails.
 | `npm run format:check`   | Check formatting without changing files                           |
 | `npm run check`          | Run type checking, both linters, then formatting checks           |
 | `npm run lint:fix`       | Apply available ESLint fixes to source code; review the diff      |
-| `npm run test:async`     | Run isolated async-callback regression tests                      |
-| `npm run test:types`     | Test contract verification and synchronization in scratch folders |
+| `npm run test:async`     | Test controllers, bindings, lifecycle, and compile-time contracts |
+| `npm run test:types`     | Test contract synchronization and watch queues in scratch folders |
 | `npm run watch`          | Use onchange to exclude generated types and serialize builds      |
 | `npm run format`         | Format all selected source/configuration files; review the diff   |
 
-The setup does not bulk-format existing application sources. Initial formatting
-checks may flag existing files. Run `npm run format` when ready to adopt the
-formatting baseline, ideally in a separate formatting-only commit. Strict
-linting fails on any warning and can prevent warnings from being reintroduced. Do not silence
+Source/configuration formatting has an established baseline. Use `npm run format`
+for intentional formatting changes and review the diff; build output is excluded.
+Strict linting fails on any warning and prevents warnings from being reintroduced. Do not silence
 promise warnings blindly with `void`: handle errors or await work where appropriate.
 
 Async UI5 route/event callbacks use `BaseController.runAsync` to handle rejected
@@ -144,13 +233,20 @@ promises while keeping callbacks synchronous. Route arguments are read before
 the callback returns; refresh cleanup remains in `finally`. The `test:async`
 suite transpiles current controllers in memory and uses isolated UI5 stubs to
 check rejection handling, destroyed views, route argument capture, filter order,
-and busy/button cleanup. It also checks that subclass-only helpers are protected
+and busy/button cleanup. It also covers notification mutations, localization,
+responsive tables and `ObjectIdentifier` bindings, timekeeping recovery, and
+compile-time checks against generated contracts using complete fixtures.
+It checks that subclass-only helpers are protected
 and XML-bound handlers/formatters remain public. It does not build assets or make HTTP requests.
+These isolated tests do not replace live browser/backend validation of visual
+changes, sessions, or timekeeping.
 
 Controller helper methods used only by the class/subclasses use `private` or
 `protected`. Methods referenced by XML bindings, including inherited navigation
 handlers and formatter functions, remain public. UI5 lifecycle overrides also
 remain public because the installed TypeScript declarations require it.
+TypeScript does not validate references made from XML. Retain existing argument/
+return documentation and fully document new helpers.
 
 Monitoring's native pull-to-refresh establishes or replaces its WebSocket connection
 instead of loading an HTTP model. The indicator stays active until the socket opens
@@ -184,7 +280,7 @@ regenerate `dist/`.
 The repository's `.github/workflows/ci.yaml` runs a separate **Check UI5 frontend**
 job on pushes and pull requests targeting `main`, and on manual workflow runs.
 It uses Node.js 24, Rust, and cached dependencies, then verifies generated contracts and runs formatting checks,
-strict linting, TypeScript checking, and `test:async`. It does not require database
+strict linting, TypeScript checking, `test:async`, and `test:types`. It does not require database
 credentials or Tailscale and runs independently of the existing Rust job. All
 checks are read-only; CI never applies formatting fixes or rebuilds `dist/`.
 

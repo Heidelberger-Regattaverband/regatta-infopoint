@@ -1,188 +1,143 @@
-# Developer Commands
+# Project
+
+Regatta information and timekeeping system for the Heidelberger Regatta-Verband.
+Rust **1.100.1** (pinned in `rust-toolchain.toml`, edition 2024), Node.js **24**,
+OpenUI5 **1.154.1**, TypeScript 6, UI5 CLI 4.
+
+- `aquarius/`: TCP client for live Aquarius events and open heat lists.
+- `db/`: SQL Server domain models, raw parameterized queries, connection pools, cache, and timekeeping persistence.
+- `infoportal/`: Actix-Web server with REST/WebSocket APIs and static frontend.
+- `timekeeper/`: ratatui terminal app; configuration uses CLI arguments, not Infoportal's `.env`.
+- `ui5/`: frontend sources in `webapp/`; generated assets in ignored `dist/`.
+
+The Aquarius database schema is externally managed; there are no migrations or ORM.
+Use parameterized SQL (`@P1`, `@P2`, ...) and named column constants. Pool defaults:
+80 maximum / 30 idle; cache TTL: 60 seconds. `DbError::NotFound` maps to HTTP 404.
+Workspace lints forbid unsafe Rust; release builds use fat LTO and one codegen unit.
+
+# Key files
+
+- `db/src/aquarius.rs`, `db/src/aquarius/model/`: cached query interface, domain models, and SQL.
+- `db/src/tiberius/pool.rs`, `db/src/tiberius/user_pool.rs`: shared and per-user pools; concurrent sessions share reference-counted user pools.
+- `db/src/cache.rs`, `db/src/error.rs`: cache behavior and database error mapping.
+- `db/src/timekeeper/timestrip.rs`, `db/src/timekeeper/timestamp.rs`: database paging and timestamp-scoped writes.
+- `aquarius/src/client.rs`, `aquarius/src/messages.rs`, `aquarius/src/event.rs`: TCP protocol, payloads, and live events.
+- `infoportal/src/config.rs`, `infoportal/src/auth.rs`: environment settings, SQL-user authentication, and scope mapping.
+- `infoportal/src/http/server.rs`, `infoportal/src/http/mod.rs`: HTTP/TLS/session middleware, static files, and shared API scope.
+- `infoportal/src/http/rest_api/`, `infoportal/src/http/api_doc.rs`: REST handlers and OpenAPI registration.
+- `infoportal/src/http/ws/`, `infoportal/src/http/ws.rs`: monitoring/timekeeping actors and shared heartbeat settings.
+- `timekeeper/src/app/mod.rs`, `timekeeper/src/app/timestrip_tab.rs`: terminal input/persistence and displayed-page ownership.
+- `ui5/webapp/Component.ts`: model registration, i18n/bootstrap, and routing initialization.
+- `ui5/webapp/controller/Base.controller.ts`, `ui5/webapp/controller/BaseTable.controller.ts`: shared refresh, navigation, filtering, and dialogs.
+- `ui5/webapp/controller/`: `Timekeeping`, `Monitoring`, and `Notifications` controllers own stateful/live features.
+- `ui5/webapp/model/`: generated contracts, formatter, and model/event/route constants; `ui5/webapp/view/`: XML views/fragments.
+- `ui5/webapp/control/DynamicPageContent.ts`, `ui5/webapp/css/style.css`: scroll-delegate integration and scoped styling.
+- `ui5/scripts/generate-types.mjs`, `ui5/test/`: contract generation and frontend regression tests.
+
+# Commands
 
 ```bash
-# Rust backend
+# Repository root
 cargo build
 cargo build --release
-cargo test --workspace     # Requires DB_HOST, DB_NAME, DB_USER, DB_PASSWORD env vars
-cargo clippy -- -D warnings
 cargo fmt --check
+cargo clippy -- -D warnings
+cargo test --workspace      # Requires a reachable DB and DB_HOST/DB_NAME/DB_USER/DB_PASSWORD
+cargo doc --workspace --all-features --no-deps --document-private-items --locked
+cargo run -p infoportal     # Build the UI first; reads root .env
+cargo run -p timekeeper -- --help
 
-# UI5 frontend (SAP OpenUI5 TypeScript)
-cd ui5 && npm install
-cd ui5 && npm run build          # Builds TypeScript + assets to ui5/dist/
-cd ui5 && npm run build:opt      # Self-contained optimized build
-cd ui5 && npm run ts-typecheck   # tsc --noEmit
-cd ui5 && npm run lint           # UI5 Linter + ESLint
-cd ui5 && npm run lint:strict    # Also fail on ESLint warnings
-cd ui5 && npm run format:check   # Check formatting without modifying files
-cd ui5 && npm run format         # Format source/configuration (not dist/)
-cd ui5 && npm run check          # Type checking + lint + formatting check
-cd ui5 && npm run watch          # Watch mode for development
+# From ui5/
+npm ci
+npm run build              # Generate contracts, type-check, build dist/
+npm run watch              # onchange: initial build, one queued build at a time
+npm run check              # TypeScript + UI5/ESLint + formatting
+npm run lint:strict        # Also reject lint warnings
+npm run generate:types
+npm run check:types        # Verify committed contracts without modifying them
+npm run test:async
+npm run test:types
 ```
 
-# Coding Style
+Plain `cargo build` does not generate frontend contracts or assets. Frontend tests
+use isolated stubs, not a live browser/backend. More commands: [ui5/README.md](ui5/README.md).
 
-- In Rust, use one imported item per single-line `use` statement; do not group
-  imports with braces.
-- Prefix external-crate and standard-library imports with `::`, for example
-  `use ::actix_web::HttpResponse;` and `use ::std::sync::Arc;`. Use `crate::`,
-  `super::`, or `self::` for project-local imports.
-- Prefer simple, direct code and keep fixes focused.
-- Avoid defensive checks for hypothetical situations, such as repeated
-  `isDestroyed()` guards without a concrete lifecycle requirement.
-- Add safeguards when an actual requirement or demonstrated failure
-  justifies them.
+## Validation by change type
 
-# Architecture
+- Rust: formatting, Clippy, rustdoc, and relevant tests; workspace integration tests need SQL Server.
+  If database connectivity is unavailable, report which tests were not run rather than claiming full validation.
+- Frontend: `npm run check`, `npm run lint:strict`, both test scripts, and the normal `npm run build`.
+  Use complete generated-type fixtures; verify visual/responsive changes in a browser separately.
+- Communication contracts: update Rust first, regenerate types, then run `npm run check:types` and frontend checks.
+- Documentation-only changes: check formatting, links, commands, and consistency with source; no server startup is needed.
+- Before finishing, inspect `git diff --check` and the diff; preserve unrelated staged/unstaged user changes.
 
-**Regatta information system** for the Heidelberger Regatta-Verband. Reads from a Microsoft SQL Server database managed by the Aquarius regatta management software and serves live race data, schedules, scoring, athlete/club info, and timekeeping via a web UI.
+# Conventions
 
-## Workspace Structure
+- Keep changes simple and focused. Add defensive checks only for actual requirements
+  or demonstrated failures, not hypothetical lifecycle problems.
+- Rust imports: one item per single-line `use`, no grouped braces; prefix external/std
+  imports with `::`, and local imports with `crate::`, `super::`, or `self::`.
+- Preserve documentation, including argument/return descriptions; fully document new methods/functions.
+- Import generated domain/communication types directly with `import type`. Do not edit
+  `ui5/webapp/model/generated/`, duplicate its contracts, or widen formatter inputs for incomplete test fixtures.
+- Keep XML-bound handlers and formatter APIs public; TypeScript does not check XML references.
+- Keep pure `model/Filters.ts` separate from `controller/FilterCategory.ts` UI controls;
+  race/heat filter categories remain explicit with view-specific paths and order.
+- Reuse `Base.controller.ts` / `BaseTable.controller.ts`, native `Controller.loadFragment`,
+  and shared `ModelNames`, `EventBus`, and `Routes` constants. Navigation state stays separate from backend objects.
 
-```
-regatta-infopoint/
-  Cargo.toml        # workspace root (resolver = "3", edition = "2024", rust-version = "1.100")
-  rust-toolchain.toml  # pins toolchain to 1.100 (minimal profile + clippy, rustfmt, rust-src, rust-analyzer)
-  aquarius/         # Aquarius TCP client library (real-time event streaming from Aquarius)
-  db/               # MS-SQL database layer: models, queries, connection pool, cache (library)
-  infoportal/       # Main web server / REST API (binary — the deployed service)
-  timekeeper/       # Terminal UI tool for live race timekeeping (binary)
-  ui5/              # SAP OpenUI5 TypeScript frontend (webapp/ → dist/)
-  doc/              # REST API HTTP file (rest_api.http)
-  .github/          # CI workflows + Dependabot
-  Dockerfile        # Multi-stage build (rust:1.100 builder, ubuntu:26.04 runtime)
-  .env              # Local dev environment variables
-```
+# Frontend and timekeeping
 
-## Crates
+- `ui5/scripts/generate-types.mjs` synchronizes committed `ts-rs` contracts using locked
+  `export_bindings` tests (no live DB needed). Both frontend builds generate types first;
+  watch excludes generated contracts to avoid rebuild loops.
+- German/English i18n loads before routing. Responsive table settings are independent;
+  pull-to-refresh follows touch capability and reuses DynamicPage's existing scroll delegate.
+- `ObjectIdentifier` table cells use a scoped `0.125rem` title/description gap;
+  detail crews remain visible on phones. Preserve cancellation styling via row `CustomData`.
+- Notification writes await completion and prevent duplicate Save requests. Polling/sockets
+  follow view visibility and release their own resources on cleanup.
+- Browser timekeeping uses cursor-paged 50-row database pages and regatta-scoped
+  `sessionStorage` for original pending captures. Never replay automatically or discard them
+  before persisted acknowledgement. Retries are explicit; heat/bib edits and deletes wait for confirmation.
+- Preserve original timestamp strings and sub-millisecond precision in cursors/comparisons;
+  correlate page replies so stale reads cannot undo confirmed captures, edits, or deletions.
+- Start choices use seeded heats; Finish choices use started heats. Track Aquarius status independently of WebSocket status.
+- Terminal captures use input-thread timestamps; rendering never queries SQL. Refresh after writes; failed captures remain available
+  for `s` to save. `q` protects pending captures; `Q` explicitly discards them.
 
-### `db` (library)
-Core database access layer. All domain models, raw SQL queries (tiberius, no ORM), bb8 connection pool (max 80 / min 30 idle), and stretto in-memory cache (TinyLFU, TTL-based, default 60s). Has `db/review.md`.
+# Server and configuration
 
-Key modules:
-- `db/src/aquarius.rs` — `Aquarius` struct: high-level query interface with cache-aside (`compute_if_missing`)
-- `db/src/aquarius/model/` — 19 domain model structs (`Regatta`, `Race`, `Heat`, `HeatEntry`, `HeatResult`, `Entry`, `Athlete`, `Crew`, `Club`, `AgeClass`, `BoatClass`, `Block`, `Schedule`, `Score`, `Statistics`, `Notification`, `Referee`, `Filters`, `Problems`), each with `From<&Row>` impl using named column constants
-- `db/src/error.rs` — `DbError` enum (`Tiberius`, `Pool`, `CacheMessage`, `CacheDriver`, `Custom`, `NotFound`); `NotFound` maps to HTTP 404 in `infoportal`
-- `db/src/tiberius/` — `connection.rs`, `pool.rs` (global pool), `user_pool.rs` (per-user pool for admin writes), `row_column.rs` (typed row deserialization traits)
-- `db/src/cache.rs` — `Cache<K,V>` / `Caches` abstraction
-- `db/src/timekeeper/` — `Timestamp` (persist start/finish times), `TimeStrip` (database-only regatta access)
-- `db/src/timekeeper/timestrip.rs` — `TimeStrip` provides immutable database paging (50 rows) and timestamp-scoped writes without retaining timestamps; the terminal owns and refreshes its displayed page after successful writes
-- `db/src/aquarius/flags_scraper.rs` — Scrapes athlete flag images
+- Config/defaults: `infoportal/src/config.rs`; root `.env` is ignored. Never commit credentials or production private keys.
+  Required: `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`.
 
-### `aquarius` (library)
-TCP client for the Aquarius native protocol. Provides real-time event streaming (`event.rs`, `messages.rs`, `client.rs`). Consumed by `infoportal` to drive WebSocket push on heat state changes. Has `aquarius/review.md`.
+| Variables                                            | Defaults / notes                                                      |
+| ---------------------------------------------------- | --------------------------------------------------------------------- |
+| `DB_PORT`, `DB_ENCRYPTION`                           | 1433, false                                                           |
+| `DB_POOL_MAX_SIZE`, `DB_POOL_MIN_IDLE`               | 80, 30                                                                |
+| `CACHE_TTL`, `ACTIVE_REGATTA_ID`                     | 60 seconds (valid 1–3600); regatta auto-selected unless overridden    |
+| `HTTP_PORT`, `HTTPS_PORT`, `HTTP_WORKERS`            | 8080, 8443, automatic workers                                         |
+| `HTTP_RL_MAX_REQUESTS`, `HTTP_RL_INTERVAL`           | 500 requests per 600 seconds                                          |
+| `AQUARIUS_HOST`, `AQUARIUS_PORT`, `AQUARIUS_TIMEOUT` | aquarius, 2048, 500 ms                                                |
+| `METRICS_HTTP_PORT`, `RUST_LOG`                      | Separate metrics listener 9090 (trusted network only); tracing filter |
 
-### `infoportal` (binary — main web server)
-Actix-Web server. REST API + WebSocket endpoints, static file serving (the UI5 SPA), Swagger UI at `/swagger-ui/`, Prometheus metrics at `/metrics`. Has `infoportal/review.md`.
+- Frontend `/infoportal/`, experimental v2 `/infoportal2/`; `/` redirects to the frontend.
+  API scope `/api`; reference `/swagger-ui/`, `/api-docs/openapi.json`, and [docs/rest_api.http](docs/rest_api.http).
+- Login posts JSON credentials to `/api/login`, authenticates a SQL Server user, and creates
+  a per-user pool/session. Use HTTPS: cookies are Secure, HttpOnly, SameSite=Strict. No HTTP Basic auth.
+- Scoring (`calculateScoring`), statistics, and monitoring/timekeeping WebSockets require a session;
+  notification management requires admin scope (`sa`/`admin`). Visible notifications and read acknowledgements are public.
+- Notification updates: omitted fields are unchanged; `null` clears text/priority, but not title/visibility.
+- TLS needs readable PEM certificate/PKCS#8 key (`HTTPS_CERT_PATH`, `HTTPS_KEY_PATH`,
+  default `./ssl/cert.pem`, `./ssl/key.pem`). Docker runtime UID 1001 must be able to read mounted files.
 
-Key modules:
-- `infoportal/src/config.rs` — `Config` singleton via `LazyLock`, all env var config with defaults
-- `infoportal/src/auth.rs` — HTTP Basic Auth extraction, per-user pool for write operations
-- `infoportal/src/http/server.rs` — HTTP+HTTPS listeners, rustls TLS, rate limiting, actix-session + actix-identity, Prometheus
-- `infoportal/src/http/rest_api/` — REST handler modules: `athlete`, `authentication`, `club`, `misc` (scoring/statistics/schedule), `notification`, `race`
-- `infoportal/src/http/ws/` — WebSocket handler modules: `monitoring` (metrics), `timekeeping`; shared heartbeat settings and registration live in `infoportal/src/http/ws.rs`
-- `infoportal/src/http/mod.rs` — Shared `/api` scope for REST and WebSocket endpoints
-- `infoportal/src/http/api_doc.rs` — utoipa OpenAPI aggregation
-- `infoportal/build.rs` — embeds git hash + build timestamp via `built` crate
+# CI and references
 
-Authentication: `Option<Identity>` on read endpoints; `auth::authenticate` → per-user pool for writes. No middleware — per-handler checks.
-
-### `timekeeper` (binary)
-Standalone ratatui TUI for entering race start/finish timestamps at the finish line. Uses the same `db` library. CLI args via clap. Tabs: heats, timestrip, logs. Has `build.rs` (embeds git hash + build timestamp via `built` crate). Has `timekeeper/review.md`.
-
-The app owns a database-only `TimeStrip`; `TimeStripTab` owns the latest 50-row display page plus unconfirmed session captures and preserves selection by timestamp. Input-thread timestamps prevent queued database work from shifting Start/Finish times. Capture/edit/delete operations refresh the page after persistence, and `r` performs a manual refresh; rendering never queries SQL. Failed captures stay visible with a footer warning and can be saved explicitly with `s`; `q` protects pending captures and `Q` discards them and quits.
-
-## Frontend (`ui5/`)
-SAP OpenUI5 TypeScript SPA. 18 XML views (App, Launchpad, RacesTable, RaceDetails, HeatsTable, HeatDetails, AthletesTable, AthleteDetails, ClubsTable, ClubDetails, ScoringTable, ScheduleTable, Statistics, Timekeeping, Map, Monitoring, Notifications, Problems) + 10 XML fragments (HeatsTable, HeatsFilterDialog, HeatsSortDialog, RacesFilterDialog, RacesSortDialog, AthletesSortDialog, ClubsTableSortDialog, LoginPopover, TimekeepingAquarius, TimekeepingTimestrip). One TypeScript controller per view. Leaflet 1.9.x for the map view. i18n: German + English.
-
-Build: `@ui5/cli` v4 (ui5.yaml, specVersion 4.0) with `ui5-tooling-modules-task` (npm bundle) and `ui5-tooling-transpile-task` (TS → JS). Built assets committed to `ui5/dist/` and served from Docker.
-
-## Database
-MS-SQL Server (Aquarius schema — externally managed, no migrations in this repo). Raw parameterized SQL via tiberius (`@P1`, `@P2`, ...). Column names as `const` strings to reduce typos. Authentication uses SQL Server users; admin ops get a dedicated per-user connection pool.
-
-# REST API
-
-Base URL: `http://localhost:8080` (local), `https://info.regatta-hd.de` (production). Full API reference: `doc/rest_api.http`.
-
-**Public endpoints:**
-- `GET /api/active_regatta`
-- `GET /api/regattas/{id}/races` · `/heats` · `/clubs` · `/athletes` · `/filters` · `/notifications` · `/scoring` · `/statistics` · `/schedule`
-- `GET /api/heats/{id}` · `/races/{id}` · `/athletes/{id}` · `/athletes/{id}/entries`
-- `GET /api/regattas/{id}/clubs/{club_id}` · `/clubs/{club_id}/entries`
-- `GET /api/regattas/{id}/races/club-conflicts`
-- WS `GET /api/monitoring` · `/api/timekeeping`
-
-**Authenticated (HTTP Basic / session):**
-- `POST /api/login` · `POST /api/logout` · `GET /api/identity`
-- `POST /api/regattas/{id}/notifications` · `PUT /api/notifications/{id}` · `DELETE /api/notifications/{id}` · `POST /api/notifications/{id}/read`
-
-# Configuration (Environment Variables)
-
-| Variable | Default | Required | Description |
-|---|---|---|---|
-| `DB_HOST` | — | YES | MS-SQL server hostname |
-| `DB_PORT` | `1433` | — | MS-SQL port |
-| `DB_NAME` | — | YES | Database name |
-| `DB_USER` | — | YES | DB username |
-| `DB_PASSWORD` | — | YES | DB password |
-| `DB_ENCRYPTION` | `false` | — | Enable TLS for DB connection |
-| `DB_POOL_MAX_SIZE` | `80` | — | Max pool connections |
-| `DB_POOL_MIN_IDLE` | `30` | — | Min idle connections |
-| `HTTP_PORT` | `8080` | — | HTTP port |
-| `HTTP_WORKERS` | (auto) | — | Number of HTTP workers |
-| `HTTPS_PORT` | `8443` | — | HTTPS port |
-| `HTTPS_CERT_PATH` | `./ssl/cert.pem` | — | TLS certificate |
-| `HTTPS_KEY_PATH` | `./ssl/key.pem` | — | TLS private key |
-| `HTTP_RL_MAX_REQUESTS` | `500` | — | Rate limit requests |
-| `HTTP_RL_INTERVAL` | `600` | — | Rate limit window (seconds) |
-| `ACTIVE_REGATTA_ID` | (auto from DB) | — | Override active regatta |
-| `CACHE_TTL` | `60` | — | Cache TTL in seconds (max 3600) |
-| `AQUARIUS_HOST` | `aquarius` | — | Aquarius TCP host |
-| `AQUARIUS_PORT` | `2048` | — | Aquarius TCP port |
-| `AQUARIUS_TIMEOUT` | `500` | — | Aquarius connection timeout (ms) |
-| `METRICS_HTTP_PORT` | `9090` | — | Prometheus metrics port |
-| `RUST_LOG` | — | — | Tracing filter |
-
-Local `.env` example:
-```
-DB_HOST=data
-DB_NAME=Regatta_2026
-DB_USER=<user>
-DB_PASSWORD=<password>
-RUST_LOG=infoportal=info
-```
-
-# CI / Build
-
-Three GitHub Actions workflows:
-
-- **`ci.yaml`** — push/PR to main: `cargo fmt --check` → `cargo clippy -- -D warnings` → `cargo test --workspace` (with Tailscale VPN + DB secrets for integration tests)
-- **`build_and_push_docker.yml`** — push to main: builds and pushes `ofterdinger/regatta-infoportal:latest` (linux/amd64) to Docker Hub
-- **`coverage.yml`** — push to main: `cargo llvm-cov --workspace --all-features --codecov`, uploads to Codecov
-
-Docker image: multi-stage (`rust:1.100` builder with Node.js 24, `ubuntu:26.04` runtime, non-root UID 1001, ports 8080/8443).
-
-# Rust Toolchain
-
-- Pinned: **1.100** (stable), edition **2024** (`rust-toolchain.toml`, profile `minimal` + clippy, rustfmt, rust-src, rust-analyzer)
-- `unsafe_code = "forbid"` and `unsafe_op_in_unsafe_fn = "forbid"` enforced workspace-wide
-- All clippy lints set to `warn`
-- Release profile: `lto = "fat"`, `codegen-units = 1`
-
-# Key Files
-
-- `Cargo.toml` — workspace root (resolver 3, shared dependencies, workspace lints)
-- `ui5/package.json` — UI5 frontend deps and scripts
-- `ui5/ui5.yaml` — UI5 Tooling config (specVersion 4.0)
-- `.env` — local dev config
-- `doc/rest_api.http` — full REST API reference with example requests
-- `ssl/cert.pem`, `ssl/key.pem` — local TLS certificates
-
-# Skills
-
-- For repository code reviews, load `review` from `.claude/skills/review/SKILL.md`. It contains the review workflow, project-specific checks, and reporting guidelines.
-
-# MCP Servers
-
-- For UI5 related tasks or questions use MCP `@ui5/mcp-server`
+- `.github/workflows/ci.yaml`: independent frontend checks and Rust fmt/Clippy/rustdoc/tests;
+  Rust integration tests use Tailscale and DB secrets.
+- Docker workflow publishes `ofterdinger/regatta-infoportal:latest` (`linux/amd64`);
+  coverage workflow uploads `cargo llvm-cov` results to Codecov. Docker builds the UI and uses Ubuntu 26.04 at runtime.
+- Detailed frontend guidance: [ui5/README.md](ui5/README.md). Deployment: [README.md](README.md).
+- For code reviews, load `.claude/skills/review/SKILL.md`; `review.md` reports are ignored local artifacts.
+- For UI5 tasks/questions, use MCP `@ui5/mcp-server`.
