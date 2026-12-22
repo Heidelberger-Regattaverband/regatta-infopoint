@@ -147,18 +147,26 @@ buttons and pull indicators share completion/error feedback and cleanup.
 `npm run watch` uses the standard `onchange` CLI, with no custom watch runner:
 
 ```bash
-onchange --initial --jobs 1 --exclude "webapp/model/generated/**" "webapp/**/*" -- npm run build
+onchange --initial --verbose --jobs 1 --await-write-finish 300 --filter add --filter change --filter unlink --exclude "webapp/model/generated" --exclude "webapp/model/generated/**" --exclude "**/.DS_Store" "webapp/**/*" -- npm run build
 ```
 
 It builds once at startup and excludes generated contracts, including newly
-created files, so generation cannot retrigger its own build. `--jobs 1` queues
+created files, so generation cannot retrigger its own build. Only file add/change/
+unlink events trigger builds; directory events and macOS `.DS_Store` metadata are
+ignored. This prevents filesystem metadata churn from feeding the build queue.
+`--await-write-finish 300` waits for file writes to settle before emitting changes.
+Verbose output identifies each triggering file and build completion.
+
+`--jobs 1` queues
 source-change builds sequentially. It does not kill an active build or coalesce
 queued source changes; each queued command finishes before the next starts.
 Build failures do not prevent queued or later source changes from rebuilding.
 
 This serialization applies within one watcher; do not run a separate build
 against the same `dist/` while watch mode is active. `npm run test:types` includes
-isolated watcher/queue regressions and never builds application assets.
+isolated watcher/queue regressions for native and polling backends, including
+generated contracts, directory changes, metadata writes, and failed builds. It
+never builds application assets.
 
 ## Which tool does what?
 
@@ -290,6 +298,12 @@ for production dependencies only). Do not apply `npm audit fix --force` blindly;
 its suggested major-version changes can break UI5 tooling.
 
 ## VS Code
+
+The root `.vscode/tasks.json` starts the npm watcher from `ui5/` on folder open,
+with one task instance per window. Its background matcher uses `onchange` build
+start/completion messages and inherits TypeScript diagnostics from `$tsc`.
+Do not use `$tsc-watch`: `npm run watch` runs discrete builds, not `tsc --watch`.
+Failed builds also release the task's busy state, while the watcher stays active.
 
 Install the recommended **ESLint** and **Prettier - Code formatter** extensions.
 Recommendations are listed in the root `.vscode/extensions.json`. The XML plugin

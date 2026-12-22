@@ -17,7 +17,7 @@
     "check": "npm run ts-typecheck && npm run lint && npm run format:check",
     "test:async": "node --test test/async-callbacks.test.mjs",
     "test:types": "node --test test/generated-types.test.mjs test/watch-build.test.mjs",
-    "watch": "onchange --initial --jobs 1 --exclude \"webapp/model/generated/**\" \"webapp/**/*\" -- npm run build"
+    "watch": "onchange --initial --verbose --jobs 1 --await-write-finish 300 --filter add --filter change --filter unlink --exclude \"webapp/model/generated\" --exclude \"webapp/model/generated/**\" --exclude \"**/.DS_Store\" \"webapp/**/*\" -- npm run build"
   },
   "dependencies": {
     "leaflet": "^1.9.4"

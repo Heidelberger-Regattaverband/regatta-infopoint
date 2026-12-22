@@ -91,7 +91,7 @@ use isolated stubs, not a live browser/backend. More commands: [ui5/README.md](u
 
 - `ui5/scripts/generate-types.mjs` synchronizes committed `ts-rs` contracts using locked
   `export_bindings` tests (no live DB needed). Both frontend builds generate types first;
-  watch excludes generated contracts to avoid rebuild loops.
+  watch ignores generated contracts, directory events, and macOS metadata to avoid rebuild loops.
 - German/English i18n loads before routing. Responsive table settings are independent;
   pull-to-refresh follows touch capability and reuses DynamicPage's existing scroll delegate.
 - `ObjectIdentifier` table cells use a scoped `0.125rem` title/description gap;
