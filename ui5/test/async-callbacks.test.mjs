@@ -1550,6 +1550,22 @@ function loadFormatter(locale = "de") {
 }
 
 test("state lookup tables preserve labels, highlights, cancellation, and unknown-value defaults", () => {
+  const race = {
+    id: 1,
+    number: "101",
+    shortLabel: "M1x",
+    longLabel: "Single",
+    comment: "",
+    distance: 1500,
+    lightweight: false,
+    state: 0,
+    cancelled: false,
+    entriesCount: 1,
+    seeded: false,
+    groupMode: 0,
+    heatsCount: 1
+  };
+  const heat = { id: 1, number: 1, roundCode: "F", groupValue: 0, state: 0, cancelled: false, round: 64 };
   for (const locale of ["de", "en"]) {
     const formatter = loadFormatter(locale);
     const bundle = readBundle(locale);
@@ -1562,8 +1578,8 @@ test("state lookup tables preserve labels, highlights, cancellation, and unknown
       [5, "heat.state.started", "Indication03"],
       [6, "heat.state.started", "Indication03"]
     ]) {
-      assert.equal(formatter.raceStateLabel({ state }), bundle.getText(key));
-      assert.equal(formatter.raceStateHighlight({ state }), color);
+      assert.equal(formatter.raceStateLabel({ ...race, state }), bundle.getText(key));
+      assert.equal(formatter.raceStateHighlight({ ...race, state }), color);
     }
     for (const [state, key, color] of [
       [0, "common.scheduled", undefined],
@@ -1573,20 +1589,19 @@ test("state lookup tables preserve labels, highlights, cancellation, and unknown
       [5, "heat.state.finished", "Indication06"],
       [6, "heat.state.photoFinish", "Indication07"]
     ]) {
-      assert.equal(formatter.heatStateLabel({ state }), bundle.getText(key));
-      assert.equal(formatter.heatStateHighlight({ state }), color);
+      assert.equal(formatter.heatStateLabel({ ...heat, state }), bundle.getText(key));
+      assert.equal(formatter.heatStateHighlight({ ...heat, state }), color);
     }
+    // Deliberately malformed runtime values still exercise the existing fallback behavior.
     for (const state of [undefined, 99, "1", "constructor"]) {
-      assert.equal(formatter.raceStateLabel({ state }), bundle.getText("common.scheduled"));
-      assert.equal(formatter.raceStateHighlight({ state }), undefined);
-      assert.equal(formatter.heatStateLabel({ state }), bundle.getText("common.scheduled"));
-      assert.equal(formatter.heatStateHighlight({ state }), undefined);
+      assert.equal(formatter.raceStateLabel({ ...race, state }), bundle.getText("common.scheduled"));
+      assert.equal(formatter.raceStateHighlight({ ...race, state }), undefined);
+      assert.equal(formatter.heatStateLabel({ ...heat, state }), bundle.getText("common.scheduled"));
+      assert.equal(formatter.heatStateHighlight({ ...heat, state }), undefined);
       for (const kind of ["race", "heat"]) {
-        assert.equal(
-          formatter[`${kind}StateLabel`]({ state, cancelled: true }),
-          bundle.getText("heat.state.cancelled")
-        );
-        assert.equal(formatter[`${kind}StateHighlight`]({ state, cancelled: true }), "Indication02");
+        const cancelled = { ...(kind === "race" ? race : heat), state, cancelled: true };
+        assert.equal(formatter[`${kind}StateLabel`](cancelled), bundle.getText("heat.state.cancelled"));
+        assert.equal(formatter[`${kind}StateHighlight`](cancelled), "Indication02");
       }
     }
     assert.equal(formatter.raceStateLabel(undefined), "");
@@ -1654,37 +1669,52 @@ test("weekday labels follow the selected locale without shifting UTC calendar da
 });
 
 test("crew, boat, and age-group labels localize display words while preserving names and domain codes", () => {
-  const athlete = { firstName: "Ada", lastName: "River", year: 2000, club: {} };
+  const club = { id: 1, city: "Heidelberg" };
+  const athlete = { id: 1, firstName: "Ada", lastName: "River", year: "2000", gender: "W", club };
+  const crew = { id: 1, pos: 1, cox: false, athlete, roundFrom: 0, roundTo: 64 };
+  const entry = { id: 1, shortLabel: "M1x", cancelled: false, club };
   for (const [locale, cox, boat, ageClass] of [
     ["de", "St", "Boot", "AK"],
     ["en", "Cox", "Boat", "Age group"]
   ]) {
     const formatter = loadFormatter(locale);
-    assert.equal(formatter.crewLabel([{ cox: true, athlete }]), `${cox}: Ada River (2000)`);
-    assert.equal(formatter.crewLabel([{ cox: false, pos: 2, athlete }]), "2: Ada River (2000)");
-    assert.equal(
-      formatter.boatLabel(2, { shortLabel: "M1x", groupValue: 4, boatNumber: 2 }),
-      `M1x - ${ageClass} B - ${boat} 2`
-    );
-    assert.equal(formatter.boatLabel(0, { shortLabel: "M1x", boatNumber: 2 }), `M1x - ${boat} 2`);
-    assert.equal(formatter.boatLabel(0, { shortLabel: "M1x" }), "M1x");
+    assert.equal(formatter.crewLabel([{ ...crew, cox: true }]), `${cox}: Ada River (2000)`);
+    assert.equal(formatter.crewLabel([{ ...crew, pos: 2 }]), "2: Ada River (2000)");
+    assert.equal(formatter.boatLabel(2, { ...entry, groupValue: 4, boatNumber: 2 }), `M1x - ${ageClass} B - ${boat} 2`);
+    assert.equal(formatter.boatLabel(0, { ...entry, boatNumber: 2 }), `M1x - ${boat} 2`);
+    assert.equal(formatter.boatLabel(0, entry), "M1x");
     assert.equal(formatter.boatLabel(0, undefined), "");
     assert.equal(formatter.crewLabel([]), "");
   }
 });
 
 test("group-value labels preserve all A-J codes, localization, and unknown-value behavior", () => {
+  const race = {
+    id: 1,
+    number: "101",
+    shortLabel: "M1x",
+    longLabel: "Single",
+    comment: "",
+    distance: 1500,
+    lightweight: false,
+    state: 0,
+    cancelled: false,
+    entriesCount: 1,
+    seeded: false,
+    groupMode: 2,
+    heatsCount: 1,
+    ageClass: { id: 1, caption: "Masters", abbreviation: "MM", suffix: "", gender: "M", numSubClasses: 1 }
+  };
+  const heat = { id: 1, number: 1, roundCode: "", groupValue: 0, state: 0, cancelled: false, round: 64, race };
+  const entry = { id: 1, shortLabel: "M1x", cancelled: false, club: { id: 1, city: "Heidelberg" } };
   for (const locale of ["de", "en"]) {
     const formatter = loadFormatter(locale);
     const prefix = readBundle(locale).getText("common.ageClassAbbr");
     Array.from("ABCDEFGHIJ").forEach((letter, index) => {
       const groupValue = index * 4;
       assert.equal(formatter.groupValueLabel(groupValue), `${prefix} ${letter}`);
-      assert.equal(formatter.boatLabel(2, { shortLabel: "M1x", groupValue }), `M1x - ${prefix} ${letter}`);
-      assert.equal(
-        formatter.heatLabel({ groupValue, race: { ageClass: { numSubClasses: 1 } } }),
-        `${prefix} ${letter}`
-      );
+      assert.equal(formatter.boatLabel(2, { ...entry, groupValue }), `M1x - ${prefix} ${letter}`);
+      assert.equal(formatter.heatLabel({ ...heat, groupValue }), `${prefix} ${letter}`);
     });
     for (const value of [-1, 1, 5, 37, NaN, Infinity, -Infinity, undefined, null, "4", "A", "toString", {}, []]) {
       assert.equal(formatter.groupValueLabel(value), "", `${locale}: unknown value ${String(value)}`);
@@ -5364,8 +5394,11 @@ test("component model and channel signatures reject unsupported names and broad 
     import type { Filters } from "./generated/rest/Filters";
     import type { Notification } from "./generated/rest/Notification";
     import type { Athlete } from "./generated/rest/Athlete";
+    import type { AgeClass } from "./generated/rest/AgeClass";
     import type { Club } from "./generated/rest/Club";
+    import type { Crew } from "./generated/rest/Crew";
     import type { Entry } from "./generated/rest/Entry";
+    import type { HeatEntry } from "./generated/rest/HeatEntry";
     import type { Credentials } from "./generated/rest/Credentials";
     import type { Statistics } from "./generated/rest/Statistics";
     import type { ClubConflictRace } from "./generated/rest/ClubConflictRace";
@@ -5424,32 +5457,62 @@ test("component model and channel signatures reject unsupported names and broad 
     const numericYear: Athlete = { ...athlete, year: 2000 };
     const entry: Entry = { id: 1, shortLabel: "Club", cancelled: false, club, race, heats: [{ id: 2, number: 1, roundCode: "F", groupValue: 0, state: 0, cancelled: false, round: 64 }] };
 
-    // Formatters accept full generated payloads and partial inputs without restricting their fields.
+    const ageClass: AgeClass = { id: 1, caption: "Masters", abbreviation: "MM", suffix: "", gender: "M", numSubClasses: 1 };
+    const heat: Heat = { ...heatWithoutOptionalFields, race: { ...race, ageClass } };
+    const heatEntry: HeatEntry = { id: 1, lane: 1, entry, result: { rankSort: 1, rankLabel: "1", result: "", netTime: 0, points: 0 } };
+    const crew: Crew = { id: 1, pos: 1, cox: true, athlete, roundFrom: 0, roundTo: 64 };
+
+    // Formatters accept complete generated payloads and missing data during loading.
     Formatter.raceLabel(race);
-    Formatter.raceLabel({ shortLabel: "M1x", comment: "Final" });
-    Formatter.raceLabel({ id: 47, shortLabel: "M1x" });
-    Formatter.nrRaceLabel({ number: "115a", shortLabel: "M1x" });
-    Formatter.nrRaceLabel({ id: 47, number: "115a", shortLabel: "M1x" });
-    Formatter.raceStateLabel({ id: 47, state: 0 });
-    Formatter.raceStateHighlight({ id: 47, cancelled: false });
-    Formatter.distanceLabel({ id: 47, distance: 1500 });
-    Formatter.raceEntryHighlight({ id: 47, cancelled: false }, { id: 1, cancelled: false });
-    Formatter.heatsLabel({ id: 47, heatsCount: 1 }, [heatWithoutOptionalFields]);
-    Formatter.heatStateLabel({ id: 2, state: 0 });
-    Formatter.heatStateHighlight({ id: 2, cancelled: false });
-    Formatter.heatLabel({ roundCode: "F", groupValue: 0, race: { ageClass: { numSubClasses: 1 } } });
-    Formatter.heatEntryHighlight({ entry: { cancelled: false }, result: { rankSort: 1 } });
-    Formatter.athleteLabel({ firstName: "Ada", lastName: "Example", year: "2000", club: { shortName: "Club" } });
-    Formatter.crewLabel([{ athlete, cox: true }]);
-    Formatter.boatLabel(0, { id: 1, shortLabel: "Club" });
-    Formatter.bibBoatLabel(0, { shortLabel: "Club", bib: 1 });
-    Formatter.bibBoatLabel(0, { id: 1, shortLabel: "Club", bib: 1 });
-    // @ts-expect-error A partial label input is not a complete backend race payload.
+    Formatter.nrRaceLabel(race);
+    Formatter.raceStateLabel(race);
+    Formatter.raceStateHighlight(race);
+    Formatter.distanceLabel(race);
+    Formatter.raceEntryHighlight(race, entry);
+    Formatter.heatsLabel(race, [heat]);
+    Formatter.heatStateLabel(heat);
+    Formatter.heatStateHighlight(heat);
+    Formatter.heatLabel(heat);
+    Formatter.heatEntryHighlight(heatEntry);
+    Formatter.athleteLabel(athlete);
+    Formatter.crewLabel([crew]);
+    Formatter.boatLabel(0, entry);
+    Formatter.bibBoatLabel(0, { ...entry, bib: 1 });
+    Formatter.raceLabel(undefined);
+    Formatter.nrRaceLabel(undefined);
+    Formatter.raceStateLabel(undefined);
+    Formatter.raceStateHighlight(undefined);
+    Formatter.distanceLabel(undefined);
+    Formatter.raceEntryHighlight(undefined, undefined);
+    Formatter.heatsLabel(undefined, undefined);
+    Formatter.heatStateLabel(undefined);
+    Formatter.heatStateHighlight(undefined);
+    Formatter.heatLabel(undefined);
+    Formatter.heatEntryHighlight(undefined);
+    Formatter.athleteLabel(undefined);
+    Formatter.crewLabel(undefined);
+    Formatter.boatLabel(0, undefined);
+    Formatter.bibBoatLabel(0, undefined);
+    // @ts-expect-error Incomplete objects are not complete backend race payloads.
     const incompleteRace: Race = { shortLabel: "M1x" };
-    // @ts-expect-error Partial formatter inputs still retain generated string race numbers.
-    Formatter.nrRaceLabel({ number: 115 });
-    // @ts-expect-error Partial formatter inputs still retain generated numeric bibs.
-    Formatter.bibBoatLabel(0, { bib: "1" });
+    // @ts-expect-error Race formatters require complete race objects when data is supplied.
+    Formatter.raceLabel({ shortLabel: "M1x" });
+    // @ts-expect-error Heat formatters require complete heat objects when data is supplied.
+    Formatter.heatStateLabel({ state: 0 });
+    // @ts-expect-error Boat formatters require complete entry objects when data is supplied.
+    Formatter.boatLabel(0, { shortLabel: "Club" });
+    // @ts-expect-error Nested age classes use the complete generated contract.
+    Formatter.heatLabel({ ...heat, race: { ...race, ageClass: { numSubClasses: 1 } } });
+    // @ts-expect-error Heat-entry highlights use the complete generated result contract.
+    Formatter.heatEntryHighlight({ ...heatEntry, result: { rankSort: 1 } });
+    // @ts-expect-error Athlete labels use the complete generated club contract.
+    Formatter.athleteLabel({ ...athlete, club: { shortName: "Club" } });
+    // @ts-expect-error Crew labels require complete crew objects.
+    Formatter.crewLabel([{ athlete, cox: true }]);
+    // @ts-expect-error Formatter inputs retain generated string race numbers.
+    Formatter.nrRaceLabel({ ...race, number: 115 });
+    // @ts-expect-error Formatter inputs retain generated numeric bibs.
+    Formatter.bibBoatLabel(0, { ...entry, bib: "1" });
 
     function bundleContract(component: Component): void {
       const pending: ResourceBundle | undefined = component.getResourceBundle();

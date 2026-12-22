@@ -8,26 +8,7 @@ import type { Heat } from "./generated/rest/Heat";
 import type { Entry } from "./generated/rest/Entry";
 import type { HeatEntry } from "./generated/rest/HeatEntry";
 import type { Athlete } from "./generated/rest/Athlete";
-import type { Club } from "./generated/rest/Club";
 import type { Crew } from "./generated/rest/Crew";
-import type { AgeClass } from "./generated/rest/AgeClass";
-
-// XML formatters can receive partial label inputs while models are initializing.
-// Keep those input contracts local and derive all domain field types from Rust.
-type HeatLabelInput = Partial<Pick<Heat, "label" | "roundCode" | "groupValue">> & {
-  race?: { ageClass?: Partial<Pick<AgeClass, "numSubClasses">> };
-};
-
-type HeatEntryHighlightInput = {
-  entry: Partial<Pick<HeatEntry["entry"], "cancelled">>;
-  result?: Partial<Pick<NonNullable<HeatEntry["result"]>, "rankSort">>;
-};
-
-type AthleteLabelInput = Pick<Athlete, "firstName" | "lastName" | "year"> & {
-  club: Pick<Club, "abbreviation" | "shortName" | "longName">;
-};
-
-type CrewLabelInput = Partial<Pick<Crew, "cox" | "pos">> & { athlete: AthleteLabelInput };
 
 /** Translation key and optional highlight belonging to one backend state code. */
 interface StateDescription {
@@ -169,7 +150,7 @@ export default class Formatter {
    * @param race - Race with a short label and optional comment.
    * @returns The formatted race label, or an empty string when the race or its short label is missing.
    */
-  static raceLabel(race?: Partial<Race>): string {
+  static raceLabel(race?: Race): string {
     if (!race?.shortLabel) {
       return "";
     }
@@ -188,7 +169,7 @@ export default class Formatter {
    * @param race - Race with a number, short label, and optional comment.
    * @returns The race label with a number prefix, or an empty string when the race, its number, or its short label is missing.
    */
-  static nrRaceLabel(race?: Partial<Race>): string {
+  static nrRaceLabel(race?: Race): string {
     if (!race?.number) {
       return "";
     }
@@ -203,7 +184,7 @@ export default class Formatter {
    * @param race - Race whose cancellation flag and state determine its color.
    * @returns The indication color or undefined if no highlighting needed
    */
-  static raceStateHighlight(race?: Partial<Race>): IndicationColor | undefined {
+  static raceStateHighlight(race?: Race): IndicationColor | undefined {
     if (!race) {
       return undefined;
     }
@@ -222,7 +203,7 @@ export default class Formatter {
    * @param race - Race whose cancellation flag takes precedence over its state.
    * @returns The localized race state label, or an empty string when no race is supplied.
    */
-  static raceStateLabel(race?: Partial<Race>): string {
+  static raceStateLabel(race?: Race): string {
     if (!race) {
       return "";
     }
@@ -240,7 +221,7 @@ export default class Formatter {
    * @param race - Race with a distance in meters.
    * @returns The distance with an `m` suffix, or an empty string when the race or a nonzero distance is missing.
    */
-  static distanceLabel(race?: Partial<Race>): string {
+  static distanceLabel(race?: Race): string {
     return race?.distance ? `${race.distance}m` : "";
   }
 
@@ -251,7 +232,7 @@ export default class Formatter {
    * @param entry - Entry to highlight.
    * @returns The indication color for the entry
    */
-  static raceEntryHighlight(race?: Partial<Race>, entry?: Partial<Entry>): IndicationColor {
+  static raceEntryHighlight(race?: Race, entry?: Entry): IndicationColor {
     // https://experience.sap.com/fiori-design-web/quartz-light-colors/#indication-colors
     if (entry?.cancelled || race?.cancelled) {
       return IndicationColor.Indication02; // cancelled -> red
@@ -270,7 +251,7 @@ export default class Formatter {
    * @param heats - Heats to display, excluding cancelled ones.
    * @returns Joined labels, or the localized "none" label when the race has no heat count or the list is empty.
    */
-  static heatsLabel(race?: Partial<Race>, heats?: Heat[]): string {
+  static heatsLabel(race?: Race, heats?: Heat[]): string {
     if (!race?.heatsCount || !heats?.length) {
       return Formatter.i18n("sorting.none");
     }
@@ -293,7 +274,7 @@ export default class Formatter {
    * @param heatEntry - Entry with an optional result; cancellation takes precedence over result highlighting.
    * @returns The indication color for the heat entry
    */
-  static heatEntryHighlight(heatEntry?: HeatEntryHighlightInput): IndicationColor {
+  static heatEntryHighlight(heatEntry?: HeatEntry): IndicationColor {
     if (!heatEntry) {
       return IndicationColor.Indication05; // default -> blue
     }
@@ -321,7 +302,7 @@ export default class Formatter {
    * @param athlete - Athlete with birth year and club information.
    * @returns The athlete's name, birth year, and available club label, or an empty string when no athlete is supplied.
    */
-  static athleteLabel(athlete?: AthleteLabelInput): string {
+  static athleteLabel(athlete?: Athlete): string {
     if (!athlete) {
       return "";
     }
@@ -346,7 +327,7 @@ export default class Formatter {
    * @param crews - Crew members in display order; coxswains use a localized abbreviation as their position label.
    * @returns Comma-separated position and athlete labels, or an empty string when the crew list is missing or empty.
    */
-  static crewLabel(crews?: CrewLabelInput[]): string {
+  static crewLabel(crews?: Crew[]): string {
     if (!crews?.length) {
       return "";
     }
@@ -366,7 +347,7 @@ export default class Formatter {
    * @param entry - Entry providing the label and optional boat number.
    * @returns The boat label with applicable grouping/comment/boat-number details, or an empty string when the entry or short label is missing.
    */
-  static boatLabel(groupMode: number, entry?: Partial<Entry>): string {
+  static boatLabel(groupMode: number, entry?: Entry): string {
     if (!entry?.shortLabel) {
       return "";
     }
@@ -395,7 +376,7 @@ export default class Formatter {
    * @param entry - Entry providing the optional bib prefix.
    * @returns Formatted boat label with bib number
    */
-  static bibBoatLabel(groupMode: number, entry?: Partial<Entry>): string {
+  static bibBoatLabel(groupMode: number, entry?: Entry): string {
     const boatLabel = Formatter.boatLabel(groupMode, entry);
     return entry?.bib ? `${entry.bib} - ${boatLabel}` : boatLabel;
   }
@@ -456,7 +437,7 @@ export default class Formatter {
    * @param heat - Heat whose cancellation flag takes precedence over its state code.
    * @returns The localized state label, or `undefined` when no heat is supplied.
    */
-  static heatStateLabel(heat?: Partial<Heat>): string | undefined {
+  static heatStateLabel(heat?: Heat): string | undefined {
     if (!heat) {
       return undefined;
     }
@@ -484,7 +465,7 @@ export default class Formatter {
    * @param heat - Heat whose cancellation flag and state determine its color.
    * @returns The indication color or undefined if no highlighting needed
    */
-  static heatStateHighlight(heat?: Partial<Heat>): IndicationColor | undefined {
+  static heatStateHighlight(heat?: Heat): IndicationColor | undefined {
     if (!heat) {
       return undefined;
     }
@@ -503,7 +484,7 @@ export default class Formatter {
    * @param heat - Heat providing optional age-subclass information, a round code, and the display `label` (not a numeric heat number).
    * @returns Joined age-group, round, and display-label text, or an empty string when no heat or applicable label information is supplied.
    */
-  static heatLabel(heat?: HeatLabelInput): string {
+  static heatLabel(heat?: Heat): string {
     if (!heat) {
       return "";
     }
