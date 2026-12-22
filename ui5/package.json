@@ -31,11 +31,11 @@
     "@ui5/linter": "^1.23.10",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
-    "globals": "^17.15.0",
+    "globals": "^17.15.1",
     "onchange": "^7.1.0",
     "prettier": "^3.10.3",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.76.0",
+    "typescript-eslint": "^8.77.0",
     "ui5-tooling-modules": "^3.43.3",
     "ui5-tooling-transpile": "^3.14.2"
   },
