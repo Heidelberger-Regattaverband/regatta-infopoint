@@ -455,7 +455,7 @@ export default class Formatter {
    * @param heatState - Optional Aquarius numeric heat-state code.
    * @returns The localized state label, falling back to the scheduled label for missing or unknown codes.
    */
-  private static heatStateLabel2(heatState?: number): string | undefined {
+  static heatStateLabel2(heatState?: number): string | undefined {
     return Formatter.i18n(HEAT_STATES.get(heatState ?? -1)?.label ?? "common.scheduled");
   }
 
