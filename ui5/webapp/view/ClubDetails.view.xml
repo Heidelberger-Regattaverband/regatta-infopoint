@@ -136,7 +136,6 @@
             <items>
               <ColumnListItem
                 type="Navigation"
-                vAlign="{=${device>/system/phone}?'Top':'Inherit'}"
                 highlight="{parts:[{path:'entries>race'},{path:'entries>'}],formatter:'.formatter.raceEntryHighlight'}"
               >
                 <!-- CustomData writes data-cancelled="true/false" as a DOM attribute on the row element.
