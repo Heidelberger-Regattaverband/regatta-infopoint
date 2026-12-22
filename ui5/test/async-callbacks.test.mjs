@@ -5424,20 +5424,31 @@ test("component model and channel signatures reject unsupported names and broad 
     const numericYear: Athlete = { ...athlete, year: 2000 };
     const entry: Entry = { id: 1, shortLabel: "Club", cancelled: false, club, race, heats: [{ id: 2, number: 1, roundCode: "F", groupValue: 0, state: 0, cancelled: false, round: 64 }] };
 
-    // Full generated payloads remain distinct from the narrow inputs accepted by label helpers.
+    // Formatters accept full generated payloads and partial inputs without restricting their fields.
     Formatter.raceLabel(race);
     Formatter.raceLabel({ shortLabel: "M1x", comment: "Final" });
+    Formatter.raceLabel({ id: 47, shortLabel: "M1x" });
     Formatter.nrRaceLabel({ number: "115a", shortLabel: "M1x" });
+    Formatter.nrRaceLabel({ id: 47, number: "115a", shortLabel: "M1x" });
+    Formatter.raceStateLabel({ id: 47, state: 0 });
+    Formatter.raceStateHighlight({ id: 47, cancelled: false });
+    Formatter.distanceLabel({ id: 47, distance: 1500 });
+    Formatter.raceEntryHighlight({ id: 47, cancelled: false }, { id: 1, cancelled: false });
+    Formatter.heatsLabel({ id: 47, heatsCount: 1 }, [heatWithoutOptionalFields]);
+    Formatter.heatStateLabel({ id: 2, state: 0 });
+    Formatter.heatStateHighlight({ id: 2, cancelled: false });
     Formatter.heatLabel({ roundCode: "F", groupValue: 0, race: { ageClass: { numSubClasses: 1 } } });
     Formatter.heatEntryHighlight({ entry: { cancelled: false }, result: { rankSort: 1 } });
     Formatter.athleteLabel({ firstName: "Ada", lastName: "Example", year: "2000", club: { shortName: "Club" } });
     Formatter.crewLabel([{ athlete, cox: true }]);
+    Formatter.boatLabel(0, { id: 1, shortLabel: "Club" });
     Formatter.bibBoatLabel(0, { shortLabel: "Club", bib: 1 });
+    Formatter.bibBoatLabel(0, { id: 1, shortLabel: "Club", bib: 1 });
     // @ts-expect-error A partial label input is not a complete backend race payload.
     const incompleteRace: Race = { shortLabel: "M1x" };
-    // @ts-expect-error Narrow formatter inputs still retain generated string race numbers.
+    // @ts-expect-error Partial formatter inputs still retain generated string race numbers.
     Formatter.nrRaceLabel({ number: 115 });
-    // @ts-expect-error Narrow formatter inputs still retain generated numeric bibs.
+    // @ts-expect-error Partial formatter inputs still retain generated numeric bibs.
     Formatter.bibBoatLabel(0, { bib: "1" });
 
     function bundleContract(component: Component): void {

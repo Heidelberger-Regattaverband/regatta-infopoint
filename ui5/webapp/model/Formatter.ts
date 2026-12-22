@@ -155,7 +155,7 @@ export default class Formatter {
    * Formatter.raceLabel(undefined); // ""
    * ```
    */
-  static raceLabel(race?: Partial<Pick<Race, "shortLabel" | "comment">>): string {
+  static raceLabel(race?: Partial<Race>): string {
     if (!race?.shortLabel) {
       return "";
     }
@@ -180,7 +180,7 @@ export default class Formatter {
    * Formatter.nrRaceLabel(undefined); // ""
    * ```
    */
-  static nrRaceLabel(race?: Partial<Pick<Race, "number" | "shortLabel" | "comment">>): string {
+  static nrRaceLabel(race?: Partial<Race>): string {
     if (!race?.number) {
       return "";
     }
@@ -195,7 +195,7 @@ export default class Formatter {
    * @param race - Race whose cancellation flag and state determine its color.
    * @returns The indication color or undefined if no highlighting needed
    */
-  static raceStateHighlight(race?: Partial<Pick<Race, "cancelled" | "state">>): IndicationColor | undefined {
+  static raceStateHighlight(race?: Partial<Race>): IndicationColor | undefined {
     if (!race) {
       return undefined;
     }
@@ -214,7 +214,7 @@ export default class Formatter {
    * @param race - Race whose cancellation flag takes precedence over its state.
    * @returns The localized race state label, or an empty string when no race is supplied.
    */
-  static raceStateLabel(race?: Partial<Pick<Race, "cancelled" | "state">>): string {
+  static raceStateLabel(race?: Partial<Race>): string {
     if (!race) {
       return "";
     }
@@ -232,7 +232,7 @@ export default class Formatter {
    * @param race - Race with a distance in meters.
    * @returns The distance with an `m` suffix, or an empty string when the race or a nonzero distance is missing.
    */
-  static distanceLabel(race?: Partial<Pick<Race, "distance">>): string {
+  static distanceLabel(race?: Partial<Race>): string {
     return race?.distance ? `${race.distance}m` : "";
   }
 
@@ -243,10 +243,7 @@ export default class Formatter {
    * @param entry - Entry to highlight.
    * @returns The indication color for the entry
    */
-  static raceEntryHighlight(
-    race?: Partial<Pick<Race, "cancelled">>,
-    entry?: Partial<Pick<Entry, "cancelled">>
-  ): IndicationColor {
+  static raceEntryHighlight(race?: Partial<Race>, entry?: Partial<Entry>): IndicationColor {
     // https://experience.sap.com/fiori-design-web/quartz-light-colors/#indication-colors
     if (entry?.cancelled || race?.cancelled) {
       return IndicationColor.Indication02; // cancelled -> red
@@ -265,7 +262,7 @@ export default class Formatter {
    * @param heats - Heats to display, excluding cancelled ones.
    * @returns Joined labels, or the localized "none" label when the race has no heat count or the list is empty.
    */
-  static heatsLabel(race?: Partial<Pick<Race, "heatsCount" | "groupMode">>, heats?: Heat[]): string {
+  static heatsLabel(race?: Partial<Race>, heats?: Heat[]): string {
     if (!race?.heatsCount || !heats?.length) {
       return Formatter.i18n("sorting.none");
     }
@@ -361,10 +358,7 @@ export default class Formatter {
    * @param entry - Entry providing the label and optional boat number.
    * @returns The boat label with applicable grouping/comment/boat-number details, or an empty string when the entry or short label is missing.
    */
-  static boatLabel(
-    groupMode: number,
-    entry?: Partial<Pick<Entry, "shortLabel" | "groupValue" | "comment" | "boatNumber">>
-  ): string {
+  static boatLabel(groupMode: number, entry?: Partial<Entry>): string {
     if (!entry?.shortLabel) {
       return "";
     }
@@ -393,10 +387,7 @@ export default class Formatter {
    * @param entry - Entry providing the optional bib prefix.
    * @returns Formatted boat label with bib number
    */
-  static bibBoatLabel(
-    groupMode: number,
-    entry?: Partial<Pick<Entry, "shortLabel" | "groupValue" | "comment" | "boatNumber" | "bib">>
-  ): string {
+  static bibBoatLabel(groupMode: number, entry?: Partial<Entry>): string {
     const boatLabel = Formatter.boatLabel(groupMode, entry);
     return entry?.bib ? `${entry.bib} - ${boatLabel}` : boatLabel;
   }
@@ -457,7 +448,7 @@ export default class Formatter {
    * @param heat - Heat whose cancellation flag takes precedence over its state code.
    * @returns The localized state label, or `undefined` when no heat is supplied.
    */
-  static heatStateLabel(heat?: Partial<Pick<Heat, "cancelled" | "state">>): string | undefined {
+  static heatStateLabel(heat?: Partial<Heat>): string | undefined {
     if (!heat) {
       return undefined;
     }
@@ -485,7 +476,7 @@ export default class Formatter {
    * @param heat - Heat whose cancellation flag and state determine its color.
    * @returns The indication color or undefined if no highlighting needed
    */
-  static heatStateHighlight(heat?: Partial<Pick<Heat, "cancelled" | "state">>): IndicationColor | undefined {
+  static heatStateHighlight(heat?: Partial<Heat>): IndicationColor | undefined {
     if (!heat) {
       return undefined;
     }
