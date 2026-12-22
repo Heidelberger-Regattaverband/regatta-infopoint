@@ -34,6 +34,10 @@ interface StateDescription {
   label: string;
   color?: IndicationColor;
 }
+
+/**
+ * Maps race state codes to their corresponding translation keys and highlight colors.
+ */
 const RACE_STATES = new Map<number, StateDescription>([
   [RaceState.Initial, { label: "common.scheduled", color: IndicationColor.Indication05 }],
   [RaceState.Scheduled, { label: "common.scheduled", color: IndicationColor.Indication05 }],
@@ -43,6 +47,10 @@ const RACE_STATES = new Map<number, StateDescription>([
   [RaceState.Finished, { label: "heat.state.started", color: IndicationColor.Indication03 }],
   [RaceState.PhotoFinish, { label: "heat.state.started", color: IndicationColor.Indication03 }]
 ]);
+
+/**
+ * Maps heat state codes to their corresponding translation keys and highlight colors.
+ */
 const HEAT_STATES = new Map<number, StateDescription>([
   [HeatState.Initial, { label: "common.scheduled" }],
   [HeatState.Seeded, { label: "common.seeded", color: IndicationColor.Indication05 }],
@@ -51,6 +59,10 @@ const HEAT_STATES = new Map<number, StateDescription>([
   [HeatState.Finished, { label: "heat.state.finished", color: IndicationColor.Indication06 }],
   [HeatState.PhotoFinish, { label: "heat.state.photoFinish", color: IndicationColor.Indication07 }]
 ]);
+
+/**
+ * Maps round codes to their corresponding translation keys.
+ */
 const ROUND_LABELS = new Map([
   ["A", "heat.label.division"],
   ["H", "heat.label.repechage"],
@@ -59,6 +71,10 @@ const ROUND_LABELS = new Map([
   ["S", "heat.label.semifinal"],
   ["F", "heat.label.final"]
 ]);
+
+/**
+ * Maps weekday numbers (0 for Sunday through 6 for Saturday) to their corresponding short translation keys.
+ */
 const WEEKDAY_LABELS = new Map([
   [0, "weekday.sunday.short"],
   [1, "weekday.monday.short"],
@@ -68,6 +84,10 @@ const WEEKDAY_LABELS = new Map([
   [5, "weekday.friday.short"],
   [6, "weekday.saturday.short"]
 ]);
+
+/**
+ * Maps backend priority codes to UI5 priority levels.
+ */
 const PRIORITIES = new Map([
   [1, Priority.Low],
   [2, Priority.Medium],
