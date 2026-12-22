@@ -143,7 +143,7 @@
                 itemPress=".onEntriesItemPress"
               >
                 <columns>
-                  <Column hAlign="Center" width="3rem" importance="High" popinDisplay="Inline">
+                  <Column hAlign="Center" width="{columnWidths>/bib}" importance="High" popinDisplay="Inline">
                     <header>
                       <Text text="{i18n>common.bib}" />
                     </header>
@@ -153,7 +153,12 @@
                       <Text text="{i18n>common.boat}" />
                     </header>
                   </Column>
-                  <Column hAlign="Begin" width="14rem" importance="Low" popinDisplay="Inline">
+                  <Column
+                    hAlign="Begin"
+                    width="{columnWidths>/clubRegistration}"
+                    importance="Low"
+                    popinDisplay="Inline"
+                  >
                     <header>
                       <Text text="{i18n>common.clubRegistration}" />
                     </header>

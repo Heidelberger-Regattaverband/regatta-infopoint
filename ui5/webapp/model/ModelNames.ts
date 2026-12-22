@@ -4,6 +4,8 @@ export const ModelNames = {
   Identity: "identity",
   /** UI5 device capabilities used by responsive layout and visibility bindings. */
   Device: "device",
+  /** Shared read-only width presets for fixed-size table data columns. */
+  ColumnWidths: "columnWidths",
   /** Independent table details selections and responsive toggle visibility. */
   TableSettings: "tableSettings",
   /** Active-regatta metadata shared across application views. */

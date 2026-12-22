@@ -9,6 +9,15 @@ import { ModelNames } from "./model/ModelNames";
 import type { NavigationData } from "./model/Types";
 import type { Regatta } from "./model/generated/rest/Regatta";
 
+/** Shared fixed-column widths; automatic pop-in calculations also use these values. */
+const COLUMN_WIDTHS = {
+  bib: "3rem",
+  lane: "4rem",
+  distance: "6rem",
+  state: "5rem",
+  clubRegistration: "13rem"
+} as const;
+
 /**
  * Application component owning shared models, routing, localization, and cached regatta data.
  *
@@ -90,6 +99,7 @@ export default class Component extends UIComponent {
     //    instantiates the matched view and its controller; that view may
     //    bind against any of these models on its first render.
     super.setModel(new JSONModel(Device).setDefaultBindingMode("OneWay"), ModelNames.Device);
+    super.setModel(new JSONModel({ ...COLUMN_WIDTHS }).setDefaultBindingMode("OneWay"), ModelNames.ColumnWidths);
 
     // One model, with independent details selections for each table throughout the component's lifetime.
     const defaultDetailsMode = Device.system.phone ? "hide" : "show";

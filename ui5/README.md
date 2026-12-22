@@ -119,6 +119,17 @@ object/null commands remain accepted by the backend; other wire formats are unch
 
 ## Responsive tables and refresh
 
+Fixed display-column widths are defined once in `COLUMN_WIDTHS` in
+`webapp/Component.ts` and registered as the one-way `columnWidths` model before
+routing. Views bind widths such as `width="{columnWidths>/distance}"`; use
+`ModelNames.ColumnWidths` in TypeScript. Defaults are bib `3rem`, lane `4rem`,
+distance `6rem`, state `5rem`, and club registration (`club/shortName`) `13rem`.
+The registration columns and athlete list's club column share that club preset.
+The editable timekeeping bib field and
+multi-bib conflict column keep their wider, context-specific sizes. Descriptive
+race/boat columns remain flexible/table-specific. Fixed widths also affect automatic
+pop-in breakpoints, so check responsive layouts when changing a shared preset.
+
 Table details selections live independently in the component's `tableSettings`
 model for one application lifetime. Phones initially hide low-priority details;
 other devices show them. `popinChanged` controls whether a table needs its details

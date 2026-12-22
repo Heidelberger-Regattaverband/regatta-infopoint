@@ -155,7 +155,7 @@
                       <Text text="{i18n>common.rankAbr}" wrapping="false" />
                     </header>
                   </Column>
-                  <Column hAlign="Center" width="3rem" importance="High" popinDisplay="Inline">
+                  <Column hAlign="Center" width="{columnWidths>/bib}" importance="High" popinDisplay="Inline">
                     <header>
                       <Text text="{i18n>common.bib}" wrapping="false" />
                     </header>
@@ -165,7 +165,7 @@
                       <Text text="{i18n>common.boat}" wrapping="false" />
                     </header>
                   </Column>
-                  <Column hAlign="Center" width="4rem" importance="Low" popinDisplay="Inline">
+                  <Column hAlign="Center" width="{columnWidths>/lane}" importance="Low" popinDisplay="Inline">
                     <header>
                       <Text text="{i18n>common.lane}" wrapping="false" />
                     </header>

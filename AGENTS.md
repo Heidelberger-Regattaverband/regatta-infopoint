@@ -94,6 +94,8 @@ use isolated stubs, not a live browser/backend. More commands: [ui5/README.md](u
   watch ignores generated contracts, directory events, and macOS metadata to avoid rebuild loops.
 - German/English i18n loads before routing. Responsive table settings are independent;
   pull-to-refresh follows touch capability and reuses DynamicPage's existing scroll delegate.
+- Fixed display widths use the one-way `columnWidths` model (`COLUMN_WIDTHS` in `Component.ts`);
+  editable/multi-bib and other descriptive columns keep context-specific sizes. Width changes affect pop-in breakpoints.
 - `ObjectIdentifier` table cells use a scoped `0.125rem` title/description gap;
   detail crews remain visible on phones. Preserve cancellation styling via row `CustomData`.
 - Notification writes await completion and prevent duplicate Save requests. Polling/sockets

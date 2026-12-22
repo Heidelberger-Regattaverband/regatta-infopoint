@@ -4994,6 +4994,7 @@ test("shared model names retain their values without component/detail imports of
     {
       Identity: "identity",
       Device: "device",
+      ColumnWidths: "columnWidths",
       TableSettings: "tableSettings",
       Regatta: "regatta",
       Filters: "filters",
@@ -5017,6 +5018,67 @@ test("shared model names retain their values without component/detail imports of
     const source = readFileSync(new URL(`../webapp/view/${view}.view.xml`, import.meta.url), "utf8");
     assert.ok(source.includes(`${model}>`));
     assert.ok(source.includes(`${nav}>`));
+  }
+});
+
+test("shared column widths are one-way, available before routing, and independent per component", async () => {
+  const expected = { bib: "3rem", lane: "4rem", distance: "6rem", state: "5rem", clubRegistration: "13rem" };
+  let initialized = 0;
+  const Component = loadComponent({
+    onInitialize(component) {
+      const model = component.getModel(ModelNames.ColumnWidths);
+      assert.equal(model.bindingMode, "OneWay");
+      assert.deepEqual({ ...model.getData() }, expected);
+      initialized++;
+    }
+  });
+  const first = new Component();
+  const second = new Component();
+  first.bootstrap = second.bootstrap = async () => {};
+  first.init();
+  second.init();
+  assert.deepEqual({ ...first.getModel(ModelNames.ColumnWidths).getData() }, expected);
+  assert.notEqual(
+    first.getModel(ModelNames.ColumnWidths).getData(),
+    second.getModel(ModelNames.ColumnWidths).getData()
+  );
+  await setImmediate();
+  assert.equal(initialized, 2);
+});
+
+test("fixed display columns use shared widths while editable and multi-bib columns keep their sizes", () => {
+  for (const [file, fields] of [
+    ["RacesTable.view.xml", ["distance", "state"]],
+    ["HeatsTable.fragment.xml", ["distance", "state"]],
+    ["RaceDetails.view.xml", ["bib", "clubRegistration"]],
+    ["ClubDetails.view.xml", ["clubRegistration"]],
+    ["AthleteDetails.view.xml", ["clubRegistration"]],
+    ["AthletesTable.view.xml", ["club"]],
+    ["HeatDetails.view.xml", ["bib", "lane"]],
+    ["ScheduleTable.view.xml", ["distance"]],
+    ["TimekeepingAquarius.fragment.xml", ["state"]]
+  ]) {
+    const source = readFileSync(new URL(`../webapp/view/${file}`, import.meta.url), "utf8").replace(
+      /<!--[\s\S]*?-->/g,
+      ""
+    );
+    const columns = source.match(/<Column\b[\s\S]*?<\/Column>/g) ?? [];
+    for (const field of fields) {
+      const matches = columns.filter((column) => column.includes(`text="{i18n>common.${field}}"`));
+      assert.equal(matches.length, 1, `${file}: ${field}`);
+      const preset = field === "club" ? "clubRegistration" : field;
+      assert.equal(matches[0].match(/\bwidth="([^"]*)"/)?.[1], `{columnWidths>/${preset}}`, `${file}: ${field}`);
+    }
+  }
+  for (const [file, width] of [
+    ["TimekeepingTimestrip.fragment.xml", "4rem"],
+    ["Problems.view.xml", "8rem"]
+  ]) {
+    const source = readFileSync(new URL(`../webapp/view/${file}`, import.meta.url), "utf8");
+    const column = source
+      .match(/<Column\b[\s\S]*?<\/Column>/g)
+      .find((column) => column.includes('text="{i18n>common.bib}"'));
+    assert.equal(column.match(/\bwidth="([^"]*)"/)?.[1], width, file);
   }
 });
 
@@ -7002,7 +7064,8 @@ test("all 16 tables have details toggles only when their columns can be hidden",
             }
             continue;
           }
-          assert.match(tableSource, /<Column\b[^>]*importance="Low"/);
+          // Model bindings contain ">" inside quoted attributes, not just at the end of a tag.
+          assert.match(tableSource, /<Column\b(?:[^>"']|"[^"]*"|'[^']*')*importance="Low"/);
           assert.ok(tableSource.includes(`popinChanged=".onTablePopinChanged($event, '${tableId}')"`), file);
           const [toggle] = toggles;
           const iconBinding = toggle.match(/icon="([^"]+)"/)?.[1];
