@@ -120,10 +120,10 @@
               <cells>
                 <Text text="{races>number}" />
 
-                <VBox>
-                  <Text text="{path: 'races>',formatter:'.formatter.raceLabel'}" class="bold" />
-                  <Text text="{races>longLabel} {races>comment}" visible="{=!${device>/system/phone}}" />
-                </VBox>
+                <ObjectIdentifier
+                  title="{path:'races>',formatter:'.formatter.raceLabel'}"
+                  text="{= %{device>/system/phone} ? '' : %{races>longLabel} + ' ' + %{races>comment} }"
+                />
 
                 <Text text="{path:'races>',formatter:'.formatter.distanceLabel'}" />
 

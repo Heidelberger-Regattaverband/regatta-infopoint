@@ -209,13 +209,10 @@
 
                       <Text text="{heatEntries>entry/bib}" />
 
-                      <VBox>
-                        <Text
-                          class="bold"
-                          text="{parts:[{path:'heat>/race/groupMode'},{path:'heatEntries>entry'}],formatter:'.formatter.boatLabel'}"
-                        />
-                        <Text text="{path:'heatEntries>entry/crew',formatter:'.formatter.crewLabel'}" />
-                      </VBox>
+                      <ObjectIdentifier
+                        title="{parts:[{path:'heat>/race/groupMode'},{path:'heatEntries>entry'}],formatter:'.formatter.boatLabel'}"
+                        text="{path:'heatEntries>entry/crew',formatter:'.formatter.crewLabel'}"
+                      />
 
                       <Text text="{heatEntries>lane}" />
 

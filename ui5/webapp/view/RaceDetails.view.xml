@@ -190,13 +190,10 @@
                     <cells>
                       <Text text="{raceEntries>bib}" />
 
-                      <VBox>
-                        <Text
-                          text="{parts:[{path:'race>/groupMode'},{path:'raceEntries>'}],formatter:'.formatter.boatLabel'}"
-                          class="bold"
-                        />
-                        <Text text="{path:'raceEntries>crew',formatter: '.formatter.crewLabel'}" />
-                      </VBox>
+                      <ObjectIdentifier
+                        title="{parts:[{path:'race>/groupMode'},{path:'raceEntries>'}],formatter:'.formatter.boatLabel'}"
+                        text="{path:'raceEntries>crew',formatter:'.formatter.crewLabel'}"
+                      />
 
                       <HBox alignItems="Center">
                         <Image

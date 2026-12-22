@@ -115,13 +115,10 @@
         <cells>
           <Text text="{path:'heats>dateTime',formatter:'.formatter.dayTimeIsoLabel'}" />
 
-          <VBox>
-            <Text
-              text="{path:'heats>race',formatter:'.formatter.nrRaceLabel'}, {path:'heats>',formatter:'.formatter.heatLabel'}"
-              class="bold"
-            />
-            <Text text="{heats>race/longLabel} {heats>race/comment}" visible="{=!${device>/system/phone}}" />
-          </VBox>
+          <ObjectIdentifier
+            title="{path:'heats>race',formatter:'.formatter.nrRaceLabel'}, {path:'heats>',formatter:'.formatter.heatLabel'}"
+            text="{= %{device>/system/phone} ? '' : %{heats>race/longLabel} + ' ' + %{heats>race/comment} }"
+          />
 
           <Text text="{path:'heats>race',formatter:'.formatter.distanceLabel'}" />
 

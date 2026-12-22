@@ -151,13 +151,10 @@
                 <cells>
                   <Text text="{path:'entries>race',formatter:'.formatter.nrRaceLabel'}" />
 
-                  <VBox>
-                    <Text
-                      text="{parts:[{path:'entries>race/groupMode'},{path:'entries>'}],formatter:'.formatter.bibBoatLabel'}"
-                      class="bold"
-                    />
-                    <Text text="{path:'entries>crew',formatter:'.formatter.crewLabel'}" />
-                  </VBox>
+                  <ObjectIdentifier
+                    title="{parts:[{path:'entries>race/groupMode'},{path:'entries>'}],formatter:'.formatter.bibBoatLabel'}"
+                    text="{path:'entries>crew',formatter:'.formatter.crewLabel'}"
+                  />
 
                   <Text
                     text="{path:'entries>race/dateTime',formatter:'.formatter.dayTimeIsoLabel'} ({entries>race/heatsCount})"

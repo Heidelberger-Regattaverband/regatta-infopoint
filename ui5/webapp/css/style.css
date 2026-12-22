@@ -2,6 +2,11 @@
   font-weight: bold;
 }
 
+/* Reduce UI5's default 0.5rem title-to-description gap to keep table rows compact. */
+.infoportal .sapMListTbl .sapMObjectIdentifierTextBellow {
+  margin-top: 0.125rem;
+}
+
 .clubFlag {
   object-fit: contain;
 }

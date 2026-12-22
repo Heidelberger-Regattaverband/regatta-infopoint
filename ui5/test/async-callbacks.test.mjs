@@ -881,6 +881,102 @@ test("pull refresh helper resets after synchronous loader throws and suppresses 
   assert.deepEqual(controller.feedback, [false]);
 });
 
+test("race and heat table identifiers retain labels, phone-only description hiding, and cancellation styling", () => {
+  for (const [file, model, racePath, title] of [
+    ["RacesTable.view.xml", "races", "", "{path:'races>',formatter:'.formatter.raceLabel'}"],
+    [
+      "HeatsTable.fragment.xml",
+      "heats",
+      "race/",
+      "{path:'heats>race',formatter:'.formatter.nrRaceLabel'}, {path:'heats>',formatter:'.formatter.heatLabel'}"
+    ]
+  ]) {
+    const source = readFileSync(new URL(`../webapp/view/${file}`, import.meta.url), "utf8");
+    const cells = source.match(/<cells>([\s\S]*?)<\/cells>/)?.[1];
+    assert.ok(cells, file);
+    assert.doesNotMatch(cells, /<VBox\b/, file);
+    const identifier = cells.match(/<ObjectIdentifier\b[\s\S]*?\/>/)?.[0];
+    assert.ok(identifier, file);
+    assert.equal(identifier.match(/\btitle="([^"]*)"/)?.[1], title, file);
+    assert.doesNotMatch(identifier, /titleActive="true"|class="bold"/, file);
+    const text = identifier.match(/\btext="([^"]*)"/)?.[1];
+    assert.ok(text, file);
+    assert.match(text, /^\{=[\s\S]*\}$/, file);
+    const expression = text
+      .slice(2, -1)
+      .replaceAll("%{device>/system/phone}", "phone")
+      .replaceAll(`%{${model}>${racePath}longLabel}`, "longLabel")
+      .replaceAll(`%{${model}>${racePath}comment}`, "comment");
+    for (const [phone, longLabel, comment, expected] of [
+      [false, "Masters & Seniors", "A-K", "Masters & Seniors A-K"],
+      [false, "Masters", "", "Masters "],
+      [true, "Masters", "A-K", ""]
+    ]) {
+      assert.equal(vm.runInNewContext(expression, { phone, longLabel, comment }), expected, file);
+    }
+    assert.match(source, /<ColumnListItem type="Navigation"/, file);
+    assert.ok(source.includes(`value="{=\${${model}>cancelled}?'true':'false'}"`), file);
+  }
+  const css = readFileSync(new URL("../webapp/css/style.css", import.meta.url), "utf8");
+  assert.match(css, /\[data-cancelled="true"\] \.sapMText\s*\{\s*text-decoration: line-through;/);
+});
+
+test("race detail boat identifiers retain boat and crew bindings without hiding crews on phones", () => {
+  const source = readFileSync(new URL("../webapp/view/RaceDetails.view.xml", import.meta.url), "utf8");
+  const cells = source.match(/<cells>([\s\S]*?)<\/cells>/)?.[1];
+  assert.ok(cells);
+  assert.doesNotMatch(cells, /<VBox\b/);
+  const identifier = cells.match(/<ObjectIdentifier\b[\s\S]*?\/>/)?.[0];
+  assert.ok(identifier);
+  assert.equal(
+    identifier.match(/\btitle="([^"]*)"/)?.[1],
+    "{parts:[{path:'race>/groupMode'},{path:'raceEntries>'}],formatter:'.formatter.boatLabel'}"
+  );
+  assert.equal(identifier.match(/\btext="([^"]*)"/)?.[1], "{path:'raceEntries>crew',formatter:'.formatter.crewLabel'}");
+  assert.doesNotMatch(identifier, /titleActive="true"|class="bold"|device>\/system\/phone/);
+  assert.match(source, /value="\{=\$\{raceEntries>cancelled\}\?'true':'false'\}"/);
+  assert.match(source, /type="\{=\$\{raceEntries>\/heatsCount\}>0\?'Navigation':'Inactive'\}"/);
+});
+
+test("heat detail boat identifiers retain crews on phones and leave result/delta layout unchanged", () => {
+  const source = readFileSync(new URL("../webapp/view/HeatDetails.view.xml", import.meta.url), "utf8");
+  const cells = source.match(/<cells>([\s\S]*?)<\/cells>/)?.[1];
+  assert.ok(cells);
+  const identifier = cells.match(/<ObjectIdentifier\b[\s\S]*?\/>/)?.[0];
+  assert.ok(identifier);
+  assert.equal(
+    identifier.match(/\btitle="([^"]*)"/)?.[1],
+    "{parts:[{path:'heat>/race/groupMode'},{path:'heatEntries>entry'}],formatter:'.formatter.boatLabel'}"
+  );
+  assert.equal(
+    identifier.match(/\btext="([^"]*)"/)?.[1],
+    "{path:'heatEntries>entry/crew',formatter:'.formatter.crewLabel'}"
+  );
+  assert.doesNotMatch(identifier, /titleActive="true"|class="bold"|device>\/system\/phone/);
+  assert.match(source, /value="\{=\$\{heatEntries>entry\/cancelled\}\?'true':'false'\}"/);
+  assert.equal(cells.match(/<VBox\b/g)?.length, 1);
+  assert.match(cells, /<VBox>\s*<Text text="\{heatEntries>result\/result\}" class="sapUiTinyMarginEnd"\s*\/>/);
+  assert.match(cells, /text="\{=\$\{heatEntries>result\/delta\}\?\$\{heatEntries>result\/delta\}:''\}"/);
+});
+
+test("club detail boat identifiers retain bibs, crews on phones, and entry/race cancellation", () => {
+  const source = readFileSync(new URL("../webapp/view/ClubDetails.view.xml", import.meta.url), "utf8");
+  const cells = source.match(/<cells>([\s\S]*?)<\/cells>/)?.[1];
+  assert.ok(cells);
+  assert.doesNotMatch(cells, /<VBox\b/);
+  const identifier = cells.match(/<ObjectIdentifier\b[\s\S]*?\/>/)?.[0];
+  assert.ok(identifier);
+  assert.equal(
+    identifier.match(/\btitle="([^"]*)"/)?.[1],
+    "{parts:[{path:'entries>race/groupMode'},{path:'entries>'}],formatter:'.formatter.bibBoatLabel'}"
+  );
+  assert.equal(identifier.match(/\btext="([^"]*)"/)?.[1], "{path:'entries>crew',formatter:'.formatter.crewLabel'}");
+  assert.doesNotMatch(identifier, /titleActive="true"|class="bold"|device>\/system\/phone/);
+  assert.match(source, /value="\{=\$\{entries>cancelled\}\|\|\$\{entries>race\/cancelled\}\?'true':'false'\}"/);
+  assert.match(source, /<ColumnListItem\s+type="Navigation"/);
+  assert.match(source, /itemPress="\.onSelectionChange"/);
+});
+
 test("main table pages put touch-enabled pull-to-refresh first in the page's scrolling content", () => {
   for (const [name] of [...pullRefreshPages, ["Notifications"], ["Monitoring"]]) {
     const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
