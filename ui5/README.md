@@ -127,7 +127,8 @@ toggle; resizing or changing one table does not reset the others.
 Race and heat lists use `ObjectIdentifier` for the primary label and secondary
 race description. Race, heat, and club entry tables use it for boat/bib labels
 and crews. List descriptions are hidden on phones, but detail-table crews remain
-visible. Result/delta cells and page headings retain their existing layouts.
+visible. Heat result cells also use `ObjectIdentifier`, with the result as the
+title and delta as secondary text. Page headings retain their existing layouts.
 Titles are non-clickable; row selection/navigation retains its existing behavior.
 
 `webapp/css/style.css` reduces UI5's default `0.5rem` title-to-description margin

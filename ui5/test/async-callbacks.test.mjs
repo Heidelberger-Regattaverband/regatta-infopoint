@@ -938,11 +938,13 @@ test("race detail boat identifiers retain boat and crew bindings without hiding 
   assert.match(source, /type="\{=\$\{raceEntries>\/heatsCount\}>0\?'Navigation':'Inactive'\}"/);
 });
 
-test("heat detail boat identifiers retain crews on phones and leave result/delta layout unchanged", () => {
+test("heat detail identifiers retain crews on phones, result/delta bindings, and cancellation styling", () => {
   const source = readFileSync(new URL("../webapp/view/HeatDetails.view.xml", import.meta.url), "utf8");
   const cells = source.match(/<cells>([\s\S]*?)<\/cells>/)?.[1];
   assert.ok(cells);
-  const identifier = cells.match(/<ObjectIdentifier\b[\s\S]*?\/>/)?.[0];
+  const identifiers = cells.match(/<ObjectIdentifier\b[\s\S]*?\/>/g);
+  assert.equal(identifiers?.length, 2);
+  const [identifier, resultIdentifier] = identifiers;
   assert.ok(identifier);
   assert.equal(
     identifier.match(/\btitle="([^"]*)"/)?.[1],
@@ -954,9 +956,20 @@ test("heat detail boat identifiers retain crews on phones and leave result/delta
   );
   assert.doesNotMatch(identifier, /titleActive="true"|class="bold"|device>\/system\/phone/);
   assert.match(source, /value="\{=\$\{heatEntries>entry\/cancelled\}\?'true':'false'\}"/);
-  assert.equal(cells.match(/<VBox\b/g)?.length, 1);
-  assert.match(cells, /<VBox>\s*<Text text="\{heatEntries>result\/result\}" class="sapUiTinyMarginEnd"\s*\/>/);
-  assert.match(cells, /text="\{=\$\{heatEntries>result\/delta\}\?\$\{heatEntries>result\/delta\}:''\}"/);
+  assert.doesNotMatch(cells, /<VBox\b/);
+  assert.equal(resultIdentifier.match(/\btitle="([^"]*)"/)?.[1], "{heatEntries>result/result}");
+  const deltaBinding = resultIdentifier.match(/\btext="([^"]*)"/)?.[1];
+  assert.equal(deltaBinding, "{=${heatEntries>result/delta}?${heatEntries>result/delta}:''}");
+  assert.match(resultIdentifier, /class="sapUiTinyMarginEnd"/);
+  assert.doesNotMatch(resultIdentifier, /titleActive="true"|device>\/system\/phone/);
+  const expression = deltaBinding.slice(2, -1).replaceAll("${heatEntries>result/delta}", "delta");
+  for (const [delta, expected] of [
+    ["+1.23", "+1.23"],
+    ["", ""],
+    [undefined, ""]
+  ]) {
+    assert.equal(vm.runInNewContext(expression, { delta }), expected);
+  }
 });
 
 test("club detail boat identifiers retain bibs, crews on phones, and entry/race cancellation", () => {

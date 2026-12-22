@@ -216,13 +216,11 @@
 
                       <Text text="{heatEntries>lane}" />
 
-                      <VBox>
-                        <Text text="{heatEntries>result/result}" class="sapUiTinyMarginEnd" />
-                        <Text
-                          text="{=${heatEntries>result/delta}?${heatEntries>result/delta}:''}"
-                          class="sapUiTinyMarginEnd"
-                        />
-                      </VBox>
+                      <ObjectIdentifier
+                        title="{heatEntries>result/result}"
+                        text="{=${heatEntries>result/delta}?${heatEntries>result/delta}:''}"
+                        class="sapUiTinyMarginEnd"
+                      />
                       <!-- <Text text="{heatEntries>result/points}" /> -->
                     </cells>
                   </ColumnListItem>
