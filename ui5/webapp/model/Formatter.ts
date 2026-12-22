@@ -168,12 +168,6 @@ export default class Formatter {
    *
    * @param race - Race with a short label and optional comment.
    * @returns The formatted race label, or an empty string when the race or its short label is missing.
-   * @example
-   * ```typescript
-   * Formatter.raceLabel({ shortLabel: "M1x", comment: "Final" }); // "M1x Final"
-   * Formatter.raceLabel({ shortLabel: "W2x" }); // "W2x"
-   * Formatter.raceLabel(undefined); // ""
-   * ```
    */
   static raceLabel(race?: Partial<Race>): string {
     if (!race?.shortLabel) {
@@ -193,12 +187,6 @@ export default class Formatter {
    *
    * @param race - Race with a number, short label, and optional comment.
    * @returns The race label with a number prefix, or an empty string when the race, its number, or its short label is missing.
-   * @example
-   * ```typescript
-   * Formatter.nrRaceLabel({ number: "123", shortLabel: "M1x", comment: "Final" }); // "123 - M1x Final"
-   * Formatter.nrRaceLabel({ number: "456", shortLabel: "W2x" }); // "456 - W2x"
-   * Formatter.nrRaceLabel(undefined); // ""
-   * ```
    */
   static nrRaceLabel(race?: Partial<Race>): string {
     if (!race?.number) {
