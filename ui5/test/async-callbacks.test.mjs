@@ -974,6 +974,11 @@ test("heat detail identifiers retain crews on phones, result/delta bindings, and
 
 test("club detail boat identifiers retain bibs, crews on phones, and entry/race cancellation", () => {
   const source = readFileSync(new URL("../webapp/view/ClubDetails.view.xml", import.meta.url), "utf8");
+  assert.match(
+    source,
+    /<Column hAlign="Begin" width="auto" autoPopinWidth="12" importance="High" popinDisplay="Inline">/,
+    "the flexible boat column reserves enough width for the Heats pop-in breakpoint"
+  );
   const cells = source.match(/<cells>([\s\S]*?)<\/cells>/)?.[1];
   assert.ok(cells);
   assert.doesNotMatch(cells, /<VBox\b/);
