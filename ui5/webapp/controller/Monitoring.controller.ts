@@ -3,13 +3,22 @@ import GroupHeaderListItem from "sap/m/GroupHeaderListItem";
 import type PullToRefresh from "sap/m/PullToRefresh";
 import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
-import type Context from "sap/ui/model/Context";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import BaseController from "./Base.controller";
 import { Routes } from "../model/Routes";
 import type { MetricRow, TableGroup } from "../model/Types";
 import type { Monitoring } from "../model/generated/monitoring/Monitoring";
 import type { MonitoringEvent } from "../model/generated/ws/MonitoringEvent";
+
+const GROUP_TITLES = new Map([
+  ["1", "monitoring.dbConnections.title"],
+  ["2", "monitoring.userPools.title"],
+  ["3", "monitoring.caches.title"],
+  ["4", "monitoring.app.title"],
+  ["5", "monitoring.mem.title"],
+  ["6", "monitoring.cpus.title"],
+  ["7", "monitoring.sys.title"]
+]);
 
 /**
  * Live monitoring dashboard mapping WebSocket snapshots to localized, grouped metric rows.
@@ -159,48 +168,15 @@ export default class MonitoringController extends BaseController {
   }
 
   /**
-   * UI5 grouping callback returning the metric-category key from a row's binding context.
-   *
-   * @param context - Binding context of the metric row being grouped.
-   * @returns The row's `group` category key used by the group-header factory.
-   */
-  getGroup(context: Context): string {
-    return context.getProperty("group") as string;
-  }
-
-  /**
    * UI5 group-header factory localizing metric-category keys 1 through 7.
    *
    * @param group - UI5 grouping descriptor whose `key` identifies the metric category.
    * @returns A group-header list item with the localized category title, or an empty title for an unknown key.
    */
   getGroupHeader(group: TableGroup | null | undefined): GroupHeaderListItem {
-    let title = "";
-    switch (group?.key) {
-      case "1":
-        title = this.i18n("monitoring.dbConnections.title");
-        break;
-      case "2":
-        title = this.i18n("monitoring.userPools.title");
-        break;
-      case "3":
-        title = this.i18n("monitoring.caches.title");
-        break;
-      case "4":
-        title = this.i18n("monitoring.app.title");
-        break;
-      case "5":
-        title = this.i18n("monitoring.mem.title");
-        break;
-      case "6":
-        title = this.i18n("monitoring.cpus.title");
-        break;
-      case "7":
-        title = this.i18n("monitoring.sys.title");
-        break;
-    }
+    const key = GROUP_TITLES.get(group?.key ?? "");
     return new GroupHeaderListItem({
-      title: title
+      title: key === undefined ? "" : this.i18n(key)
     });
   }
 

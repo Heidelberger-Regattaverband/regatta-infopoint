@@ -4,8 +4,7 @@ import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
 import Table from "sap/m/Table";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
-import Filter from "sap/ui/model/Filter";
-import FilterOperator from "sap/ui/model/FilterOperator";
+import type Filter from "sap/ui/model/Filter";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { EventBusChannels, EventBusEvents } from "../model/EventBus";
 import Formatter from "../model/Formatter";
@@ -15,6 +14,7 @@ import type { NavigationData } from "../model/Types";
 import type { Heat } from "../model/generated/rest/Heat";
 import BaseTableController from "./BaseTable.controller";
 import { insertFilterCategory } from "./FilterCategory";
+import { createTextSearchFilters } from "../model/Filters";
 
 /**
  * Heat list with schedule-based sorting, search, dynamic filters, and selection shared with heat details.
@@ -25,9 +25,6 @@ export default class HeatsTableController extends BaseTableController<Heat> {
   private static readonly FILTER_DIALOG: string = "de.regatta_hd.infoportal.view.HeatsFilterDialog";
   private static readonly SORT_DIALOG: string = "de.regatta_hd.infoportal.view.HeatsSortDialog";
   private static readonly HEATS_MODEL: string = "heats";
-
-  // Share category initialization across route/button calls; discard failures so a later visit can retry.
-  private filterDialogPromise: Promise<void> | undefined;
 
   readonly formatter: Formatter = Formatter;
 
@@ -85,11 +82,7 @@ export default class HeatsTableController extends BaseTableController<Heat> {
    */
   onSearchFieldLiveChange(event: SearchField$LiveChangeEvent): void {
     const query = event.getParameters().newValue?.trim();
-    if (query) {
-      super.setSearchFilters(this.createSearchFilters(query));
-    } else {
-      super.setSearchFilters([]);
-    }
+    super.setSearchFilters(query ? this.createSearchFilters(query) : []);
     super.applyFilters();
   }
 
@@ -129,12 +122,7 @@ export default class HeatsTableController extends BaseTableController<Heat> {
    * @returns A promise resolving after the dialog opens or a loading failure is logged.
    */
   async onSortButtonPress(_event: Button$PressEvent): Promise<void> {
-    try {
-      const dialog = await super.getViewSettingsDialog(HeatsTableController.SORT_DIALOG);
-      dialog.open();
-    } catch (error) {
-      console.error("Failed to load sort dialog:", error);
-    }
+    await super.openSortDialog(HeatsTableController.SORT_DIALOG);
   }
 
   /**
@@ -144,14 +132,7 @@ export default class HeatsTableController extends BaseTableController<Heat> {
    * @returns A promise resolving after the dialog opens or a loading failure is logged.
    */
   async onFilterButtonPress(_event: Button$PressEvent): Promise<void> {
-    try {
-      await this.initFilterDialog();
-      const dialog = await super.getViewSettingsDialog(HeatsTableController.FILTER_DIALOG);
-      dialog.open();
-    } catch (error) {
-      console.error("Failed to load filter dialog:", error);
-      super.showDataUpdatedMessage(false);
-    }
+    await super.openFilterDialog(HeatsTableController.FILTER_DIALOG, () => this.initFilterDialog());
   }
 
   /**
@@ -161,14 +142,7 @@ export default class HeatsTableController extends BaseTableController<Heat> {
    * @returns A promise resolving after dialog reset is attempted and the remaining search filters are applied.
    */
   async onClearFilterPress(_event: Button$PressEvent): Promise<void> {
-    try {
-      const dialog = await super.getViewSettingsDialog(HeatsTableController.FILTER_DIALOG);
-      dialog.clearFilters();
-    } catch (error) {
-      console.error("Failed to load filter dialog:", error);
-    }
-    super.clearFilters();
-    super.applyFilters();
+    await super.clearFilterDialog(HeatsTableController.FILTER_DIALOG);
   }
 
   /**
@@ -178,17 +152,7 @@ export default class HeatsTableController extends BaseTableController<Heat> {
    * @returns One compound OR filter combining all supported race search fields for the heat list.
    */
   private createSearchFilters(query: string): Filter[] {
-    return [
-      new Filter({
-        filters: [
-          new Filter("race/number", FilterOperator.Contains, query),
-          new Filter("race/shortLabel", FilterOperator.Contains, query),
-          new Filter("race/longLabel", FilterOperator.Contains, query),
-          new Filter("race/comment", FilterOperator.Contains, query)
-        ],
-        and: false
-      })
-    ];
+    return createTextSearchFilters(query, ["race/number", "race/shortLabel", "race/longLabel", "race/comment"]);
   }
 
   /**
@@ -197,11 +161,7 @@ export default class HeatsTableController extends BaseTableController<Heat> {
    * @returns A promise resolving after initialization; loading failures reject and clear the cached promise.
    */
   private initFilterDialog(): Promise<void> {
-    this.filterDialogPromise ??= this.populateFilterDialog().catch((error: unknown) => {
-      this.filterDialogPromise = undefined;
-      throw error;
-    });
-    return this.filterDialogPromise;
+    return super.initializeFilterDialog(() => this.populateFilterDialog());
   }
 
   /**

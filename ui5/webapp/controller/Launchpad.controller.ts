@@ -6,7 +6,6 @@ import NotificationList from "sap/m/NotificationList";
 import type { NotificationListBase$CloseEvent } from "sap/m/NotificationListBase";
 import NotificationListItem from "sap/m/NotificationListItem";
 import ResponsivePopover from "sap/m/ResponsivePopover";
-import Fragment from "sap/ui/core/Fragment";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { ModelNames } from "../model/ModelNames";
@@ -184,21 +183,13 @@ export default class LaunchpadController extends BaseController {
       this.popover.close();
       delete this.popover;
     } else {
-      // check if fragment is already loaded or not
-      // load fragment ...
-      const view = this.getView();
-      this.popoverPromise ??= (
-        Fragment.load({
-          ...(view ? { id: view.getId() } : {}),
-          name: "de.regatta_hd.infoportal.view.LoginPopover",
-          controller: this
-        }) as Promise<ResponsivePopover>
-      ).then((popover) => {
-        // ... and initialize
-        super.getView()?.addDependent(popover);
-        popover.addStyleClass(super.getContentDensityClass());
-        return popover;
-      });
+      this.popoverPromise ??= this.loadFragment({ name: "de.regatta_hd.infoportal.view.LoginPopover" }).then(
+        (content) => {
+          const popover = content as ResponsivePopover;
+          popover.addStyleClass(super.getContentDensityClass());
+          return popover;
+        }
+      );
 
       // finish loading of fragment and open it. We swallow rejections explicitly
       // (logging only) — without a `.catch` an unhandled promise rejection would

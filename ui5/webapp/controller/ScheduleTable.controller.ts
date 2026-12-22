@@ -2,14 +2,14 @@ import Table from "sap/m/Table";
 import BaseController from "./Base.controller";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { SearchField$LiveChangeEvent } from "sap/m/SearchField";
-import Filter from "sap/ui/model/Filter";
-import FilterOperator from "sap/ui/model/FilterOperator";
+import type Filter from "sap/ui/model/Filter";
 import ListBinding from "sap/ui/model/ListBinding";
 import { Button$PressEvent } from "sap/m/Button";
 import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
+import { createTextSearchFilters } from "../model/Filters";
 
 /**
  * Active-regatta schedule table with race-label search and manual refresh.
@@ -78,15 +78,7 @@ export default class ScheduleTableController extends BaseController {
    * @returns One compound OR filter combining race-number and short-label alternatives.
    */
   private createSearchFilters(query: string): Filter[] {
-    return [
-      new Filter({
-        filters: [
-          new Filter("raceNumber", FilterOperator.Contains, query),
-          new Filter("raceShortLabel", FilterOperator.Contains, query)
-        ],
-        and: false
-      })
-    ];
+    return createTextSearchFilters(query, ["raceNumber", "raceShortLabel"]);
   }
 
   /**

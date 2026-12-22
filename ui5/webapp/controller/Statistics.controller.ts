@@ -3,13 +3,20 @@ import GroupHeaderListItem from "sap/m/GroupHeaderListItem";
 import type { PullToRefresh$RefreshEvent } from "sap/m/PullToRefresh";
 import Table from "sap/m/Table";
 import { Route$MatchedEvent } from "sap/ui/core/routing/Route";
-import type Context from "sap/ui/model/Context";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import Formatter from "../model/Formatter";
 import { Routes } from "../model/Routes";
 import BaseController from "./Base.controller";
 import type { MetricRow, TableGroup } from "../model/Types";
 import type { Statistics } from "../model/generated/rest/Statistics";
+
+const GROUP_TITLES = new Map([
+  ["1", "statistics.heats"],
+  ["2", "common.entries"],
+  ["3", "statistics.races"],
+  ["4", "statistics.medals"],
+  ["5", "statistics.athletes"]
+]);
 
 /**
  * Regatta statistics view transforming backend totals into localized, grouped table rows.
@@ -143,42 +150,15 @@ export default class StatisticsController extends BaseController {
   }
 
   /**
-   * UI5 grouping callback returning the category key stored on a row's binding context.
-   *
-   * @param context - Binding context of the statistics row being grouped.
-   * @returns The row's `group` category key used by the group-header factory.
-   */
-  getGroup(context: Context): string {
-    return context.getProperty("group") as string;
-  }
-
-  /**
    * UI5 group-header factory localizing category keys 1 through 5 for the table.
    *
    * @param group - UI5 grouping descriptor whose `key` identifies the statistics category.
    * @returns A group-header list item with the localized category title, or an empty title for an unknown key.
    */
   getGroupHeader(group: TableGroup | null | undefined): GroupHeaderListItem {
-    let title = "";
-    switch (group?.key) {
-      case "1":
-        title = this.i18n("statistics.heats");
-        break;
-      case "2":
-        title = this.i18n("common.entries");
-        break;
-      case "3":
-        title = this.i18n("statistics.races");
-        break;
-      case "4":
-        title = this.i18n("statistics.medals");
-        break;
-      case "5":
-        title = this.i18n("statistics.athletes");
-        break;
-    }
+    const key = GROUP_TITLES.get(group?.key ?? "");
     return new GroupHeaderListItem({
-      title: title
+      title: key === undefined ? "" : this.i18n(key)
     });
   }
 

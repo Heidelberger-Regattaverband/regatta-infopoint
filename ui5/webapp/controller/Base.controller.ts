@@ -11,12 +11,27 @@ import Controller from "sap/ui/core/mvc/Controller";
 import View from "sap/ui/core/mvc/View";
 import History from "sap/ui/core/routing/History";
 import Router from "sap/ui/core/routing/Router";
+import type Context from "sap/ui/model/Context";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import { Model$RequestFailedEventParameters } from "sap/ui/model/Model";
 import { ModelNames, type ComponentModelName } from "../model/ModelNames";
 import { Routes, type RouteName } from "../model/Routes";
 import type { Filters } from "../model/generated/rest/Filters";
 import type { Regatta } from "../model/generated/rest/Regatta";
+import { EventBusEvents, type EventBusChannel, type EventBusEventId } from "../model/EventBus";
+import type { NavigationData } from "../model/Types";
+
+/**
+ * Key mappings for list navigation using arrow keys and home/end keys.
+ */
+const LIST_NAVIGATION_KEYS = new Map<string, EventBusEventId>([
+  ["ArrowLeft", EventBusEvents.Previous],
+  ["ArrowRight", EventBusEvents.Next],
+  ["ArrowUp", EventBusEvents.First],
+  ["Home", EventBusEvents.First],
+  ["ArrowDown", EventBusEvents.Last],
+  ["End", EventBusEvents.Last]
+]);
 
 /**
  * Shared model access, translations, navigation, and asynchronous error reporting for view controllers.
@@ -225,6 +240,42 @@ export default class BaseController extends Controller {
     } else {
       this.getRouter().navTo(target, {}, undefined, false /* history*/);
     }
+  }
+
+  /**
+   * Navigates back using the detail selection's stored target or its canonical list route.
+   *
+   * @param model - Component navigation model containing the optional back route.
+   * @param fallback - Route used when the selection has no back target.
+   * @returns No value; browser history or route navigation is performed.
+   */
+  protected navBackFromSelection(model: ComponentModelName, fallback: RouteName): void {
+    const navigation = this.getComponentJSONModel(model).getData() as NavigationData | undefined;
+    this.navBack(navigation?.back || fallback);
+  }
+
+  /**
+   * Maps arrow/Home/End keys to list-navigation events and preserves F5 refresh suppression.
+   * Unknown keys and missing component event buses leave navigation unchanged.
+   *
+   * @param event - Browser keyboard event whose key selects a navigation command.
+   * @param channel - Race or heat event-bus channel receiving the command.
+   * @returns No value; a matching command is published with an empty payload.
+   */
+  protected handleListNavigationKey(event: KeyboardEvent, channel: EventBusChannel): void {
+    if (event.key === "F5") event.preventDefault();
+    const command = LIST_NAVIGATION_KEYS.get(event.key);
+    if (command) this.getEventBus()?.publish(channel, command, {});
+  }
+
+  /**
+   * Returns the metric category stored on a statistics or monitoring row.
+   *
+   * @param context - Binding context of the row being grouped.
+   * @returns The row's group key used by its group-header factory.
+   */
+  getGroup(context: Context): string {
+    return context.getProperty("group") as string;
   }
 
   /**

@@ -144,6 +144,14 @@ class JSONModel {
     this.bindingMode = mode;
     return this;
   }
+  /**
+   * Simulates JSONModel loading through the shared AJAX fixture.
+   * @param {string} url - Endpoint recorded by the request fixture.
+   * @returns {Promise<unknown>} Completion of the simulated request and model update.
+   */
+  loadData(url) {
+    return fakeJQuery.ajax({ type: "GET", url, success: (data) => this.setData(data) });
+  }
 }
 
 const ajaxRequests = [];
@@ -152,6 +160,21 @@ const toastClasses = [];
 const fakeJQuery = (selector) => ({ addClass: (name) => toastClasses.push({ selector, name }) });
 fakeJQuery.ajax = (request) => {
   ajaxRequests.push(request);
+  const success = request.success;
+  const error = request.error;
+  const promise = new Promise((resolve, reject) => {
+    request.success = (data) => {
+      success?.(data);
+      resolve(data);
+    };
+    request.error = (failure) => {
+      error?.(failure);
+      reject(failure);
+    };
+  });
+  // jQuery callback-only requests do not report native unhandled rejections.
+  promise.catch(() => {});
+  return promise;
 };
 const intervalTimers = new Map();
 let nextIntervalId = 0;
@@ -310,6 +333,21 @@ vm.runInNewContext(
   }
 );
 
+const searchFiltersModule = {};
+vm.runInNewContext(
+  ts.transpileModule(readFileSync(new URL("../webapp/model/Filters.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }
+  }).outputText,
+  {
+    exports: searchFiltersModule,
+    require: (id) => {
+      if (id === "sap/ui/model/Filter") return FakeFilter;
+      if (id === "sap/ui/model/FilterOperator") return { Contains: "Contains" };
+      throw new Error(`Unmocked search-filter dependency: ${id}`);
+    }
+  }
+);
+
 class FakeSessionStorage {
   data = new Map();
   getItem(key) {
@@ -359,8 +397,11 @@ class Controller {
     this.routes = new Map();
     this.routeHandlers = new Map();
     this.models = new Map();
+    this.dependents = [];
     this.control = { setBusy: (value) => this.busy.push(value) };
     this.view = {
+      getId: () => "testView",
+      addDependent: (content) => this.dependents.push(content),
       addStyleClass() {},
       addEventDelegate() {},
       isDestroyed: () => false,
@@ -401,6 +442,27 @@ class Controller {
   byId() {
     return this.control;
   }
+  /**
+   * Simulates native fragment scoping and view-dependent ownership.
+   * @param {{name: string, id?: string}} options - Native fragment options.
+   * @returns {Promise<object>} Content produced by the configured fragment fixture.
+   */
+  loadFragment(options) {
+    const view = this.getView();
+    if (!view) throw new Error("Calling 'loadFragment' without a view attached is not supported!");
+    return Promise.resolve()
+      .then(() =>
+        this.fragmentLoader({
+          ...options,
+          id: options.id ?? view.getId(),
+          controller: this
+        })
+      )
+      .then((content) => {
+        view.addDependent(content);
+        return content;
+      });
+  }
 }
 
 // UI5 events support both accessors; fixtures must not depend on which one a handler uses.
@@ -433,7 +495,16 @@ function loadController(name) {
       };
     if (id === "sap/ui/core/Control") return FakeControl;
     if (id === "sap/m/PullToRefresh") return FakePullToRefresh;
-    if (id === "sap/m/GroupHeaderListItem" || id === "sap/m/Dialog") return class {};
+    if (id === "sap/m/GroupHeaderListItem")
+      return class {
+        constructor(settings) {
+          this.settings = settings;
+        }
+        getTitle() {
+          return this.settings.title;
+        }
+      };
+    if (id === "sap/m/Dialog") return class {};
     if (id === "sap/m/ViewSettingsFilterItem" || id === "sap/m/ViewSettingsItem") return FakeViewSettingsItem;
     if (id === "sap/ui/model/Filter") return FakeFilter;
     if (id === "sap/m/MessageBox") return fakeMessageBox;
@@ -466,12 +537,19 @@ function loadController(name) {
     if (id === "./BaseTable.controller") {
       if (name === "RacesTable" || name === "HeatsTable") return loadController("BaseTable");
       return class extends loadController("Base") {
+        viewSettingsDialogPromises = new Map();
         init(table) {
           this.table = table;
           this.filters = [];
           this.searchFilters = [];
         }
         sortTable() {}
+        getViewSettingsDialog(name) {
+          return loadController("BaseTable").prototype.getViewSettingsDialog.call(this, name);
+        }
+        openSortDialog(name) {
+          return loadController("BaseTable").prototype.openSortDialog.call(this, name);
+        }
         setSearchFilters(filters) {
           loadController("BaseTable").prototype.setSearchFilters.call(this, filters);
         }
@@ -485,6 +563,7 @@ function loadController(name) {
     }
     if (id === "../model/ModelNames") return modelNamesModule;
     if (id === "../model/EventBus") return eventBusModule;
+    if (id === "../model/Filters") return searchFiltersModule;
     if (id === "./FilterCategory") return filterCategoryModule;
     if (id === "../model/Formatter") return name === "HeatsTable" || name === "Timekeeping" ? loadFormatter() : {};
     if (id === "../model/Routes") return routesModule;
@@ -1455,8 +1534,13 @@ function loadFormatter(locale = "de") {
     require: (id) => {
       if (id === "./Types") return types;
       if (id === "sap/base/Log") return { warning() {} };
-      if (id === "sap/ui/core/library") return { IndicationColor: {} };
-      if (id === "sap/m/library") return { Priority: {} };
+      if (id === "sap/ui/core/library")
+        return {
+          IndicationColor: Object.fromEntries(
+            Array.from({ length: 7 }, (_, index) => [`Indication0${index + 1}`, `Indication0${index + 1}`])
+          )
+        };
+      if (id === "sap/m/library") return { Priority: { None: "None", Low: "Low", Medium: "Medium", High: "High" } };
       throw new Error(`Unmocked formatter dependency: ${id}`);
     }
   });
@@ -1464,6 +1548,109 @@ function loadFormatter(locale = "de") {
   formatter.init(readBundle(locale));
   return formatter;
 }
+
+test("state lookup tables preserve labels, highlights, cancellation, and unknown-value defaults", () => {
+  const race = {
+    id: 1,
+    number: "101",
+    shortLabel: "M1x",
+    longLabel: "Single",
+    comment: "",
+    distance: 1500,
+    lightweight: false,
+    state: 0,
+    cancelled: false,
+    entriesCount: 1,
+    seeded: false,
+    groupMode: 0,
+    heatsCount: 1
+  };
+  const heat = { id: 1, number: 1, roundCode: "F", groupValue: 0, state: 0, cancelled: false, round: 64 };
+  for (const locale of ["de", "en"]) {
+    const formatter = loadFormatter(locale);
+    const bundle = readBundle(locale);
+    for (const [state, key, color] of [
+      [0, "common.scheduled", "Indication05"],
+      [1, "common.scheduled", "Indication05"],
+      [2, "heat.state.started", "Indication03"],
+      [3, "heat.state.started", "Indication03"],
+      [4, "common.finished", "Indication04"],
+      [5, "heat.state.started", "Indication03"],
+      [6, "heat.state.started", "Indication03"]
+    ]) {
+      assert.equal(formatter.raceStateLabel({ ...race, state }), bundle.getText(key));
+      assert.equal(formatter.raceStateHighlight({ ...race, state }), color);
+    }
+    for (const [state, key, color] of [
+      [0, "common.scheduled", undefined],
+      [1, "common.seeded", "Indication05"],
+      [2, "heat.state.started", "Indication03"],
+      [4, "heat.state.official", "Indication04"],
+      [5, "heat.state.finished", "Indication06"],
+      [6, "heat.state.photoFinish", "Indication07"]
+    ]) {
+      assert.equal(formatter.heatStateLabel({ ...heat, state }), bundle.getText(key));
+      assert.equal(formatter.heatStateHighlight({ ...heat, state }), color);
+    }
+    // Deliberately malformed runtime values still exercise the existing fallback behavior.
+    for (const state of [undefined, 99, "1", "constructor"]) {
+      assert.equal(formatter.raceStateLabel({ ...race, state }), bundle.getText("common.scheduled"));
+      assert.equal(formatter.raceStateHighlight({ ...race, state }), undefined);
+      assert.equal(formatter.heatStateLabel({ ...heat, state }), bundle.getText("common.scheduled"));
+      assert.equal(formatter.heatStateHighlight({ ...heat, state }), undefined);
+      for (const kind of ["race", "heat"]) {
+        const cancelled = { ...(kind === "race" ? race : heat), state, cancelled: true };
+        assert.equal(formatter[`${kind}StateLabel`](cancelled), bundle.getText("heat.state.cancelled"));
+        assert.equal(formatter[`${kind}StateHighlight`](cancelled), "Indication02");
+      }
+    }
+    assert.equal(formatter.raceStateLabel(undefined), "");
+    assert.equal(formatter.heatStateLabel(undefined), undefined);
+    assert.equal(formatter.roundLabel("constructor"), undefined);
+    assert.equal(formatter.weekdayLabel(7), bundle.getText("weekday.sunday.short"));
+  }
+  const formatter = loadFormatter();
+  for (const [value, expected] of [
+    [1, "Low"],
+    [2, "Medium"],
+    [3, "High"],
+    ["2", "None"],
+    [99, "None"],
+    [undefined, "None"]
+  ]) {
+    assert.equal(formatter.priority(value), expected);
+  }
+});
+
+test("statistics and monitoring retain localized group headers and share their row-group accessor", () => {
+  for (const [name, titles] of [
+    [
+      "Statistics",
+      ["statistics.heats", "common.entries", "statistics.races", "statistics.medals", "statistics.athletes"]
+    ],
+    [
+      "Monitoring",
+      [
+        "monitoring.dbConnections.title",
+        "monitoring.userPools.title",
+        "monitoring.caches.title",
+        "monitoring.app.title",
+        "monitoring.mem.title",
+        "monitoring.cpus.title",
+        "monitoring.sys.title"
+      ]
+    ]
+  ]) {
+    const controller = new (loadController(name))();
+    for (const [index, title] of titles.entries()) {
+      assert.equal(controller.getGroupHeader({ key: String(index + 1) }).getTitle(), title);
+    }
+    for (const group of [undefined, null, { key: "unknown" }, { key: "constructor" }, { key: 1 }]) {
+      assert.equal(controller.getGroupHeader(group).getTitle(), "");
+    }
+    assert.equal(controller.getGroup({ getProperty: (name) => (name === "group" ? "2" : undefined) }), "2");
+  }
+});
 
 test("weekday labels follow the selected locale without shifting UTC calendar dates", () => {
   for (const [locale, weekdays] of [
@@ -1482,37 +1669,52 @@ test("weekday labels follow the selected locale without shifting UTC calendar da
 });
 
 test("crew, boat, and age-group labels localize display words while preserving names and domain codes", () => {
-  const athlete = { firstName: "Ada", lastName: "River", year: 2000, club: {} };
+  const club = { id: 1, city: "Heidelberg" };
+  const athlete = { id: 1, firstName: "Ada", lastName: "River", year: "2000", gender: "W", club };
+  const crew = { id: 1, pos: 1, cox: false, athlete, roundFrom: 0, roundTo: 64 };
+  const entry = { id: 1, shortLabel: "M1x", cancelled: false, club };
   for (const [locale, cox, boat, ageClass] of [
     ["de", "St", "Boot", "AK"],
     ["en", "Cox", "Boat", "Age group"]
   ]) {
     const formatter = loadFormatter(locale);
-    assert.equal(formatter.crewLabel([{ cox: true, athlete }]), `${cox}: Ada River (2000)`);
-    assert.equal(formatter.crewLabel([{ cox: false, pos: 2, athlete }]), "2: Ada River (2000)");
-    assert.equal(
-      formatter.boatLabel(2, { shortLabel: "M1x", groupValue: 4, boatNumber: 2 }),
-      `M1x - ${ageClass} B - ${boat} 2`
-    );
-    assert.equal(formatter.boatLabel(0, { shortLabel: "M1x", boatNumber: 2 }), `M1x - ${boat} 2`);
-    assert.equal(formatter.boatLabel(0, { shortLabel: "M1x" }), "M1x");
+    assert.equal(formatter.crewLabel([{ ...crew, cox: true }]), `${cox}: Ada River (2000)`);
+    assert.equal(formatter.crewLabel([{ ...crew, pos: 2 }]), "2: Ada River (2000)");
+    assert.equal(formatter.boatLabel(2, { ...entry, groupValue: 4, boatNumber: 2 }), `M1x - ${ageClass} B - ${boat} 2`);
+    assert.equal(formatter.boatLabel(0, { ...entry, boatNumber: 2 }), `M1x - ${boat} 2`);
+    assert.equal(formatter.boatLabel(0, entry), "M1x");
     assert.equal(formatter.boatLabel(0, undefined), "");
     assert.equal(formatter.crewLabel([]), "");
   }
 });
 
 test("group-value labels preserve all A-J codes, localization, and unknown-value behavior", () => {
+  const race = {
+    id: 1,
+    number: "101",
+    shortLabel: "M1x",
+    longLabel: "Single",
+    comment: "",
+    distance: 1500,
+    lightweight: false,
+    state: 0,
+    cancelled: false,
+    entriesCount: 1,
+    seeded: false,
+    groupMode: 2,
+    heatsCount: 1,
+    ageClass: { id: 1, caption: "Masters", abbreviation: "MM", suffix: "", gender: "M", numSubClasses: 1 }
+  };
+  const heat = { id: 1, number: 1, roundCode: "", groupValue: 0, state: 0, cancelled: false, round: 64, race };
+  const entry = { id: 1, shortLabel: "M1x", cancelled: false, club: { id: 1, city: "Heidelberg" } };
   for (const locale of ["de", "en"]) {
     const formatter = loadFormatter(locale);
     const prefix = readBundle(locale).getText("common.ageClassAbbr");
     Array.from("ABCDEFGHIJ").forEach((letter, index) => {
       const groupValue = index * 4;
       assert.equal(formatter.groupValueLabel(groupValue), `${prefix} ${letter}`);
-      assert.equal(formatter.boatLabel(2, { shortLabel: "M1x", groupValue }), `M1x - ${prefix} ${letter}`);
-      assert.equal(
-        formatter.heatLabel({ groupValue, race: { ageClass: { numSubClasses: 1 } } }),
-        `${prefix} ${letter}`
-      );
+      assert.equal(formatter.boatLabel(2, { ...entry, groupValue }), `M1x - ${prefix} ${letter}`);
+      assert.equal(formatter.heatLabel({ ...heat, groupValue }), `${prefix} ${letter}`);
     });
     for (const value of [-1, 1, 5, 37, NaN, Infinity, -Infinity, undefined, null, "4", "A", "toString", {}, []]) {
       assert.equal(formatter.groupValueLabel(value), "", `${locale}: unknown value ${String(value)}`);
@@ -2009,20 +2211,21 @@ function notificationDialogFixture() {
   controller.createNotification = async (data) => {
     writes.push({ kind: "create", data: { ...data } });
   };
-  controller.updateNotification = (id, data) => {
+  controller.updateNotification = async (id, data) => {
     writes.push({ kind: "update", id, data: { ...data } });
   };
   controller.onInit();
   return { controller, writes, opens: () => opens, closes: () => closes };
 }
 
-test("notification dialog mode follows only its optional ID, including zero, and Add resets it after Edit/Cancel", () => {
+test("notification dialog mode follows only its optional ID, including zero, and Add resets it after Edit/Cancel", async () => {
   const { controller, writes, opens, closes } = notificationDialogFixture();
   controller.onAddNotification();
   assert.equal(controller.currentNotificationId, undefined);
   assert.deepEqual({ ...controller.dialogModel.getData() }, { title: "", text: "", priority: 0, visible: true });
   controller.dialogModel.setData({ ...controller.dialogModel.getData(), title: "New" });
   controller.onSaveNotification();
+  await setImmediate();
   assert.equal(writes[0].kind, "create");
   for (const id of [7, 0, -1]) {
     const original = { id, title: "Existing", text: "Body", priority: "2", visible: false };
@@ -2036,6 +2239,7 @@ test("notification dialog mode follows only its optional ID, including zero, and
       { title: "Existing", text: "Body", priority: 2, visible: false }
     );
     controller.onSaveNotification();
+    await setImmediate();
     assert.equal(writes.at(-1).kind, "update");
     assert.equal(writes.at(-1).id, id, "a set numeric ID selects update, even if it is zero");
   }
@@ -2044,6 +2248,7 @@ test("notification dialog mode follows only its optional ID, including zero, and
   controller.onAddNotification();
   controller.dialogModel.setData({ ...controller.dialogModel.getData(), title: "After cancel" });
   controller.onSaveNotification();
+  await setImmediate();
   assert.equal(writes.at(-1).kind, "create", "Add must not update the previously edited record");
   assert.equal(controller.currentNotificationId, undefined);
   assert.equal(Object.hasOwn(controller, "isEditMode"), false);
@@ -2074,35 +2279,100 @@ test("typed notification writes preserve numeric/string priorities, nullable tex
     closes++;
   };
   const beforeClasses = toastClasses.length;
-  await controller.createNotification({ title: "Create", text: null, priority: 2, visible: false });
+  const creating = controller.createNotification({ title: "Create", text: null, priority: 2, visible: false });
+  await setImmediate();
   const create = ajaxRequests.at(-1);
   assert.equal(create.type, "POST");
   assert.equal(create.url, "/api/regattas/7/notifications");
   assert.deepEqual(JSON.parse(create.data), { title: "Create", text: null, priority: 2, visible: false });
   assert.equal(closes, 0);
   create.success();
+  await creating;
   assert.equal(closes, 1);
-  controller.updateNotification(9, { title: "Update", priority: "3", visible: true });
+  const updating = controller.updateNotification(9, { title: "Update", priority: "3", visible: true });
   const update = ajaxRequests.at(-1);
   assert.equal(update.type, "PUT");
   assert.equal(update.url, "/api/notifications/9");
   assert.deepEqual(JSON.parse(update.data), { title: "Update", priority: 3, visible: true });
   update.success();
+  await updating;
   assert.equal(closes, 2);
-  controller.updateNotificationVisibility(9, false);
+  const changingVisibility = controller.updateNotificationVisibility(9, false);
   const visibility = ajaxRequests.at(-1);
   assert.deepEqual(JSON.parse(visibility.data), { visible: false });
   visibility.success();
+  await changingVisibility;
   assert.equal(closes, 2, "visibility updates do not close a dialog");
   assert.equal(reloads, 3);
   assert.deepEqual(
     toastClasses.slice(beforeClasses).map(({ name }) => name),
     ["sapMMessageToastSuccess", "sapMMessageToastSuccess", "sapMMessageToastSuccess"]
   );
-  update.error(new Error("Rejected update"));
+  const failing = controller.updateNotification(9, { title: "Failed", priority: 0, visible: true });
+  ajaxRequests.at(-1).error(new Error("Rejected update"));
+  await failing;
   assert.equal(controller.errorToasts.at(-1), "notifications.error.updateFailed");
   assert.equal(closes, 2);
   assert.equal(reloads, 3);
+});
+
+test("notification Save awaits completion, ignores duplicate presses, and recovers after failure", async () => {
+  const controller = new (loadController("Notifications"))();
+  controller.component.getActiveRegatta = async () => new JSONModel({ id: 7 });
+  controller.loadNotifications = async () => {};
+  let closes = 0;
+  controller.closeDialog = () => closes++;
+  const draft = { title: "Pending", text: null, priority: "2", visible: true };
+  controller.dialogModel.setData(draft);
+  const before = ajaxRequests.length;
+  controller.onSaveNotification();
+  controller.onSaveNotification();
+  await setImmediate();
+  assert.equal(ajaxRequests.length, before + 1);
+  assert.equal(controller.saving, true);
+  assert.equal(closes, 0);
+  ajaxRequests.at(-1).error(new Error("Rejected creation"));
+  await setImmediate();
+  assert.equal(controller.saving, false);
+  assert.equal(controller.dialogModel.getData(), draft);
+  assert.equal(controller.errorToasts.at(-1), "notifications.error.createFailed");
+  controller.onSaveNotification();
+  controller.onSaveNotification();
+  await setImmediate();
+  assert.equal(ajaxRequests.length, before + 2);
+  ajaxRequests.at(-1).success();
+  await setImmediate();
+  assert.equal(controller.saving, false);
+  assert.equal(closes, 1);
+});
+
+test("visibility failure reconciles the list and deletion retains confirmation and body-free requests", async () => {
+  const controller = new (loadController("Notifications"))();
+  let reloads = 0;
+  controller.loadNotifications = async () => {
+    reloads++;
+  };
+  controller.closeDialog = () => assert.fail("These mutations must not close the edit dialog");
+  const visibility = controller.updateNotificationVisibility(7, false);
+  ajaxRequests.at(-1).error(new Error("Rejected visibility"));
+  await visibility;
+  assert.equal(reloads, 1);
+  assert.equal(controller.errorToasts.at(-1), "notifications.error.visibilityFailed");
+  const event = controlEvent({}, { getBindingContext: () => ({ getObject: () => ({ id: 7 }) }) });
+  controller.onDeleteNotification(event);
+  const before = ajaxRequests.length;
+  confirmations.at(-1).onClose("CANCEL");
+  assert.equal(ajaxRequests.length, before);
+  controller.onDeleteNotification(event);
+  confirmations.at(-1).onClose("OK");
+  const request = ajaxRequests.at(-1);
+  assert.equal(request.type, "DELETE");
+  assert.equal(request.url, "/api/notifications/7");
+  assert.equal(request.data, undefined);
+  assert.equal(request.contentType, undefined);
+  request.success();
+  await setImmediate();
+  assert.equal(reloads, 2);
 });
 
 test("athlete details initializes without the unused table lookup and retains club navigation", () => {
@@ -4698,6 +4968,59 @@ test("formatter domain imports come directly from generated contracts and remain
   assert.doesNotMatch(outputText, /require\(["']\.\/generated\//);
 });
 
+test("new shared helpers document every argument and return value", () => {
+  for (const [file, names] of [
+    ["controller/Base.controller.ts", ["navBackFromSelection", "handleListNavigationKey", "getGroup"]],
+    [
+      "controller/BaseTable.controller.ts",
+      ["initializeFilterDialog", "openFilterDialog", "clearFilterDialog", "openSortDialog"]
+    ],
+    ["controller/Notifications.controller.ts", ["notificationPayload", "mutateNotification"]],
+    ["model/Filters.ts", ["createTextSearchFilters"]]
+  ]) {
+    const source = ts.createSourceFile(
+      file,
+      readFileSync(new URL(`../webapp/${file}`, import.meta.url), "utf8"),
+      ts.ScriptTarget.Latest,
+      true
+    );
+    const found = new Set();
+    const visit = (node) => {
+      if (
+        (ts.isMethodDeclaration(node) || ts.isFunctionDeclaration(node)) &&
+        names.includes(node.name?.getText(source))
+      ) {
+        const name = node.name.getText(source);
+        found.add(name);
+        const docs = node.jsDoc ?? [];
+        assert.ok(
+          docs.some((doc) => doc.comment),
+          `${file}:${name} needs a description`
+        );
+        const tags = docs.flatMap((doc) => Array.from(doc.tags ?? []));
+        for (const parameter of node.parameters) {
+          assert.ok(
+            tags.some(
+              (tag) =>
+                tag.kind === ts.SyntaxKind.JSDocParameterTag &&
+                tag.name.getText(source) === parameter.name.getText(source) &&
+                tag.comment
+            ),
+            `${file}:${name} parameter ${parameter.name.getText(source)}`
+          );
+        }
+        assert.ok(
+          tags.some((tag) => tag.kind === ts.SyntaxKind.JSDocReturnTag && tag.comment),
+          `${file}:${name} return value`
+        );
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    assert.deepEqual([...found].sort(), [...names].sort());
+  }
+});
+
 test("strict compiler checks are enabled and both frontend builds require type checking", () => {
   const config = ts.readConfigFile(new URL("../tsconfig.json", import.meta.url).pathname, ts.sys.readFile);
   assert.equal(config.error, undefined);
@@ -4850,35 +5173,87 @@ test("encoded filter decoding preserves first components, boolean conversion, an
 });
 
 for (const name of ["BaseTable", "Launchpad"]) {
-  test(`${name} omits absent fragment IDs and retains view-scoped IDs`, async () => {
-    for (const id of [undefined, `${name}View`]) {
-      const controller = new (loadController(name))();
-      const calls = [];
-      const fragment = { addStyleClass() {}, openBy() {} };
-      controller.loadFragment = async (options) => {
-        calls.push(options);
-        return fragment;
-      };
-      if (id === undefined) {
-        controller.view = undefined;
-      } else {
-        controller.view.getId = () => id;
-        controller.view.addDependent = () => {};
-      }
-      if (name === "BaseTable") {
-        assert.equal(await controller.getViewSettingsDialog("test.Settings"), fragment);
-      } else {
-        controller.onShowLoginPress(controlEvent({}, {}));
-        await setImmediate();
-        assert.equal(controller.popover, fragment);
-      }
-      assert.equal(calls.length, 1);
-      assert.equal(Object.hasOwn(calls[0], "id"), id !== undefined);
-      assert.equal(calls[0].id, id);
-      assert.equal(calls[0].controller, controller);
+  test(`${name} delegates fragment IDs, ownership and dependents to the native loader`, async () => {
+    const controller = new (loadController(name))();
+    const calls = [];
+    const fragment = { addStyleClass() {}, openBy() {} };
+    controller.view.getId = () => `${name}View`;
+    controller.fragmentLoader = async (options) => {
+      calls.push(options);
+      return fragment;
+    };
+    if (name === "BaseTable") {
+      const first = controller.getViewSettingsDialog("test.Settings");
+      const second = controller.getViewSettingsDialog("test.Settings");
+      assert.equal(await first, fragment);
+      assert.equal(await second, fragment);
+    } else {
+      controller.onShowLoginPress(controlEvent({}, {}));
+      await setImmediate();
+      assert.equal(controller.popover, fragment);
     }
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].id, `${name}View`);
+    assert.equal(calls[0].controller, controller);
+    assert.deepEqual(controller.dependents, [fragment]);
+  });
+  test(`${name} permits native fragment retries after failure without duplicating ownership`, async () => {
+    const controller = new (loadController(name))();
+    let loads = 0;
+    const content = { addStyleClass() {}, openBy() {} };
+    controller.fragmentLoader = async () => {
+      if (++loads === 1) throw new Error("Synthetic fragment failure");
+      return content;
+    };
+    if (name === "BaseTable") {
+      const results = await Promise.allSettled([
+        controller.getViewSettingsDialog("test.Settings"),
+        controller.getViewSettingsDialog("test.Settings")
+      ]);
+      assert.ok(results.every((result) => result.status === "rejected"));
+      assert.equal(loads, 1);
+      assert.equal(await controller.getViewSettingsDialog("test.Settings"), content);
+    } else {
+      controller.onShowLoginPress(controlEvent({}, {}));
+      await setImmediate();
+      assert.equal(controller.popoverPromise, undefined);
+      controller.onShowLoginPress(controlEvent({}, {}));
+      await setImmediate();
+      assert.equal(controller.popover, content);
+    }
+    assert.equal(loads, 2);
+    assert.deepEqual(controller.dependents, [content]);
   });
 }
+
+test("shared race/heat keyboard navigation preserves commands, F5 handling, and back-route fallbacks", () => {
+  for (const [name, channel, model, fallback] of [
+    ["RaceDetails", EventBusChannels.Race, ModelNames.RaceNavigation, Routes.Races],
+    ["HeatDetails", EventBusChannels.Heat, ModelNames.HeatNavigation, Routes.Heats]
+  ]) {
+    const controller = new (loadController(name))();
+    const bus = new FakeEventBus();
+    controller.component.getEventBus = () => bus;
+    let prevented = 0;
+    for (const key of ["ArrowLeft", "ArrowRight", "ArrowUp", "Home", "ArrowDown", "End", "F5", "?", "constructor"]) {
+      controller.onKeyDown({ key, preventDefault: () => prevented++ });
+    }
+    assert.deepEqual(
+      bus.published,
+      ["previous", "next", "first", "first", "last", "last"].map((event) => ({ channel, event }))
+    );
+    assert.equal(prevented, 1);
+    const navigation = new JSONModel();
+    controller.component.getModel = (key) => (key === model ? navigation : undefined);
+    const targets = [];
+    controller.navBack = (route) => targets.push(route);
+    for (const back of [undefined, "", Routes.StartPage]) {
+      navigation.setData({ back });
+      controller.onNavBack();
+    }
+    assert.deepEqual(targets, [fallback, fallback, Routes.StartPage]);
+  }
+});
 
 test("unowned controllers retain optional fallbacks and reject required router/backend operations", async () => {
   const controller = new BaseController();
@@ -5019,8 +5394,11 @@ test("component model and channel signatures reject unsupported names and broad 
     import type { Filters } from "./generated/rest/Filters";
     import type { Notification } from "./generated/rest/Notification";
     import type { Athlete } from "./generated/rest/Athlete";
+    import type { AgeClass } from "./generated/rest/AgeClass";
     import type { Club } from "./generated/rest/Club";
+    import type { Crew } from "./generated/rest/Crew";
     import type { Entry } from "./generated/rest/Entry";
+    import type { HeatEntry } from "./generated/rest/HeatEntry";
     import type { Credentials } from "./generated/rest/Credentials";
     import type { Statistics } from "./generated/rest/Statistics";
     import type { ClubConflictRace } from "./generated/rest/ClubConflictRace";
@@ -5079,21 +5457,62 @@ test("component model and channel signatures reject unsupported names and broad 
     const numericYear: Athlete = { ...athlete, year: 2000 };
     const entry: Entry = { id: 1, shortLabel: "Club", cancelled: false, club, race, heats: [{ id: 2, number: 1, roundCode: "F", groupValue: 0, state: 0, cancelled: false, round: 64 }] };
 
-    // Full generated payloads remain distinct from the narrow inputs accepted by label helpers.
+    const ageClass: AgeClass = { id: 1, caption: "Masters", abbreviation: "MM", suffix: "", gender: "M", numSubClasses: 1 };
+    const heat: Heat = { ...heatWithoutOptionalFields, race: { ...race, ageClass } };
+    const heatEntry: HeatEntry = { id: 1, lane: 1, entry, result: { rankSort: 1, rankLabel: "1", result: "", netTime: 0, points: 0 } };
+    const crew: Crew = { id: 1, pos: 1, cox: true, athlete, roundFrom: 0, roundTo: 64 };
+
+    // Formatters accept complete generated payloads and missing data during loading.
     Formatter.raceLabel(race);
-    Formatter.raceLabel({ shortLabel: "M1x", comment: "Final" });
-    Formatter.nrRaceLabel({ number: "115a", shortLabel: "M1x" });
-    Formatter.heatLabel({ roundCode: "F", groupValue: 0, race: { ageClass: { numSubClasses: 1 } } });
-    Formatter.heatEntryHighlight({ entry: { cancelled: false }, result: { rankSort: 1 } });
-    Formatter.athleteLabel({ firstName: "Ada", lastName: "Example", year: "2000", club: { shortName: "Club" } });
-    Formatter.crewLabel([{ athlete, cox: true }]);
-    Formatter.bibBoatLabel(0, { shortLabel: "Club", bib: 1 });
-    // @ts-expect-error A partial label input is not a complete backend race payload.
+    Formatter.nrRaceLabel(race);
+    Formatter.raceStateLabel(race);
+    Formatter.raceStateHighlight(race);
+    Formatter.distanceLabel(race);
+    Formatter.raceEntryHighlight(race, entry);
+    Formatter.heatsLabel(race, [heat]);
+    Formatter.heatStateLabel(heat);
+    Formatter.heatStateHighlight(heat);
+    Formatter.heatLabel(heat);
+    Formatter.heatEntryHighlight(heatEntry);
+    Formatter.athleteLabel(athlete);
+    Formatter.crewLabel([crew]);
+    Formatter.boatLabel(0, entry);
+    Formatter.bibBoatLabel(0, { ...entry, bib: 1 });
+    Formatter.raceLabel(undefined);
+    Formatter.nrRaceLabel(undefined);
+    Formatter.raceStateLabel(undefined);
+    Formatter.raceStateHighlight(undefined);
+    Formatter.distanceLabel(undefined);
+    Formatter.raceEntryHighlight(undefined, undefined);
+    Formatter.heatsLabel(undefined, undefined);
+    Formatter.heatStateLabel(undefined);
+    Formatter.heatStateHighlight(undefined);
+    Formatter.heatLabel(undefined);
+    Formatter.heatEntryHighlight(undefined);
+    Formatter.athleteLabel(undefined);
+    Formatter.crewLabel(undefined);
+    Formatter.boatLabel(0, undefined);
+    Formatter.bibBoatLabel(0, undefined);
+    // @ts-expect-error Incomplete objects are not complete backend race payloads.
     const incompleteRace: Race = { shortLabel: "M1x" };
-    // @ts-expect-error Narrow formatter inputs still retain generated string race numbers.
-    Formatter.nrRaceLabel({ number: 115 });
-    // @ts-expect-error Narrow formatter inputs still retain generated numeric bibs.
-    Formatter.bibBoatLabel(0, { bib: "1" });
+    // @ts-expect-error Race formatters require complete race objects when data is supplied.
+    Formatter.raceLabel({ shortLabel: "M1x" });
+    // @ts-expect-error Heat formatters require complete heat objects when data is supplied.
+    Formatter.heatStateLabel({ state: 0 });
+    // @ts-expect-error Boat formatters require complete entry objects when data is supplied.
+    Formatter.boatLabel(0, { shortLabel: "Club" });
+    // @ts-expect-error Nested age classes use the complete generated contract.
+    Formatter.heatLabel({ ...heat, race: { ...race, ageClass: { numSubClasses: 1 } } });
+    // @ts-expect-error Heat-entry highlights use the complete generated result contract.
+    Formatter.heatEntryHighlight({ ...heatEntry, result: { rankSort: 1 } });
+    // @ts-expect-error Athlete labels use the complete generated club contract.
+    Formatter.athleteLabel({ ...athlete, club: { shortName: "Club" } });
+    // @ts-expect-error Crew labels require complete crew objects.
+    Formatter.crewLabel([{ athlete, cox: true }]);
+    // @ts-expect-error Formatter inputs retain generated string race numbers.
+    Formatter.nrRaceLabel({ ...race, number: 115 });
+    // @ts-expect-error Formatter inputs retain generated numeric bibs.
+    Formatter.bibBoatLabel(0, { ...entry, bib: "1" });
 
     function bundleContract(component: Component): void {
       const pending: ResourceBundle | undefined = component.getResourceBundle();

@@ -8,26 +8,72 @@ import type { Heat } from "./generated/rest/Heat";
 import type { Entry } from "./generated/rest/Entry";
 import type { HeatEntry } from "./generated/rest/HeatEntry";
 import type { Athlete } from "./generated/rest/Athlete";
-import type { Club } from "./generated/rest/Club";
 import type { Crew } from "./generated/rest/Crew";
-import type { AgeClass } from "./generated/rest/AgeClass";
 
-// XML formatters can receive partial label inputs while models are initializing.
-// Keep those input contracts local and derive all domain field types from Rust.
-type HeatLabelInput = Partial<Pick<Heat, "label" | "roundCode" | "groupValue">> & {
-  race?: { ageClass?: Partial<Pick<AgeClass, "numSubClasses">> };
-};
+/** Translation key and optional highlight belonging to one backend state code. */
+interface StateDescription {
+  label: string;
+  color?: IndicationColor;
+}
 
-type HeatEntryHighlightInput = {
-  entry: Partial<Pick<HeatEntry["entry"], "cancelled">>;
-  result?: Partial<Pick<NonNullable<HeatEntry["result"]>, "rankSort">>;
-};
+/**
+ * Maps race state codes to their corresponding translation keys and highlight colors.
+ */
+const RACE_STATES = new Map<number, StateDescription>([
+  [RaceState.Initial, { label: "common.scheduled", color: IndicationColor.Indication05 }],
+  [RaceState.Scheduled, { label: "common.scheduled", color: IndicationColor.Indication05 }],
+  [RaceState.Started, { label: "heat.state.started", color: IndicationColor.Indication03 }],
+  [RaceState.Unknown, { label: "heat.state.started", color: IndicationColor.Indication03 }],
+  [RaceState.Official, { label: "common.finished", color: IndicationColor.Indication04 }],
+  [RaceState.Finished, { label: "heat.state.started", color: IndicationColor.Indication03 }],
+  [RaceState.PhotoFinish, { label: "heat.state.started", color: IndicationColor.Indication03 }]
+]);
 
-type AthleteLabelInput = Pick<Athlete, "firstName" | "lastName" | "year"> & {
-  club: Pick<Club, "abbreviation" | "shortName" | "longName">;
-};
+/**
+ * Maps heat state codes to their corresponding translation keys and highlight colors.
+ */
+const HEAT_STATES = new Map<number, StateDescription>([
+  [HeatState.Initial, { label: "common.scheduled" }],
+  [HeatState.Seeded, { label: "common.seeded", color: IndicationColor.Indication05 }],
+  [HeatState.Started, { label: "heat.state.started", color: IndicationColor.Indication03 }],
+  [HeatState.Official, { label: "heat.state.official", color: IndicationColor.Indication04 }],
+  [HeatState.Finished, { label: "heat.state.finished", color: IndicationColor.Indication06 }],
+  [HeatState.PhotoFinish, { label: "heat.state.photoFinish", color: IndicationColor.Indication07 }]
+]);
 
-type CrewLabelInput = Partial<Pick<Crew, "cox" | "pos">> & { athlete: AthleteLabelInput };
+/**
+ * Maps round codes to their corresponding translation keys.
+ */
+const ROUND_LABELS = new Map([
+  ["A", "heat.label.division"],
+  ["H", "heat.label.repechage"],
+  ["R", "heat.label.mainRace"],
+  ["V", "heat.label.forerun"],
+  ["S", "heat.label.semifinal"],
+  ["F", "heat.label.final"]
+]);
+
+/**
+ * Maps weekday numbers (0 for Sunday through 6 for Saturday) to their corresponding short translation keys.
+ */
+const WEEKDAY_LABELS = new Map([
+  [0, "weekday.sunday.short"],
+  [1, "weekday.monday.short"],
+  [2, "weekday.tuesday.short"],
+  [3, "weekday.wednesday.short"],
+  [4, "weekday.thursday.short"],
+  [5, "weekday.friday.short"],
+  [6, "weekday.saturday.short"]
+]);
+
+/**
+ * Maps backend priority codes to UI5 priority levels.
+ */
+const PRIORITIES = new Map([
+  [1, Priority.Low],
+  [2, Priority.Medium],
+  [3, Priority.High]
+]);
 
 /**
  * XML-binding formatters for regatta labels, backend state codes, and highlight colors.
@@ -62,16 +108,7 @@ export default class Formatter {
    * @returns The matching UI5 priority, or `Priority.None` for missing or unrecognized codes.
    */
   static priority(priority?: number): Priority {
-    switch (priority) {
-      case 3:
-        return Priority.High;
-      case 2:
-        return Priority.Medium;
-      case 1:
-        return Priority.Low;
-      default:
-        return Priority.None;
-    }
+    return PRIORITIES.get(priority ?? 0) ?? Priority.None;
   }
 
   /**
@@ -112,14 +149,8 @@ export default class Formatter {
    *
    * @param race - Race with a short label and optional comment.
    * @returns The formatted race label, or an empty string when the race or its short label is missing.
-   * @example
-   * ```typescript
-   * Formatter.raceLabel({ shortLabel: "M1x", comment: "Final" }); // "M1x Final"
-   * Formatter.raceLabel({ shortLabel: "W2x" }); // "W2x"
-   * Formatter.raceLabel(undefined); // ""
-   * ```
    */
-  static raceLabel(race?: Partial<Pick<Race, "shortLabel" | "comment">>): string {
+  static raceLabel(race?: Race): string {
     if (!race?.shortLabel) {
       return "";
     }
@@ -137,14 +168,8 @@ export default class Formatter {
    *
    * @param race - Race with a number, short label, and optional comment.
    * @returns The race label with a number prefix, or an empty string when the race, its number, or its short label is missing.
-   * @example
-   * ```typescript
-   * Formatter.nrRaceLabel({ number: "123", shortLabel: "M1x", comment: "Final" }); // "123 - M1x Final"
-   * Formatter.nrRaceLabel({ number: "456", shortLabel: "W2x" }); // "456 - W2x"
-   * Formatter.nrRaceLabel(undefined); // ""
-   * ```
    */
-  static nrRaceLabel(race?: Partial<Pick<Race, "number" | "shortLabel" | "comment">>): string {
+  static nrRaceLabel(race?: Race): string {
     if (!race?.number) {
       return "";
     }
@@ -159,7 +184,7 @@ export default class Formatter {
    * @param race - Race whose cancellation flag and state determine its color.
    * @returns The indication color or undefined if no highlighting needed
    */
-  static raceStateHighlight(race?: Partial<Pick<Race, "cancelled" | "state">>): IndicationColor | undefined {
+  static raceStateHighlight(race?: Race): IndicationColor | undefined {
     if (!race) {
       return undefined;
     }
@@ -169,20 +194,7 @@ export default class Formatter {
       return IndicationColor.Indication02; // cancelled -> red
     }
 
-    switch (race.state) {
-      case RaceState.Initial:
-      case RaceState.Scheduled:
-        return IndicationColor.Indication05; // scheduled -> blue
-      case RaceState.Started:
-      case RaceState.Unknown:
-      case RaceState.Finished:
-      case RaceState.PhotoFinish:
-        return IndicationColor.Indication03; // started -> orange
-      case RaceState.Official:
-        return IndicationColor.Indication04; // official -> green
-      default:
-        return undefined;
-    }
+    return RACE_STATES.get(race.state ?? -1)?.color;
   }
 
   /**
@@ -191,7 +203,7 @@ export default class Formatter {
    * @param race - Race whose cancellation flag takes precedence over its state.
    * @returns The localized race state label, or an empty string when no race is supplied.
    */
-  static raceStateLabel(race?: Partial<Pick<Race, "cancelled" | "state">>): string {
+  static raceStateLabel(race?: Race): string {
     if (!race) {
       return "";
     }
@@ -200,20 +212,7 @@ export default class Formatter {
       return Formatter.i18n("heat.state.cancelled");
     }
 
-    switch (race.state) {
-      case RaceState.Initial:
-      case RaceState.Scheduled:
-        return Formatter.i18n("common.scheduled");
-      case RaceState.Started:
-      case RaceState.Unknown:
-      case RaceState.Finished:
-      case RaceState.PhotoFinish:
-        return Formatter.i18n("heat.state.started");
-      case RaceState.Official:
-        return Formatter.i18n("common.finished");
-      default:
-        return Formatter.i18n("common.scheduled");
-    }
+    return Formatter.i18n(RACE_STATES.get(race.state ?? -1)?.label ?? "common.scheduled");
   }
 
   /**
@@ -222,7 +221,7 @@ export default class Formatter {
    * @param race - Race with a distance in meters.
    * @returns The distance with an `m` suffix, or an empty string when the race or a nonzero distance is missing.
    */
-  static distanceLabel(race?: Partial<Pick<Race, "distance">>): string {
+  static distanceLabel(race?: Race): string {
     return race?.distance ? `${race.distance}m` : "";
   }
 
@@ -233,10 +232,7 @@ export default class Formatter {
    * @param entry - Entry to highlight.
    * @returns The indication color for the entry
    */
-  static raceEntryHighlight(
-    race?: Partial<Pick<Race, "cancelled">>,
-    entry?: Partial<Pick<Entry, "cancelled">>
-  ): IndicationColor {
+  static raceEntryHighlight(race?: Race, entry?: Entry): IndicationColor {
     // https://experience.sap.com/fiori-design-web/quartz-light-colors/#indication-colors
     if (entry?.cancelled || race?.cancelled) {
       return IndicationColor.Indication02; // cancelled -> red
@@ -255,7 +251,7 @@ export default class Formatter {
    * @param heats - Heats to display, excluding cancelled ones.
    * @returns Joined labels, or the localized "none" label when the race has no heat count or the list is empty.
    */
-  static heatsLabel(race?: Partial<Pick<Race, "heatsCount" | "groupMode">>, heats?: Heat[]): string {
+  static heatsLabel(race?: Race, heats?: Heat[]): string {
     if (!race?.heatsCount || !heats?.length) {
       return Formatter.i18n("sorting.none");
     }
@@ -278,7 +274,7 @@ export default class Formatter {
    * @param heatEntry - Entry with an optional result; cancellation takes precedence over result highlighting.
    * @returns The indication color for the heat entry
    */
-  static heatEntryHighlight(heatEntry?: HeatEntryHighlightInput): IndicationColor {
+  static heatEntryHighlight(heatEntry?: HeatEntry): IndicationColor {
     if (!heatEntry) {
       return IndicationColor.Indication05; // default -> blue
     }
@@ -306,7 +302,7 @@ export default class Formatter {
    * @param athlete - Athlete with birth year and club information.
    * @returns The athlete's name, birth year, and available club label, or an empty string when no athlete is supplied.
    */
-  static athleteLabel(athlete?: AthleteLabelInput): string {
+  static athleteLabel(athlete?: Athlete): string {
     if (!athlete) {
       return "";
     }
@@ -331,7 +327,7 @@ export default class Formatter {
    * @param crews - Crew members in display order; coxswains use a localized abbreviation as their position label.
    * @returns Comma-separated position and athlete labels, or an empty string when the crew list is missing or empty.
    */
-  static crewLabel(crews?: CrewLabelInput[]): string {
+  static crewLabel(crews?: Crew[]): string {
     if (!crews?.length) {
       return "";
     }
@@ -351,10 +347,7 @@ export default class Formatter {
    * @param entry - Entry providing the label and optional boat number.
    * @returns The boat label with applicable grouping/comment/boat-number details, or an empty string when the entry or short label is missing.
    */
-  static boatLabel(
-    groupMode: number,
-    entry?: Partial<Pick<Entry, "shortLabel" | "groupValue" | "comment" | "boatNumber">>
-  ): string {
+  static boatLabel(groupMode: number, entry?: Entry): string {
     if (!entry?.shortLabel) {
       return "";
     }
@@ -383,10 +376,7 @@ export default class Formatter {
    * @param entry - Entry providing the optional bib prefix.
    * @returns Formatted boat label with bib number
    */
-  static bibBoatLabel(
-    groupMode: number,
-    entry?: Partial<Pick<Entry, "shortLabel" | "groupValue" | "comment" | "boatNumber" | "bib">>
-  ): string {
+  static bibBoatLabel(groupMode: number, entry?: Entry): string {
     const boatLabel = Formatter.boatLabel(groupMode, entry);
     return entry?.bib ? `${entry.bib} - ${boatLabel}` : boatLabel;
   }
@@ -447,7 +437,7 @@ export default class Formatter {
    * @param heat - Heat whose cancellation flag takes precedence over its state code.
    * @returns The localized state label, or `undefined` when no heat is supplied.
    */
-  static heatStateLabel(heat?: Partial<Pick<Heat, "cancelled" | "state">>): string | undefined {
+  static heatStateLabel(heat?: Heat): string | undefined {
     if (!heat) {
       return undefined;
     }
@@ -466,22 +456,7 @@ export default class Formatter {
    * @returns The localized state label, falling back to the scheduled label for missing or unknown codes.
    */
   static heatStateLabel2(heatState?: number): string | undefined {
-    switch (heatState) {
-      case HeatState.Initial:
-        return Formatter.i18n("common.scheduled");
-      case HeatState.Seeded:
-        return Formatter.i18n("common.seeded");
-      case HeatState.Started:
-        return Formatter.i18n("heat.state.started");
-      case HeatState.Official:
-        return Formatter.i18n("heat.state.official");
-      case HeatState.Finished:
-        return Formatter.i18n("heat.state.finished");
-      case HeatState.PhotoFinish:
-        return Formatter.i18n("heat.state.photoFinish");
-      default:
-        return Formatter.i18n("common.scheduled");
-    }
+    return Formatter.i18n(HEAT_STATES.get(heatState ?? -1)?.label ?? "common.scheduled");
   }
 
   /**
@@ -490,7 +465,7 @@ export default class Formatter {
    * @param heat - Heat whose cancellation flag and state determine its color.
    * @returns The indication color or undefined if no highlighting needed
    */
-  static heatStateHighlight(heat?: Partial<Pick<Heat, "cancelled" | "state">>): IndicationColor | undefined {
+  static heatStateHighlight(heat?: Heat): IndicationColor | undefined {
     if (!heat) {
       return undefined;
     }
@@ -500,21 +475,7 @@ export default class Formatter {
       return IndicationColor.Indication02; // cancelled -> red
     }
 
-    switch (heat.state) {
-      default:
-      case HeatState.Initial:
-        return undefined; // initial -> no color
-      case HeatState.Seeded:
-        return IndicationColor.Indication05; // scheduled -> blue
-      case HeatState.Started:
-        return IndicationColor.Indication03; // started -> orange
-      case HeatState.Official:
-        return IndicationColor.Indication04; // official -> green
-      case HeatState.Finished:
-        return IndicationColor.Indication06; // finished -> dark green
-      case HeatState.PhotoFinish:
-        return IndicationColor.Indication07; // photo finish -> custom color
-    }
+    return HEAT_STATES.get(heat.state ?? -1)?.color;
   }
 
   /**
@@ -523,7 +484,7 @@ export default class Formatter {
    * @param heat - Heat providing optional age-subclass information, a round code, and the display `label` (not a numeric heat number).
    * @returns Joined age-group, round, and display-label text, or an empty string when no heat or applicable label information is supplied.
    */
-  static heatLabel(heat?: HeatLabelInput): string {
+  static heatLabel(heat?: Heat): string {
     if (!heat) {
       return "";
     }
@@ -560,26 +521,8 @@ export default class Formatter {
    * ```
    */
   static roundLabel(roundCode?: Heat["roundCode"]): string | undefined {
-    if (!roundCode) {
-      return undefined;
-    }
-
-    switch (roundCode) {
-      case "A":
-        return Formatter.i18n("heat.label.division");
-      case "H":
-        return Formatter.i18n("heat.label.repechage");
-      case "R":
-        return Formatter.i18n("heat.label.mainRace");
-      case "V":
-        return Formatter.i18n("heat.label.forerun");
-      case "S":
-        return Formatter.i18n("heat.label.semifinal");
-      case "F":
-        return Formatter.i18n("heat.label.final");
-      default:
-        return undefined;
-    }
+    const key = ROUND_LABELS.get(roundCode ?? "");
+    return key === undefined ? undefined : Formatter.i18n(key);
   }
 
   // -----------------
@@ -637,25 +580,8 @@ export default class Formatter {
    * @returns The localized weekday abbreviation, or empty text for an unsupported weekday number.
    */
   private static weekdayLabel(weekday: number): string {
-    switch (weekday) {
-      case 0:
-      case 7:
-        return Formatter.i18n("weekday.sunday.short");
-      case 1:
-        return Formatter.i18n("weekday.monday.short");
-      case 2:
-        return Formatter.i18n("weekday.tuesday.short");
-      case 3:
-        return Formatter.i18n("weekday.wednesday.short");
-      case 4:
-        return Formatter.i18n("weekday.thursday.short");
-      case 5:
-        return Formatter.i18n("weekday.friday.short");
-      case 6:
-        return Formatter.i18n("weekday.saturday.short");
-      default:
-        return "";
-    }
+    const key = WEEKDAY_LABELS.get(weekday === 7 ? 0 : weekday);
+    return key === undefined ? "" : Formatter.i18n(key);
   }
 
   /**

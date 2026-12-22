@@ -89,12 +89,7 @@ export default class AthletesTable extends BaseTableController<Athlete> {
    * @returns A promise resolving after the dialog opens or a loading failure is logged.
    */
   async onSortButtonPress(_event: Button$PressEvent): Promise<void> {
-    try {
-      const dialog = await super.getViewSettingsDialog("de.regatta_hd.infoportal.view.AthletesSortDialog");
-      dialog.open();
-    } catch (error) {
-      console.error("Failed to load sort dialog:", error);
-    }
+    await super.openSortDialog("de.regatta_hd.infoportal.view.AthletesSortDialog");
   }
 
   /**

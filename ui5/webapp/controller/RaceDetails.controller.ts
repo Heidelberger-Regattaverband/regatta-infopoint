@@ -88,12 +88,7 @@ export default class RaceDetailsController extends BaseController {
 
   /** Uses the stored navigation back target, falling back to the races list when none is set. */
   onNavBack(): void {
-    const navData = super.getComponentJSONModel(ModelNames.RaceNavigation).getData() as NavigationData | undefined;
-    if (navData?.back) {
-      super.navBack(navData.back);
-    } else {
-      super.navBack(Routes.Races);
-    }
+    super.navBackFromSelection(ModelNames.RaceNavigation, Routes.Races);
   }
 
   /** Publishes the race-list command to select its first rendered row. */
@@ -186,24 +181,6 @@ export default class RaceDetailsController extends BaseController {
    * @param event - Browser keyboard event whose key selects the navigation command.
    */
   private onKeyDown(event: KeyboardEvent): void {
-    switch (event.key) {
-      case "F5":
-        event.preventDefault();
-        break;
-      case "ArrowLeft":
-        this.onPreviousPress();
-        break;
-      case "ArrowRight":
-        this.onNextPress();
-        break;
-      case "ArrowUp":
-      case "Home":
-        this.onFirstPress();
-        break;
-      case "ArrowDown":
-      case "End":
-        this.onLastPress();
-        break;
-    }
+    super.handleListNavigationKey(event, EventBusChannels.Race);
   }
 }

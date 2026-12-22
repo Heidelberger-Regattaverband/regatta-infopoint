@@ -16,6 +16,12 @@ import type { UpdateNotificationRequest } from "../model/generated/rest/UpdateNo
 import BaseController from "./Base.controller";
 
 const MODEL_NOTIFICATIONS: string = "notifications";
+const MUTATION_FEEDBACK = {
+  create: { success: "created", error: "createFailed" },
+  update: { success: "updated", error: "updateFailed" },
+  visibility: { success: "visibilityUpdated", error: "visibilityFailed" },
+  delete: { success: "deleted", error: "deleteFailed" }
+} as const;
 
 /**
  * Notification administration with create/edit dialogs, deletion, priority changes, and visibility updates.
@@ -27,6 +33,7 @@ export default class NotificationsController extends BaseController {
   private readonly notificationsModel: JSONModel = new JSONModel();
   private readonly dialogModel: JSONModel = new JSONModel();
   private currentNotificationId: number | undefined;
+  private saving = false;
 
   /** Registers the notification and dialog models and reloads notifications whenever the route matches. */
   override onInit(): void {
@@ -112,7 +119,7 @@ export default class NotificationsController extends BaseController {
         emphasizedAction: MessageBox.Action.CANCEL,
         onClose: (action) => {
           if (action === MessageBox.Action.OK) {
-            this.deleteNotification(notification.id);
+            void this.deleteNotification(notification.id);
           }
         }
       });
@@ -130,7 +137,7 @@ export default class NotificationsController extends BaseController {
     const newState = event.getParameters().state || false;
 
     if (notification) {
-      this.updateNotificationVisibility(notification.id, newState);
+      void this.updateNotificationVisibility(notification.id, newState);
     }
   }
 
@@ -145,12 +152,13 @@ export default class NotificationsController extends BaseController {
     const newPriority = Number.parseInt(event.getParameters().selectedItem?.getKey() || "0", 10);
 
     if (notification) {
-      this.updateNotification(notification.id, { ...notification, priority: newPriority });
+      void this.updateNotification(notification.id, { ...notification, priority: newPriority });
     }
   }
 
   /** Requires a nonblank title; a set notification ID selects update, otherwise creation. */
   onSaveNotification(): void {
+    if (this.saving) return;
     const dialogData = this.dialogModel.getData() as NotificationDraft;
 
     // Validation
@@ -159,11 +167,17 @@ export default class NotificationsController extends BaseController {
       return;
     }
 
-    if (this.currentNotificationId !== undefined) {
-      this.updateNotification(this.currentNotificationId, dialogData);
-    } else {
-      void this.createNotification(dialogData);
-    }
+    this.saving = true;
+    const write =
+      this.currentNotificationId !== undefined
+        ? this.updateNotification(this.currentNotificationId, dialogData)
+        : this.createNotification(dialogData);
+    super.runAsync(
+      write.finally(() => {
+        this.saving = false;
+      }),
+      "Failed to save notification:"
+    );
   }
 
   /** Closes the creation/edit dialog without submitting its changes. */
@@ -184,21 +198,12 @@ export default class NotificationsController extends BaseController {
       // Load all notifications for admin (including invisible ones)
       const url = `/api/regattas/${regattaId}/notifications`;
 
-      await new Promise<void>((resolve) => {
-        $.ajax({
-          type: "GET",
-          url: url,
-          success: (notifications: Notification[]) => {
-            this.notificationsModel.setData(notifications);
-            resolve();
-          },
-          error: (xhr: JQuery.jqXHR<unknown>) => {
-            console.error("Failed to load notifications:", xhr);
-            super.showErrorMessageToast(super.i18n("notifications.error.loadFailed"));
-            resolve();
-          }
-        });
-      });
+      try {
+        await this.notificationsModel.loadData(url);
+      } catch (error) {
+        console.error("Failed to load notifications:", error);
+        super.showErrorMessageToast(super.i18n("notifications.error.loadFailed"));
+      }
     } catch (error) {
       console.error("Failed to get active regatta:", error);
       super.showErrorMessageToast(super.i18n("notifications.error.regattaFailed"));
@@ -207,37 +212,24 @@ export default class NotificationsController extends BaseController {
 
   /**
    * Starts notification creation for the active regatta and closes the dialog on successful completion.
-   * The promise covers regatta lookup and AJAX dispatch only, not completion of the POST request.
+   * The promise covers regatta lookup, POST completion, and handled success/failure feedback.
    *
    * @param data - Dialog fields for title, text, priority, and visibility.
-   * @returns A promise resolving after dispatch, or after a regatta-lookup failure is handled.
-   * It does not wait for the POST request to finish.
+   * @returns A promise resolving after the request completes or a lookup/request failure is handled.
+   * Notification-list reloading proceeds independently of this promise.
    */
   private async createNotification(data: NotificationDraft): Promise<void> {
     try {
       const regatta = await super.getActiveRegatta();
       const regattaId = regatta.id;
 
-      $.ajax({
-        type: "POST",
-        url: `/api/regattas/${regattaId}/notifications`,
-        contentType: "application/json",
-        data: JSON.stringify({
-          title: data.title,
-          ...(data.text !== undefined ? { text: data.text } : {}),
-          priority: Number.parseInt(String(data.priority), 10),
-          visible: data.visible
-        } satisfies CreateNotificationRequest),
-        success: () => {
-          super.showSuccessMessageToast(super.i18n("notifications.success.created"));
-          void this.loadNotifications();
-          this.closeDialog();
-        },
-        error: (xhr: JQuery.jqXHR<unknown>) => {
-          console.error("Failed to create notification:", xhr);
-          super.showErrorMessageToast(super.i18n("notifications.error.createFailed"));
-        }
-      });
+      await this.mutateNotification(
+        "create",
+        "POST",
+        `/api/regattas/${regattaId}/notifications`,
+        this.notificationPayload(data),
+        true
+      );
     } catch (error) {
       console.error("Failed to get active regatta:", error);
       super.showErrorMessageToast(super.i18n("notifications.error.regattaFailed"));
@@ -249,28 +241,16 @@ export default class NotificationsController extends BaseController {
    *
    * @param notificationId - Backend ID of the notification to update.
    * @param data - Replacement title, text, priority, and visibility fields; priority is parsed as a decimal integer.
+   * @returns A promise resolving after the update request and handled feedback, not after list reloading.
    */
-  private updateNotification(notificationId: number, data: NotificationDraft): void {
-    $.ajax({
-      type: "PUT",
-      url: `/api/notifications/${notificationId}`,
-      contentType: "application/json",
-      data: JSON.stringify({
-        title: data.title,
-        ...(data.text !== undefined ? { text: data.text } : {}),
-        priority: Number.parseInt(String(data.priority), 10),
-        visible: data.visible
-      } satisfies UpdateNotificationRequest),
-      success: () => {
-        super.showSuccessMessageToast(super.i18n("notifications.success.updated"));
-        void this.loadNotifications();
-        this.closeDialog();
-      },
-      error: (xhr: JQuery.jqXHR<unknown>) => {
-        console.error("Failed to update notification:", xhr);
-        super.showErrorMessageToast(super.i18n("notifications.error.updateFailed"));
-      }
-    });
+  private async updateNotification(notificationId: number, data: NotificationDraft): Promise<void> {
+    await this.mutateNotification(
+      "update",
+      "PUT",
+      `/api/notifications/${notificationId}`,
+      this.notificationPayload(data),
+      true
+    );
   }
 
   /**
@@ -278,47 +258,72 @@ export default class NotificationsController extends BaseController {
    *
    * @param notificationId - Backend ID of the notification whose visibility is changing.
    * @param visible - Whether the notification should be publicly visible.
+   * @returns A promise resolving after the update request and handled feedback; reloading runs independently.
    */
-  private updateNotificationVisibility(notificationId: number, visible: boolean): void {
-    $.ajax({
-      type: "PUT",
-      url: `/api/notifications/${notificationId}`,
-      contentType: "application/json",
-      data: JSON.stringify({
-        visible: visible
-      } satisfies UpdateNotificationRequest),
-      success: () => {
-        super.showSuccessMessageToast(super.i18n("notifications.success.visibilityUpdated"));
-        void this.loadNotifications();
-      },
-      error: (xhr: JQuery.jqXHR<unknown>) => {
-        console.error("Failed to update notification visibility:", xhr);
-        super.showErrorMessageToast(super.i18n("notifications.error.visibilityFailed"));
-        void this.loadNotifications().catch((revertError: unknown) => {
-          console.error("Failed to revert switch state:", revertError);
-        });
-      }
-    });
+  private async updateNotificationVisibility(notificationId: number, visible: boolean): Promise<void> {
+    await this.mutateNotification("visibility", "PUT", `/api/notifications/${notificationId}`, { visible });
   }
 
   /**
    * Deletes a previously confirmed notification and refreshes the list after backend success.
    *
    * @param notificationId - Backend ID of the notification to delete.
+   * @returns A promise resolving after deletion and handled feedback, not after list reloading.
    */
-  private deleteNotification(notificationId: number): void {
-    $.ajax({
-      type: "DELETE",
-      url: `/api/notifications/${notificationId}`,
-      success: () => {
-        super.showSuccessMessageToast(super.i18n("notifications.success.deleted"));
-        void this.loadNotifications();
-      },
-      error: (xhr: JQuery.jqXHR<unknown>) => {
-        console.error("Failed to delete notification:", xhr);
-        super.showErrorMessageToast(super.i18n("notifications.error.deleteFailed"));
+  private async deleteNotification(notificationId: number): Promise<void> {
+    await this.mutateNotification("delete", "DELETE", `/api/notifications/${notificationId}`);
+  }
+
+  /**
+   * Normalizes selector keys while preserving the difference between omitted and null text.
+   *
+   * @param data - Editable notification fields from the dialog or selected notification.
+   * @returns A creation payload with numeric priority, also suitable for a complete update.
+   */
+  private notificationPayload(data: NotificationDraft): CreateNotificationRequest {
+    return {
+      title: data.title,
+      ...(data.text !== undefined ? { text: data.text } : {}),
+      priority: Number.parseInt(String(data.priority), 10),
+      visible: data.visible
+    };
+  }
+
+  /**
+   * Awaits one notification mutation and applies its operation-specific feedback and reload behavior.
+   * Failed requests retain the edit dialog; visibility failures additionally reload the displayed switch state.
+   *
+   * @param operation - Operation selecting the success/error translation keys.
+   * @param method - HTTP method used for the mutation.
+   * @param url - Backend endpoint receiving the request.
+   * @param payload - Optional JSON body; omitted for body-free deletion requests.
+   * @param closeDialog - Whether to close the edit dialog after successful persistence; defaults to false.
+   * @returns A promise resolving after request completion and handled feedback. List reloading runs independently.
+   */
+  private async mutateNotification(
+    operation: keyof typeof MUTATION_FEEDBACK,
+    method: "POST" | "PUT" | "DELETE",
+    url: string,
+    payload?: CreateNotificationRequest | UpdateNotificationRequest,
+    closeDialog = false
+  ): Promise<void> {
+    const feedback = MUTATION_FEEDBACK[operation];
+    try {
+      await $.ajax({
+        type: method,
+        url,
+        ...(payload !== undefined ? { contentType: "application/json", data: JSON.stringify(payload) } : {})
+      });
+      super.showSuccessMessageToast(super.i18n(`notifications.success.${feedback.success}`));
+      void this.loadNotifications();
+      if (closeDialog) this.closeDialog();
+    } catch (error) {
+      console.error(`Failed notification ${operation}:`, error);
+      super.showErrorMessageToast(super.i18n(`notifications.error.${feedback.error}`));
+      if (operation === "visibility") {
+        void this.loadNotifications().catch((error: unknown) => console.error("Failed to revert switch state:", error));
       }
-    });
+    }
   }
 
   /** Opens the notification creation/edit dialog with its current dialog-model values. */
