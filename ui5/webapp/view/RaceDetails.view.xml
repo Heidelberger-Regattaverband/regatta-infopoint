@@ -148,19 +148,19 @@
                       <Text text="{i18n>common.bib}" />
                     </header>
                   </Column>
-                  <Column hAlign="Begin" width="14rem" importance="High" popinDisplay="Inline">
+                  <Column hAlign="Begin" width="auto" autoPopinWidth="12" importance="High" popinDisplay="Inline">
                     <header>
                       <Text text="{i18n>common.boat}" />
                     </header>
                   </Column>
-                  <Column hAlign="Begin" width="8rem" importance="Low" popinDisplay="Inline">
+                  <Column hAlign="Begin" width="14rem" importance="Low" popinDisplay="Inline">
                     <header>
                       <Text text="{i18n>common.clubRegistration}" />
                     </header>
                   </Column>
                   <Column
                     hAlign="Begin"
-                    width="8rem"
+                    width="12rem"
                     importance="Medium"
                     popinDisplay="Inline"
                     visible="{=${raceEntries>/heatsCount}>0}"
