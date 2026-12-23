@@ -5022,14 +5022,18 @@ test("shared model names retain their values without component/detail imports of
 });
 
 test("shared column widths are one-way, available before routing, and independent per component", async () => {
-  const expected = { bib: "3rem", lane: "4rem", distance: "6rem", state: "5rem", clubRegistration: "13rem" };
-  let initialized = 0;
+  const expected = {
+    bib: "3rem",
+    lane: "4rem",
+    distance: "6rem",
+    state: "5rem",
+    clubRegistration: "13rem",
+    race: "10rem"
+  };
+  const initialized = [];
   const Component = loadComponent({
     onInitialize(component) {
-      const model = component.getModel(ModelNames.ColumnWidths);
-      assert.equal(model.bindingMode, "OneWay");
-      assert.deepEqual({ ...model.getData() }, expected);
-      initialized++;
+      initialized.push(component.getModel(ModelNames.ColumnWidths));
     }
   });
   const first = new Component();
@@ -5037,13 +5041,19 @@ test("shared column widths are one-way, available before routing, and independen
   first.bootstrap = second.bootstrap = async () => {};
   first.init();
   second.init();
-  assert.deepEqual({ ...first.getModel(ModelNames.ColumnWidths).getData() }, expected);
-  assert.notEqual(
-    first.getModel(ModelNames.ColumnWidths).getData(),
-    second.getModel(ModelNames.ColumnWidths).getData()
-  );
+  const firstModel = first.getModel(ModelNames.ColumnWidths);
+  const secondModel = second.getModel(ModelNames.ColumnWidths);
+  // Await routing before assertions so a failure cannot leave throwing callbacks after the test ends.
   await setImmediate();
-  assert.equal(initialized, 2);
+  assert.equal(initialized.length, 2);
+  assert.equal(initialized[0], firstModel);
+  assert.equal(initialized[1], secondModel);
+  for (const model of initialized) {
+    assert.ok(model instanceof JSONModel);
+    assert.equal(model.bindingMode, "OneWay");
+    assert.deepEqual({ ...model.getData() }, expected);
+  }
+  assert.notEqual(firstModel.getData(), secondModel.getData());
 });
 
 test("fixed display columns use shared widths while editable and multi-bib columns keep their sizes", () => {
@@ -5051,8 +5061,8 @@ test("fixed display columns use shared widths while editable and multi-bib colum
     ["RacesTable.view.xml", ["distance", "state"]],
     ["HeatsTable.fragment.xml", ["distance", "state"]],
     ["RaceDetails.view.xml", ["bib", "clubRegistration"]],
-    ["ClubDetails.view.xml", ["clubRegistration"]],
-    ["AthleteDetails.view.xml", ["clubRegistration"]],
+    ["ClubDetails.view.xml", ["race", "clubRegistration"]],
+    ["AthleteDetails.view.xml", ["race", "clubRegistration"]],
     ["AthletesTable.view.xml", ["club"]],
     ["HeatDetails.view.xml", ["bib", "lane"]],
     ["ScheduleTable.view.xml", ["distance"]],
