@@ -1,9 +1,13 @@
-
 Start timekeeper with default configuration:
 
 ```
 cargo run --bin timekeeper -- --db-user=<DB_USER> --db-password=<DB_PASSWORD>
 ```
+
+Use `--db-connection-timeout=30` to set a 30-second deadline for each database TCP
+connection and SQL Server handshake together. The default is 10 seconds; zero is
+invalid. This CLI setting is independent of Infoportal's `DB_CONNECTION_TIMEOUT`
+environment variable and the Aquarius `--timeout` setting (milliseconds).
 
 Use `--regatta-id=<ID>` to select the regatta for loading and persisting timestamps.
 Without this option, the latest regatta is selected. The selected ID is logged when

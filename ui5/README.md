@@ -41,6 +41,10 @@ and `DB_PASSWORD`, then run:
 cargo run -p infoportal
 ```
 
+`DB_CONNECTION_TIMEOUT` configures the combined TCP connection and SQL Server
+handshake deadline in seconds (default `10`, greater than zero). It applies to
+login and both shared/per-user pools, not SQL queries or pool-acquisition waits.
+
 The server serves the built frontend at <http://localhost:8080/infoportal/> and
 the experimental entry point at `/infoportal2/`. Public reads work over HTTP;
 login and authenticated features need HTTPS because session cookies are Secure.

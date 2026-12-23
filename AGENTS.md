@@ -118,6 +118,7 @@ use isolated stubs, not a live browser/backend. More commands: [ui5/README.md](u
 | ---------------------------------------------------- | --------------------------------------------------------------------- |
 | `DB_PORT`, `DB_ENCRYPTION`                           | 1433, false                                                           |
 | `DB_POOL_MAX_SIZE`, `DB_POOL_MIN_IDLE`               | 80, 30                                                                |
+| `DB_CONNECTION_TIMEOUT`                              | 10 seconds; must be greater than zero; TCP connection + SQL handshake |
 | `CACHE_TTL`, `ACTIVE_REGATTA_ID`                     | 60 seconds (valid 1–3600); regatta auto-selected unless overridden    |
 | `HTTP_PORT`, `HTTPS_PORT`, `HTTP_WORKERS`            | 8080, 8443, automatic workers                                         |
 | `HTTP_RL_MAX_REQUESTS`, `HTTP_RL_INTERVAL`           | 500 requests per 600 seconds                                          |
@@ -139,7 +140,7 @@ use isolated stubs, not a live browser/backend. More commands: [ui5/README.md](u
 - `.github/workflows/ci.yaml`: independent frontend checks and Rust fmt/Clippy/rustdoc/tests;
   Rust integration tests use Tailscale and DB secrets.
 - CI/coverage test pools use 5 maximum / 1 idle connection. TCP connection and SQL handshake
-  share a 10-second deadline per attempt; pool retries can extend total startup time.
+  share the configured deadline per attempt (default 10 seconds); pool retries can extend total startup time.
 - Docker workflow publishes `ofterdinger/regatta-infoportal:latest` (`linux/amd64`);
   coverage workflow uploads `cargo llvm-cov` results to Codecov. Docker builds the UI and uses Ubuntu 26.04 at runtime.
 - Detailed frontend guidance: [ui5/README.md](ui5/README.md). Deployment: [README.md](README.md).

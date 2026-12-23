@@ -13,13 +13,12 @@ use ::tokio_util::compat::TokioAsyncWriteCompatExt;
 /// The type of a Tiberius connection.
 pub type TiberiusClient = Client<Compat<TcpStream>>;
 
-/// Deadline for one complete TCP connection and SQL Server handshake attempt.
-const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
-
 /// A connection manager for Tiberius connections.
 pub struct TiberiusConnectionManager {
     /// The database configuration.
     config: Config,
+    /// Deadline for one complete TCP connection and SQL Server handshake attempt.
+    connection_timeout: Duration,
 }
 
 impl TiberiusConnectionManager {
@@ -27,10 +26,14 @@ impl TiberiusConnectionManager {
     ///
     /// # Arguments
     /// * `config` - The configuration for the Tiberius connection manager.
+    /// * `connection_timeout` - The deadline for TCP connection and SQL Server handshake together.
     /// # Returns
     /// A new instance of `TiberiusConnectionManager`.
-    pub fn new(config: Config) -> TiberiusConnectionManager {
-        TiberiusConnectionManager { config }
+    pub fn new(config: Config, connection_timeout: Duration) -> TiberiusConnectionManager {
+        TiberiusConnectionManager {
+            config,
+            connection_timeout,
+        }
     }
 }
 
@@ -43,7 +46,7 @@ impl ManageConnection for TiberiusConnectionManager {
     /// Establishes a new connection to the database. This implementation creates a new TCP stream and connects to
     /// the database using the provided configuration.
     async fn connect(&self) -> Result<Self::Connection, Self::Error> {
-        create_client(&self.config).await
+        create_client(&self.config, self.connection_timeout).await
     }
 
     /// Checks if the connection is valid. This implementation sends a simple query to the database.
@@ -63,13 +66,14 @@ impl ManageConnection for TiberiusConnectionManager {
 /// Creates a new Tiberius client connection using the provided configuration.
 /// # Arguments
 /// * `config` - The configuration for the Tiberius connection.
+/// * `connection_timeout` - The deadline for TCP connection and SQL Server handshake together.
 /// # Returns
 /// A result containing the Tiberius client connection or an error if the connection fails.
 /// # Errors
 /// This function will return an error if the TCP connection or Tiberius client connection fails.
-/// Returns an I/O timeout error if TCP connection and the SQL Server handshake together exceed 10 seconds.
-pub async fn create_client(config: &Config) -> Result<TiberiusClient, TiberiusError> {
-    timeout(CONNECTION_TIMEOUT, async {
+/// Returns an I/O timeout error if TCP connection and the SQL Server handshake together exceed `connection_timeout`.
+pub async fn create_client(config: &Config, connection_timeout: Duration) -> Result<TiberiusClient, TiberiusError> {
+    timeout(connection_timeout, async {
         let tcp = TcpStream::connect(config.get_addr()).await?;
         tcp.set_nodelay(true)?;
         Client::connect(config.clone(), tcp.compat_write()).await
@@ -80,7 +84,7 @@ pub async fn create_client(config: &Config) -> Result<TiberiusClient, TiberiusEr
             ErrorKind::TimedOut,
             format!(
                 "SQL Server connection timed out after {} seconds (TCP connection or handshake)",
-                CONNECTION_TIMEOUT.as_secs()
+                connection_timeout.as_secs_f64()
             ),
         )
     })?
@@ -88,8 +92,9 @@ pub async fn create_client(config: &Config) -> Result<TiberiusClient, TiberiusEr
 
 #[cfg(test)]
 mod tests {
-    use super::CONNECTION_TIMEOUT;
+    use super::TiberiusConnectionManager;
     use super::create_client;
+    use ::bb8::ManageConnection;
     use ::std::io::ErrorKind;
     use ::std::time::Duration;
     use ::tiberius::Config;
@@ -104,6 +109,7 @@ mod tests {
 
     #[tokio::test]
     async fn stalled_sql_handshake_times_out_and_releases_the_tcp_connection() {
+        let connection_timeout = Duration::from_secs(3);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut config = Config::new();
         config.host("127.0.0.1");
@@ -119,14 +125,18 @@ mod tests {
             // Never reply to pre-login; completion requires the timed-out client to close its socket.
             stream.read_to_end(&mut Vec::new()).await.unwrap();
         });
-        let connection = tokio::spawn(async move { create_client(&config).await });
+        let connection = tokio::spawn(async move {
+            TiberiusConnectionManager::new(config, connection_timeout)
+                .connect()
+                .await
+        });
         timeout(Duration::from_secs(5), handshake_started)
             .await
             .expect("the local TCP connection must reach the SQL handshake")
             .unwrap();
         // Start virtual time only after real socket I/O, avoiding an early timeout before TCP connects.
         pause();
-        advance(CONNECTION_TIMEOUT).await;
+        advance(connection_timeout).await;
 
         let error = timeout(Duration::from_secs(1), connection)
             .await
@@ -136,7 +146,7 @@ mod tests {
         match error {
             TiberiusError::Io { kind, message } => {
                 assert_eq!(kind, ErrorKind::TimedOut);
-                assert!(message.contains("10 seconds"));
+                assert!(message.contains("3 seconds"));
                 assert!(message.contains("handshake"));
             }
             error => panic!("expected an I/O timeout, got {error:?}"),
@@ -155,7 +165,7 @@ mod tests {
         config.port(listener.local_addr().unwrap().port());
         drop(listener);
 
-        match create_client(&config).await.unwrap_err() {
+        match create_client(&config, Duration::from_secs(3)).await.unwrap_err() {
             TiberiusError::Io { kind, .. } => assert_eq!(kind, ErrorKind::ConnectionRefused),
             error => panic!("expected the original connection refusal, got {error:?}"),
         }

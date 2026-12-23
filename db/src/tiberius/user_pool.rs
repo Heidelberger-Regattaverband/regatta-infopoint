@@ -2,6 +2,7 @@ use crate::error::DbError;
 use crate::tiberius::TiberiusPool;
 use ::std::collections::HashMap;
 use ::std::sync::Arc;
+use ::std::time::Duration;
 use ::tiberius::AuthMethod;
 use ::tiberius::Config as TiberiusConfig;
 use ::tokio::sync::RwLock;
@@ -37,14 +38,23 @@ pub struct UserPoolManager {
     pools: RwLock<HashMap<String, (Arc<TiberiusPool>, u64)>>,
 
     config: TiberiusConfig,
+    /// Deadline inherited by every per-user TCP connection and SQL Server handshake attempt.
+    connection_timeout: Duration,
 }
 
 impl UserPoolManager {
     /// Create a new UserPoolManager with base database configuration.
-    pub fn new(config: TiberiusConfig) -> Self {
+    ///
+    /// # Arguments
+    /// * `config` - The base database configuration; each user's credentials replace its authentication settings.
+    /// * `connection_timeout` - The deadline for TCP connection and SQL Server handshake for each attempt.
+    /// # Returns
+    /// A manager with no active user pools and the supplied connection settings.
+    pub fn new(config: TiberiusConfig, connection_timeout: Duration) -> Self {
         Self {
             pools: RwLock::new(HashMap::new()),
             config,
+            connection_timeout,
         }
     }
 
@@ -73,7 +83,7 @@ impl UserPoolManager {
         // Slow path: create the pool outside the lock (`TiberiusPool::new` is async).
         let mut config = self.config.clone();
         config.authentication(AuthMethod::sql_server(username, password));
-        let new_pool = Arc::new(TiberiusPool::new(config, 5, 1).await?);
+        let new_pool = Arc::new(TiberiusPool::new(config, 5, 1, self.connection_timeout).await?);
 
         // Re-acquire write lock: a concurrent login may have inserted the pool.
         let mut pools = self.pools.write().await;

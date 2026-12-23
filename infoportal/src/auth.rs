@@ -1,11 +1,9 @@
 use crate::config::CONFIG;
 use ::actix_web::HttpResponse;
-use ::db::tiberius_client::Client;
+use ::db::tiberius::create_client;
 use ::secret_string::SecretString;
 use ::serde::Deserialize;
 use ::serde::Serialize;
-use ::tokio::net::TcpStream;
-use ::tokio_util::compat::TokioAsyncWriteCompatExt;
 use ::tracing::warn;
 use ::utoipa::ToSchema;
 
@@ -80,6 +78,7 @@ impl User {
     }
 
     /// Authenticates the user with the given credentials.
+    /// TCP connection and SQL Server handshake share the configured database connection deadline.
     /// # Arguments
     /// * `credentials` - The credentials of the user.
     /// # Returns
@@ -92,22 +91,17 @@ impl User {
         // get database config with given credentials
         let db_cfg = CONFIG.get_db_config_for_user(&username, credentials.password.value());
 
-        // then try to open a connection to the MS-SQL server ...
-        let tcp = match TcpStream::connect(db_cfg.get_addr()).await {
-            Ok(stream) => stream,
-            Err(err) => {
-                warn!(?err, "Failed to connect to database");
-                return Err(HttpResponse::Unauthorized().json(User::new_guest()));
+        // Establish TCP and authenticate using the same bounded helper as the connection pools.
+        match create_client(&db_cfg, CONFIG.db_connection_timeout).await {
+            Ok(client) => {
+                let _ = client.close().await;
+                let scope = Scope::from_username(&username);
+                Ok(User { username, scope })
             }
-        };
-
-        // ... and connect with credentials
-        if let Ok(client) = Client::connect(db_cfg, tcp.compat_write()).await {
-            let _ = client.close().await;
-            let scope = Scope::from_username(&username);
-            Ok(User { username, scope })
-        } else {
-            Err(HttpResponse::Unauthorized().json(User::new_guest()))
+            Err(err) => {
+                warn!(?err, "Failed to connect or authenticate to database");
+                Err(HttpResponse::Unauthorized().json(User::new_guest()))
+            }
         }
     }
 }

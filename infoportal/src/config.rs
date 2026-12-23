@@ -9,6 +9,7 @@ use ::std::env;
 use ::std::fmt::Display;
 use ::std::str::FromStr;
 use ::std::sync::LazyLock;
+use ::std::time::Duration;
 use ::thiserror::Error;
 use ::tracing::info;
 use ::tracing_subscriber::EnvFilter;
@@ -58,6 +59,9 @@ pub struct Config {
     /// The minimum number of idle connections in the database pool.
     /// The minimum number of idle connections can be set by setting the environment variable `DB_POOL_MIN_IDLE`.
     pub db_pool_min_idle: u32,
+    /// Deadline for TCP connection and SQL Server handshake together, configured by `DB_CONNECTION_TIMEOUT` in seconds.
+    /// Defaults to 10 seconds; zero is invalid.
+    pub db_connection_timeout: Duration,
     /// The ID of the active regatta. The ID of the active regatta can be set by setting the environment variable `ACTIVE_REGATTA_ID`.
     pub active_regatta_id: Option<i32>,
     /// The cache TTL in seconds. The cache TTL can be set by setting the environment variable `CACHE_TTL`.
@@ -152,6 +156,10 @@ impl Config {
             db_encryption: Self::parse_env_var(consts::DB_ENCRYPTION, consts::DEFAULT_DB_ENCRYPTION)?,
             db_pool_max_size: Self::parse_env_var(consts::DB_POOL_MAX_SIZE, consts::DEFAULT_DB_POOL_MAX_SIZE)?,
             db_pool_min_idle: Self::parse_env_var(consts::DB_POOL_MIN_IDLE, consts::DEFAULT_DB_POOL_MIN_IDLE)?,
+            db_connection_timeout: Self::connection_timeout(Self::parse_env_var(
+                consts::DB_CONNECTION_TIMEOUT,
+                consts::DEFAULT_DB_CONNECTION_TIMEOUT,
+            )?)?,
             active_regatta_id: Self::parse_optional_env_var(consts::ACTIVE_REGATTA_ID),
             cache_ttl: Self::parse_env_var(consts::CACHE_TTL, consts::DEFAULT_CACHE_TTL)?,
             aquarius_host: env::var(consts::AQUARIUS_HOST)
@@ -177,6 +185,7 @@ impl Config {
             user = config.db_user,
             pool_max_size = config.db_pool_max_size,
             pool_min_idle = config.db_pool_min_idle,
+            connection_timeout_in_secs = config.db_connection_timeout.as_secs(),
             "Database:"
         );
         info!(
@@ -206,6 +215,24 @@ impl Config {
     }
 
     // Private helper methods
+
+    /// Converts a configured positive number of seconds into a connection deadline.
+    ///
+    /// # Arguments
+    /// * `seconds` - The parsed `DB_CONNECTION_TIMEOUT` value, or its default.
+    /// # Returns
+    /// The duration used for both TCP connection and SQL Server handshake together.
+    /// # Errors
+    /// Returns an invalid-value error when the configured timeout is zero.
+    fn connection_timeout(seconds: u32) -> Result<Duration, ConfigError> {
+        if seconds == 0 {
+            return Err(ConfigError::InvalidValue {
+                var_name: consts::DB_CONNECTION_TIMEOUT.to_owned(),
+                reason: "Database connection timeout must be greater than 0 seconds".to_owned(),
+            });
+        }
+        Ok(Duration::from_secs(u64::from(seconds)))
+    }
 
     /// Validates database configuration values - using constants
     fn validate_db_config(host: &str, port: u16, pool_max_size: u32, pool_min_idle: u32) -> Result<(), ConfigError> {
@@ -338,6 +365,7 @@ mod consts {
     pub(super) const DB_ENCRYPTION: &str = "DB_ENCRYPTION";
     pub(super) const DB_POOL_MAX_SIZE: &str = "DB_POOL_MAX_SIZE";
     pub(super) const DB_POOL_MIN_IDLE: &str = "DB_POOL_MIN_IDLE";
+    pub(super) const DB_CONNECTION_TIMEOUT: &str = "DB_CONNECTION_TIMEOUT";
     pub(super) const ACTIVE_REGATTA_ID: &str = "ACTIVE_REGATTA_ID";
     pub(super) const CACHE_TTL: &str = "CACHE_TTL";
     pub(super) const AQUARIUS_HOST: &str = "AQUARIUS_HOST";
@@ -357,6 +385,7 @@ mod consts {
     pub(super) const DEFAULT_DB_ENCRYPTION: bool = false;
     pub(super) const DEFAULT_DB_POOL_MAX_SIZE: u32 = 80;
     pub(super) const DEFAULT_DB_POOL_MIN_IDLE: u32 = 30;
+    pub(super) const DEFAULT_DB_CONNECTION_TIMEOUT: u32 = 10;
     pub(super) const DEFAULT_CACHE_TTL: u64 = 60;
     pub(super) const DEFAULT_AQUARIUS_HOST: &str = "aquarius";
     pub(super) const DEFAULT_AQUARIUS_PORT: u16 = 2048;
@@ -365,4 +394,38 @@ mod consts {
 
     // Validation limits
     pub(super) const CACHE_TTL_MAX_RECOMMENDED: u64 = 3600;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Config;
+    use super::ConfigError;
+    use super::consts;
+    use ::std::time::Duration;
+
+    #[test]
+    fn connection_timeout_defaults_to_ten_seconds() {
+        assert_eq!(
+            Config::connection_timeout(consts::DEFAULT_DB_CONNECTION_TIMEOUT).unwrap(),
+            Duration::from_secs(10)
+        );
+    }
+
+    #[test]
+    fn connection_timeout_accepts_positive_overrides() {
+        for seconds in [1, 3, 30, 3600] {
+            assert_eq!(
+                Config::connection_timeout(seconds).unwrap(),
+                Duration::from_secs(u64::from(seconds))
+            );
+        }
+    }
+
+    #[test]
+    fn connection_timeout_rejects_zero() {
+        assert!(matches!(
+            Config::connection_timeout(0),
+            Err(ConfigError::InvalidValue { var_name, .. }) if var_name == consts::DB_CONNECTION_TIMEOUT
+        ));
+    }
 }
