@@ -5028,7 +5028,7 @@ test("shared column widths are one-way, available before routing, and independen
     distance: "6rem",
     state: "5rem",
     clubShortname: "14rem",
-    clubAbbreviation: "7rem",
+    clubAbbreviation: "8rem",
     race: "10rem"
   };
   const initialized = [];
