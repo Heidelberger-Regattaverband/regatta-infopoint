@@ -64,6 +64,8 @@ impl ManageConnection for TiberiusConnectionManager {
 }
 
 /// Creates a new Tiberius client connection using the provided configuration.
+/// Disables the native handshake timer on a cloned configuration so only the combined deadline applies.
+/// The caller's configuration remains unchanged.
 /// # Arguments
 /// * `config` - The configuration for the Tiberius connection.
 /// * `connection_timeout` - The deadline for TCP connection and SQL Server handshake together.
@@ -76,7 +78,9 @@ pub async fn create_client(config: &Config, connection_timeout: Duration) -> Res
     timeout(connection_timeout, async {
         let tcp = TcpStream::connect(config.get_addr()).await?;
         tcp.set_nodelay(true)?;
-        Client::connect(config.clone(), tcp.compat_write()).await
+        let mut client_config = config.clone();
+        client_config.handshake_timeout(None);
+        Client::connect(client_config, tcp.compat_write()).await
     })
     .await
     .map_err(|_| {
@@ -109,12 +113,14 @@ mod tests {
 
     #[tokio::test]
     async fn stalled_sql_handshake_times_out_and_releases_the_tcp_connection() {
-        let connection_timeout = Duration::from_secs(3);
+        let connection_timeout = Duration::from_secs(30);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut config = Config::new();
         config.host("127.0.0.1");
         config.port(listener.local_addr().unwrap().port());
         config.encryption(EncryptionLevel::NotSupported);
+        // Even a caller-supplied native timeout must not override the combined connection deadline.
+        config.handshake_timeout(Some(Duration::ZERO));
 
         let (started, handshake_started) = oneshot::channel();
         let server = tokio::spawn(async move {
@@ -126,17 +132,26 @@ mod tests {
             stream.read_to_end(&mut Vec::new()).await.unwrap();
         });
         let connection = tokio::spawn(async move {
-            TiberiusConnectionManager::new(config, connection_timeout)
-                .connect()
-                .await
+            let manager = TiberiusConnectionManager::new(config, connection_timeout);
+            let result = manager.connect().await;
+            assert_eq!(manager.config.get_handshake_timeout(), Some(Duration::ZERO));
+            result
         });
         timeout(Duration::from_secs(5), handshake_started)
             .await
             .expect("the local TCP connection must reach the SQL handshake")
             .unwrap();
+        // The driver's timer uses wall-clock time, not Tokio's paused clock.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!connection.is_finished(), "the native handshake timer must be disabled");
         // Start virtual time only after real socket I/O, avoiding an early timeout before TCP connects.
         pause();
-        advance(connection_timeout).await;
+        advance(Duration::from_secs(16)).await;
+        assert!(
+            !connection.is_finished(),
+            "the deadline must allow more than the native 15-second default"
+        );
+        advance(Duration::from_secs(14)).await;
 
         let error = timeout(Duration::from_secs(1), connection)
             .await
@@ -146,7 +161,7 @@ mod tests {
         match error {
             TiberiusError::Io { kind, message } => {
                 assert_eq!(kind, ErrorKind::TimedOut);
-                assert!(message.contains("3 seconds"));
+                assert!(message.contains("30 seconds"));
                 assert!(message.contains("handshake"));
             }
             error => panic!("expected an I/O timeout, got {error:?}"),
