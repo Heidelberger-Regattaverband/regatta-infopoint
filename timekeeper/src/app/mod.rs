@@ -53,6 +53,7 @@ use ::std::sync::mpsc;
 use ::std::sync::mpsc::Receiver;
 use ::std::sync::mpsc::Sender;
 use ::std::thread;
+use ::std::time::Duration;
 use ::strum::IntoEnumIterator;
 use ::tracing::debug;
 use ::tracing::info;
@@ -84,7 +85,15 @@ impl App<'_> {
         let args = Args::parse();
 
         let db_config = Self::get_db_config(&args);
-        let pool = Arc::new(TiberiusPool::new(db_config, 1, 1).await?);
+        let pool = Arc::new(
+            TiberiusPool::new(
+                db_config,
+                1,
+                1,
+                Duration::from_secs(u64::from(args.db_connection_timeout)),
+            )
+            .await?,
+        );
         let regatta_id = match args.regatta_id {
             Some(id) => id,
             None => {

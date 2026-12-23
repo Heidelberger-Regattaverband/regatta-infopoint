@@ -499,7 +499,9 @@ mod tests {
             &std::env::var("NOTIFICATION_TEST_CONNECTION_STRING").expect("Set an approved test connection string"),
         )
         .unwrap();
-        let mut client = crate::tiberius::create_client(&config).await.unwrap();
+        let mut client = crate::tiberius::create_client(&config, ::std::time::Duration::from_secs(10))
+            .await
+            .unwrap();
         client.simple_query(
             "CREATE TABLE #NotificationUpdateFixture (id int NOT NULL PRIMARY KEY, eventId int NOT NULL, priority tinyint NULL, title nvarchar(200) NOT NULL, text nvarchar(max) NULL, visible bit NOT NULL, modifiedAt datetime2(7) NOT NULL)"
         ).await.unwrap().into_results().await.unwrap();

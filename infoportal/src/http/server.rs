@@ -91,7 +91,10 @@ impl Server {
         let prometheus = Self::get_prometheus();
         let prometheus_for_metrics = prometheus.clone();
 
-        let user_pool_manager = Data::new(UserPoolManager::new(CONFIG.get_db_config()));
+        let user_pool_manager = Data::new(UserPoolManager::new(
+            CONFIG.get_db_config(),
+            CONFIG.db_connection_timeout,
+        ));
 
         let app_factory = move || {
             let mut count = worker_count.lock().unwrap_or_else(|e| e.into_inner());

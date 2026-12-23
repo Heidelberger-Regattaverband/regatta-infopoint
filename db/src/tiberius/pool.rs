@@ -4,6 +4,7 @@ use ::bb8::Pool;
 use ::bb8::PooledConnection;
 use ::bb8::State;
 use ::std::sync::OnceLock;
+use ::std::time::Duration;
 use ::tiberius::Config;
 use ::tokio::sync::Mutex;
 
@@ -35,16 +36,17 @@ impl TiberiusPool {
     /// * `config` - The configuration for the Tiberius connection manager.
     /// * `max_size` - The maximum size of the pool.
     /// * `min_idle` - The minimum number of idle connections in the pool.
+    /// * `connection_timeout` - The deadline for TCP connection and SQL Server handshake for each attempt.
     ///
     /// # Panics
     /// Panics if the pool cannot be created (e.g., the database is unreachable at startup)
     /// or if the global pool has already been set.
-    pub async fn init(config: Config, max_size: u32, min_idle: u32) {
+    pub async fn init(config: Config, max_size: u32, min_idle: u32, connection_timeout: Duration) {
         if POOL.get().is_none() {
             let init_mutex = POOL_INITIALIZED.get_or_init(|| Mutex::new(false));
             let mut initialized = init_mutex.lock().await;
             if !*initialized {
-                let pool = TiberiusPool::new(config, max_size, min_idle)
+                let pool = TiberiusPool::new(config, max_size, min_idle, connection_timeout)
                     .await
                     .expect("Failed to create Tiberius connection pool");
                 POOL.set(pool).expect("TiberiusPool shouldn't be set");
@@ -59,12 +61,18 @@ impl TiberiusPool {
     /// * `config` - The configuration for the Tiberius connection manager.
     /// * `max_size` - The maximum size of the pool.
     /// * `min_idle` - The minimum number of idle connections in the pool.
+    /// * `connection_timeout` - The deadline for TCP connection and SQL Server handshake for each attempt.
     ///
     /// # Errors
     /// Returns [`DbError::Tiberius`] if the pool cannot be built, e.g. due to invalid
     /// credentials or an unreachable database host.
-    pub async fn new(config: Config, max_size: u32, min_idle: u32) -> Result<Self, DbError> {
-        let manager = TiberiusConnectionManager::new(config);
+    pub async fn new(
+        config: Config,
+        max_size: u32,
+        min_idle: u32,
+        connection_timeout: Duration,
+    ) -> Result<Self, DbError> {
+        let manager = TiberiusConnectionManager::new(config, connection_timeout);
         let inner = Pool::builder()
             .max_size(max_size)
             .min_idle(Some(min_idle))

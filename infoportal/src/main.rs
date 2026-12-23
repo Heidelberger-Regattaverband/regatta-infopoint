@@ -19,7 +19,13 @@ pub mod built_info {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    TiberiusPool::init(CONFIG.get_db_config(), CONFIG.db_pool_max_size, CONFIG.db_pool_min_idle).await;
+    TiberiusPool::init(
+        CONFIG.get_db_config(),
+        CONFIG.db_pool_max_size,
+        CONFIG.db_pool_min_idle,
+        CONFIG.db_connection_timeout,
+    )
+    .await;
     Server::new().start().await
 }
 
@@ -41,7 +47,13 @@ mod tests {
     #[tokio_shared_rt::test(shared)]
     async fn test_get_regattas() {
         dotenv().ok();
-        TiberiusPool::init(CONFIG.get_db_config(), CONFIG.db_pool_max_size, CONFIG.db_pool_min_idle).await;
+        TiberiusPool::init(
+            CONFIG.get_db_config(),
+            CONFIG.db_pool_max_size,
+            CONFIG.db_pool_min_idle,
+            CONFIG.db_connection_timeout,
+        )
+        .await;
 
         let app_data = create_app_data().await.unwrap();
 
@@ -63,7 +75,13 @@ mod tests {
     #[tokio_shared_rt::test(shared)]
     async fn test_get_heats() {
         dotenv().ok();
-        TiberiusPool::init(CONFIG.get_db_config(), CONFIG.db_pool_max_size, CONFIG.db_pool_min_idle).await;
+        TiberiusPool::init(
+            CONFIG.get_db_config(),
+            CONFIG.db_pool_max_size,
+            CONFIG.db_pool_min_idle,
+            CONFIG.db_connection_timeout,
+        )
+        .await;
 
         let app_data = create_app_data().await.unwrap();
 

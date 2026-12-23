@@ -48,6 +48,8 @@ jobs:
           DB_NAME: ${{ secrets.DB_NAME }}
           DB_USER: ${{ secrets.DB_USER }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_POOL_MAX_SIZE: 5
+          DB_POOL_MIN_IDLE: 1
           DB_ENCRYPTION: false
           RUST_LOG: ${{ vars.RUST_LOG }}
 
