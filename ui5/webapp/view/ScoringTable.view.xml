@@ -66,7 +66,7 @@
                 <Text text="{i18n>common.points}" wrapping="false" />
               </header>
             </Column>
-            <Column hAlign="Begin" width="auto" importance="High" popinDisplay="Inline">
+            <Column hAlign="Begin" width="auto" autoPopinWidth="14rem" importance="High" popinDisplay="Inline">
               <header>
                 <Text text="{i18n>common.club}" wrapping="false" />
               </header>

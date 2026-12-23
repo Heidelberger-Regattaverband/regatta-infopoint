@@ -77,7 +77,7 @@
           <Text text="{i18n>common.time}" />
         </header>
       </Column>
-      <Column id="heat" width="auto" importance="High" popinDisplay="Inline">
+      <Column id="heat" width="auto" autoPopinWidth="12rem" importance="High" popinDisplay="Inline">
         <header>
           <Text text="{i18n>common.heat}" />
         </header>
