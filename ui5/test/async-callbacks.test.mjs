@@ -5027,7 +5027,8 @@ test("shared column widths are one-way, available before routing, and independen
     lane: "4rem",
     distance: "6rem",
     state: "5rem",
-    clubRegistration: "13rem",
+    clubShortname: "14rem",
+    clubAbbreviation: "7rem",
     race: "10rem"
   };
   const initialized = [];
@@ -5057,6 +5058,7 @@ test("shared column widths are one-way, available before routing, and independen
 });
 
 test("fixed display columns use shared widths while editable and multi-bib columns keep their sizes", () => {
+  const presets = { club: "clubShortname", clubRegistration: "clubShortname", abbreviation: "clubAbbreviation" };
   for (const [file, fields] of [
     ["RacesTable.view.xml", ["distance", "state"]],
     ["HeatsTable.fragment.xml", ["distance", "state"]],
@@ -5064,6 +5066,8 @@ test("fixed display columns use shared widths while editable and multi-bib colum
     ["ClubDetails.view.xml", ["race", "clubRegistration"]],
     ["AthleteDetails.view.xml", ["race", "clubRegistration"]],
     ["AthletesTable.view.xml", ["club"]],
+    ["ClubsTable.view.xml", ["abbreviation"]],
+    ["ScoringTable.view.xml", ["abbreviation"]],
     ["HeatDetails.view.xml", ["bib", "lane"]],
     ["ScheduleTable.view.xml", ["distance"]],
     ["TimekeepingAquarius.fragment.xml", ["state"]]
@@ -5076,7 +5080,7 @@ test("fixed display columns use shared widths while editable and multi-bib colum
     for (const field of fields) {
       const matches = columns.filter((column) => column.includes(`text="{i18n>common.${field}}"`));
       assert.equal(matches.length, 1, `${file}: ${field}`);
-      const preset = field === "club" ? "clubRegistration" : field;
+      const preset = presets[field] ?? field;
       assert.equal(matches[0].match(/\bwidth="([^"]*)"/)?.[1], `{columnWidths>/${preset}}`, `${file}: ${field}`);
     }
   }

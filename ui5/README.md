@@ -127,8 +127,9 @@ Fixed display-column widths are defined once in `COLUMN_WIDTHS` in
 `webapp/Component.ts` and registered as the one-way `columnWidths` model before
 routing. Views bind widths such as `width="{columnWidths>/distance}"`; use
 `ModelNames.ColumnWidths` in TypeScript. Defaults are bib `3rem`, lane `4rem`,
-distance `6rem`, state `5rem`, and club registration (`club/shortName`) `13rem`.
-The registration columns and athlete list's club column share that club preset.
+distance `6rem`, state `5rem`, club short name (`club/shortName`) `14rem`, and
+club abbreviation `7rem`. The registration columns and athlete list's club column
+share `clubShortname`; club and scoring tables share `clubAbbreviation`.
 The editable timekeeping bib field and
 multi-bib conflict column keep their wider, context-specific sizes. Descriptive
 race/boat columns remain flexible/table-specific. Fixed widths also affect automatic

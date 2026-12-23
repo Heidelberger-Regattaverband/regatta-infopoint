@@ -15,7 +15,8 @@ const COLUMN_WIDTHS = {
   lane: "4rem",
   distance: "6rem",
   state: "5rem",
-  clubRegistration: "13rem",
+  clubShortname: "14rem",
+  clubAbbreviation: "7rem",
   race: "10rem"
 } as const;
 

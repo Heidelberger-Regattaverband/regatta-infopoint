@@ -102,7 +102,7 @@
             <Column
               id="athleteClubCol"
               hAlign="Begin"
-              width="{columnWidths>/clubRegistration}"
+              width="{columnWidths>/clubShortname}"
               importance="Medium"
               popinDisplay="Inline"
             >
