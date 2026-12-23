@@ -5096,6 +5096,22 @@ test("fixed display columns use shared widths while editable and multi-bib colum
   }
 });
 
+test("column autoPopinWidth literals are unitless numbers rather than CSS sizes", () => {
+  const directory = new URL("../webapp/view/", import.meta.url);
+  let checked = 0;
+  for (const file of readdirSync(directory).filter((name) => name.endsWith(".xml"))) {
+    const source = readFileSync(new URL(file, directory), "utf8").replace(/<!--[\s\S]*?-->/g, "");
+    for (const [, value] of source.matchAll(/\bautoPopinWidth="([^"]*)"/g)) {
+      assert.ok(
+        value.trim() && Number.isFinite(Number(value)),
+        `${file}: autoPopinWidth="${value}" must be a unitless number`
+      );
+      checked++;
+    }
+  }
+  assert.ok(checked > 0, "expected auto pop-in width declarations to be checked");
+});
+
 test("component JSON model access accepts supported names and preserves its existing missing-model fallback", () => {
   const controller = new BaseController();
   const models = new Map(Object.values(ModelNames).map((name) => [name, new JSONModel({ name })]));

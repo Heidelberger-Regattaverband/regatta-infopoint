@@ -135,6 +135,9 @@ multi-bib conflict column keep their wider, context-specific sizes. Descriptive
 race/boat columns remain flexible/table-specific. Fixed widths also affect automatic
 pop-in breakpoints, so check responsive layouts when changing a shared preset.
 
+`Column.width` accepts CSS sizes such as `"12rem"`. `Column.autoPopinWidth` is a
+numeric value already interpreted as rem: use `autoPopinWidth="12"`, not `"12rem"`.
+
 Table details selections live independently in the component's `tableSettings`
 model for one application lifetime. Phones initially hide low-priority details;
 other devices show them. `popinChanged` controls whether a table needs its details
