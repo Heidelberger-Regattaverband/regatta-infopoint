@@ -29,7 +29,8 @@ COPY . /code/
 # libgit2 (git2 feature of the `built` crate) rejects the repo when .git is owned by a
 # different user than the build process. Writing safe.directory to the system config
 # (always read by libgit2, independent of $HOME) lets it read the git commit hash.
-RUN git config --system safe.directory '*' && cargo fetch && cargo build --release
+# Build only the shipped server; a separate cargo fetch also downloads other platforms.
+RUN git config --system safe.directory '*' && cargo build --locked --release -p infoportal
 
 WORKDIR /code/ui5
 
