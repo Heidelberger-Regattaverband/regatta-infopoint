@@ -1,7 +1,7 @@
 # build image: podman build -t infoportal .
 # run container: podman run -it --rm --name infoportal -p 8080:8080 -p 8443:8443 --env DB_HOST= --env DB_NAME= --env DB_USER= --env DB_PASSWORD= infoportal
 
-ARG RUST_VERSION=1.101
+ARG RUST_VERSION=1.101.0
 
 #################
 ## build stage ##
@@ -12,13 +12,13 @@ LABEL maintainer="markus@ofterdinger.de"
 # see https://github.com/hadolint/hadolint/wiki/DL4006
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-RUN apt-get upgrade && apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
+# Use the Rust toolchain provided by the base image; installing stable duplicates it.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
   && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
   && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_26.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list \
   && apt-get update && apt-get install -y --no-install-recommends nodejs git \
   && apt-get clean \
-  && rm -rf /var/lib/apt/lists/* \
-  && rustup update stable
+  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /code
 
