@@ -42,7 +42,7 @@
             text="{=!${device>/system/phone}?${i18n>common.refresh}:''}"
             tooltip="{i18n>common.refresh}"
             icon="sap-icon://refresh"
-            enabled="{= !%{timestripPage>/busy} }"
+            enabled="{= %{timestripPage>/connected} === true &amp;&amp; !%{timestripPage>/busy} }"
             press=".onRefreshButtonPress"
           />
         </content>

@@ -35,7 +35,7 @@ interface PageRequest {
 }
 
 const PAGE_SIZE = 50;
-const INITIAL_PAGE_STATE = { busy: false, atTop: true };
+const INITIAL_PAGE_STATE = { busy: false, atTop: true, connected: false };
 
 /**
  * Live timestrip and Aquarius heat view with WebSocket commands for start/finish timestamps and assignments.
@@ -457,6 +457,7 @@ export default class TimekeepingController extends BaseController {
       if (this.socket !== socket) {
         return;
       }
+      this.setPageState({ connected: true });
       this.requestTimestripPage(null);
       this.statusButton?.setIcon("sap-icon://connected");
       console.debug("Timekeeping WebSocket Connected");
@@ -468,7 +469,7 @@ export default class TimekeepingController extends BaseController {
       delete this.socket;
       this.interruptHeatSend();
       this.pageRequest = undefined;
-      this.setPageState({ busy: false });
+      this.setPageState({ busy: false, connected: false });
       this.statusButton?.setIcon("sap-icon://disconnected");
       super.getViewJSONModel(TimekeepingController.AQUARIUS_STATUS_MODEL).setData({ connected: null });
       console.debug("Timekeeping WebSocket Disconnected");
@@ -740,7 +741,7 @@ export default class TimekeepingController extends BaseController {
   private disconnect() {
     this.interruptHeatSend();
     this.pageRequest = undefined;
-    this.setPageState({ busy: false });
+    this.setPageState({ busy: false, connected: false });
     // Without the WebSocket, the server's Aquarius connection status is unknown.
     super.getViewJSONModel(TimekeepingController.AQUARIUS_STATUS_MODEL).setData({ connected: null });
     const socket = this.socket;

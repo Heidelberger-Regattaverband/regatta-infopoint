@@ -2617,6 +2617,7 @@ test("queued old timekeeping callbacks cannot affect the replacement connection"
   assert.equal(current.sent.length, sent, "an old open callback must not send another request on the new socket");
   assert.equal(icons.length, iconUpdates);
   assert.equal(icons.at(-1), "sap-icon://connected");
+  assert.equal(controller.models.get("timestripPage").getProperty("/connected"), true);
 });
 
 test("hiding timekeeping closes its socket and makes previously queued callbacks harmless", () => {
@@ -2716,6 +2717,52 @@ function connectedTimekeepingFixture() {
   controller.models.get("timestrip").setData([{ ...storedTimestamp }]);
   return fixture;
 }
+
+test("timekeeping refresh connection state follows the WebSocket independently of Aquarius", () => {
+  const { controller } = timekeepingFixture();
+  const page = () => controller.models.get("timestripPage").getData();
+  const socket = controller.socket;
+  assert.equal(page().connected, false, "refresh stays disabled while the socket is connecting");
+  socket.readyState = FakeWebSocket.OPEN;
+  socket.onopen({});
+  assert.equal(page().connected, true);
+  assert.equal(page().busy, true, "the initial page request still disables refresh");
+  respondTimestripPage(controller, [{ ...storedTimestamp }]);
+  assert.equal(page().connected, true);
+  assert.equal(page().busy, false);
+  socket.onmessage({ data: JSON.stringify({ AquariusConnectionStatus: { connected: false } }) });
+  assert.equal(page().connected, true, "Aquarius disconnection must not disable a WebSocket-backed refresh");
+  controller.onRefreshButtonPress({});
+  assert.equal(page().connected, true);
+  assert.equal(page().busy, true);
+  respondTimestripPage(controller, [{ ...storedTimestamp }]);
+  assert.equal(page().connected, true);
+  assert.equal(page().busy, false);
+});
+
+test("timekeeping refresh connection state resets on socket loss, reconnect, hide, and destruction", () => {
+  for (const action of ["close", "reconnect", "hide", "exit"]) {
+    const { controller } = connectedTimekeepingFixture();
+    const socket = controller.socket;
+    const queuedOpen = socket.onopen;
+    const page = () => controller.models.get("timestripPage").getData();
+    assert.equal(page().connected, true);
+    if (action === "close") {
+      socket.readyState = FakeWebSocket.CLOSED;
+      socket.onclose({});
+    } else if (action === "reconnect") {
+      controller.onStatusButtonPress();
+    } else if (action === "hide") {
+      controller.onBeforeHide();
+    } else {
+      controller.onExit();
+    }
+    assert.equal(page().connected, false, action);
+    assert.equal(page().busy, false, action);
+    queuedOpen({});
+    assert.equal(page().connected, false, "an obsolete open callback must not re-enable refresh");
+  }
+});
 
 function heatSubmissionFixture() {
   const fixture = connectedTimekeepingFixture();
@@ -3414,12 +3461,18 @@ test("timestrip uses scroll-to-grow with Latest and Refresh instead of paging bu
     const enabled = button.match(/enabled="([^"]+)"/)?.[1];
     for (const busy of [false, true]) {
       for (const atTop of [false, true]) {
-        const expression = enabled
-          .slice(2, -1)
-          .replaceAll("&amp;", "&")
-          .replaceAll("%{timestripPage>/busy}", "busy")
-          .replaceAll("%{timestripPage>/atTop}", "atTop");
-        assert.equal(vm.runInNewContext(expression, { busy, atTop }), !busy && (handler !== "onLatestPage" || !atTop));
+        for (const connected of [undefined, null, false, true]) {
+          const expression = enabled
+            .slice(2, -1)
+            .replaceAll("&amp;", "&")
+            .replaceAll("%{timestripPage>/busy}", "busy")
+            .replaceAll("%{timestripPage>/atTop}", "atTop")
+            .replaceAll("%{timestripPage>/connected}", "connected");
+          assert.equal(
+            vm.runInNewContext(expression, { busy, atTop, connected }),
+            !busy && (handler === "onLatestPage" ? !atTop : connected === true)
+          );
+        }
       }
     }
   }
