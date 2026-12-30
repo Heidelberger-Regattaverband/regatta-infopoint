@@ -9,8 +9,8 @@ use ::utoipa_swagger_ui::SwaggerUi;
         rest_api::authentication::identity,
         rest_api::authentication::login,
         rest_api::authentication::logout,
-        rest_api::get_filters,
-        rest_api::get_active_regatta,
+        rest_api::misc::get_filters,
+        rest_api::misc::get_active_regatta,
         rest_api::race::get_races,
         rest_api::race::get_race,
         rest_api::race::get_club_conflict_races,
@@ -44,4 +44,21 @@ pub(crate) fn config(cfg: &mut web::ServiceConfig) {
     let openapi = ApiDoc::openapi();
 
     cfg.service(SwaggerUi::new("/swagger-ui/{_:.*}").url("/api-docs/openapi.json", openapi));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ApiDoc;
+    use ::utoipa::OpenApi;
+
+    #[test]
+    fn misc_endpoints_keep_existing_openapi_paths_and_operation_ids() {
+        let document = ::serde_json::to_value(ApiDoc::openapi()).unwrap();
+        for (path, operation_id) in [
+            ("/api/active_regatta", "get_active_regatta"),
+            ("/api/regattas/{regatta_id}/filters", "get_filters"),
+        ] {
+            assert_eq!(document["paths"][path]["get"]["operationId"], operation_id);
+        }
+    }
 }

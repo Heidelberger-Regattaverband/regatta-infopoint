@@ -34,15 +34,16 @@ mod tests {
                 .configure(config),
         )
         .await;
-        for path in [
-            "/api/monitoring",
-            "/api/timekeeping",
-            "/api/identity",
-            "/api/active_regatta",
+        for (path, pattern) in [
+            ("/api/monitoring", "/api/monitoring"),
+            ("/api/timekeeping", "/api/timekeeping"),
+            ("/api/identity", "/api/identity"),
+            ("/api/active_regatta", "/api/active_regatta"),
+            ("/api/regattas/12/filters", "/api/regattas/{regatta_id}/filters"),
         ] {
             let request = test::TestRequest::get().uri(path).to_request();
             let response = test::call_service(&app, request).await;
-            assert_eq!(response.request().match_pattern().as_deref(), Some(path));
+            assert_eq!(response.request().match_pattern().as_deref(), Some(pattern));
         }
         for path in ["/monitoring", "/timekeeping"] {
             let request = test::TestRequest::get().uri(path).to_request();

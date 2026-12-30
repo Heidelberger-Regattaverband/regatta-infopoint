@@ -9,21 +9,13 @@ pub(crate) mod race;
 use crate::auth::Scope;
 use ::actix_identity::Identity;
 use ::actix_web::Error;
-use ::actix_web::Responder;
 use ::actix_web::ResponseError;
 use ::actix_web::error::ErrorForbidden;
 use ::actix_web::error::ErrorInternalServerError;
-use ::actix_web::error::ErrorNotFound;
 use ::actix_web::error::ErrorUnauthorized;
-use ::actix_web::get;
 use ::actix_web::http::StatusCode;
 use ::actix_web::web::Data;
-use ::actix_web::web::Json;
-use ::actix_web::web::Path;
 use ::actix_web::web::ServiceConfig;
-use ::db::aquarius::Aquarius;
-use ::db::aquarius::model::Filters;
-use ::db::aquarius::model::Regatta;
 use ::db::error::DbError;
 use ::db::tiberius::TiberiusPool;
 use ::db::tiberius::user_pool::UserPoolManager;
@@ -64,65 +56,21 @@ impl From<DbError> for ApiError {
     }
 }
 
-// Filters Endpoints
-#[utoipa::path(
-    context_path = PATH,
-    responses(
-        (status = 200, description = "Filters for <regatta_id>", body = Filters),
-        (status = 404, description = "Regatta not found"),
-        (status = 500, description = INTERNAL_SERVER_ERROR)
-    )
-)]
-#[get("/regattas/{regatta_id}/filters")]
-async fn get_filters(
-    regatta_id: Path<i32>,
-    aquarius: Data<Aquarius>,
-    identity: Option<Identity>,
-) -> Result<impl Responder, Error> {
-    let filters = aquarius
-        .get_filters(regatta_id.into_inner(), identity.is_some())
-        .await
-        .map_err(ApiError::from)?;
-    Ok(Json(filters))
-}
-
-// Regatta Endpoints
-#[utoipa::path(
-    description = "Get the currently active regatta. If no regatta is active, a 404 error is returned.",
-    context_path = PATH,
-    responses(
-        (status = 200, description = "Active regatta found", body = Regatta),
-        (status = 404, description = "No active regatta found", body = String),
-        (status = 500, description = INTERNAL_SERVER_ERROR)
-    )
-)]
-#[get("/active_regatta")]
-async fn get_active_regatta(aquarius: Data<Aquarius>, identity: Option<Identity>) -> Result<impl Responder, Error> {
-    let regatta = aquarius
-        .get_active_regatta(identity.is_some())
-        .await
-        .map_err(ApiError::from)?;
-    if regatta.is_none() {
-        return Err(ErrorNotFound("No active regatta found"));
-    }
-    Ok(Json(regatta))
-}
-
 /// Register REST endpoints within the shared HTTP API scope.
 pub(crate) fn config(cfg: &mut ServiceConfig) {
     cfg.service(club::get_regatta_club)
+        .service(athlete::get_athlete)
+        .service(athlete::get_athlete_entries)
+        .service(athlete::get_participating_athletes)
         .service(club::get_club_entries)
         .service(club::get_participating_clubs)
         .service(heat::get_heat)
         .service(heat::get_heats)
-        .service(athlete::get_athlete)
-        .service(athlete::get_athlete_entries)
-        .service(athlete::get_participating_athletes)
-        .service(get_active_regatta)
+        .service(misc::get_active_regatta)
         .service(race::get_club_conflict_races)
         .service(race::get_race)
         .service(race::get_races)
-        .service(get_filters)
+        .service(misc::get_filters)
         .service(misc::calculate_scoring)
         .service(misc::get_statistics)
         .service(misc::get_schedule)
