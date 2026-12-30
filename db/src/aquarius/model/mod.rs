@@ -53,6 +53,7 @@ pub trait TryToEntity<T> {
 }
 
 /// Extract a single row from a query stream, returning an error if no row is found.
+/// Prefer [`crate::tiberius::get_entity`] when reading a model.
 ///
 /// # Errors
 /// Returns an error if the query fails or if no row is returned.
@@ -64,6 +65,7 @@ pub async fn get_row(stream: QueryStream<'_>) -> Result<Row, DbError> {
 }
 
 /// Extract an optional row from a query stream.
+/// Prefer [`crate::tiberius::try_get_entity`] when reading a model.
 ///
 /// # Errors
 /// Returns an error if the query fails, but returns `Ok(None)` if no row is found.
@@ -72,6 +74,7 @@ pub async fn try_get_row(stream: QueryStream<'_>) -> Result<Option<Row>, DbError
 }
 
 /// Extract all rows from a query stream.
+/// Prefer [`crate::tiberius::get_entities`] to avoid buffering intermediate rows.
 ///
 /// # Errors
 /// Returns an error if the query fails.

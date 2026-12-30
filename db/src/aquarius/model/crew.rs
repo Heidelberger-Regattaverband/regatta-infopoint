@@ -2,10 +2,10 @@ use super::Club;
 use super::athlete::Athlete;
 use super::athlete::ID as ATHLETE_ID;
 use super::club::ID as CLUB_ID;
-use super::get_rows;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusPool;
+use crate::tiberius::fold_rows;
 use ::serde::Serialize;
 use ::std::collections::HashMap;
 use ::tiberius::Query;
@@ -85,13 +85,15 @@ impl Crew {
         }
         query.bind(round);
         let mut client = pool.get().await?;
-        let rows = get_rows(query.query(&mut client).await?).await?;
-        let mut map: HashMap<i32, Vec<Crew>> = HashMap::new();
-        for row in &rows {
-            let entry_id: i32 = row.get_column(ENTRY_ID_FK);
-            map.entry(entry_id).or_default().push(Crew::from(row));
-        }
-        Ok(map)
+        fold_rows(
+            query.query(&mut client).await?,
+            HashMap::<i32, Vec<Crew>>::new(),
+            |map, row| {
+                let entry_id: i32 = row.get_column(ENTRY_ID_FK);
+                map.entry(entry_id).or_default().push(Crew::from(row));
+            },
+        )
+        .await
     }
 }
 

@@ -12,7 +12,6 @@ use super::club::SHORT_NAME as CLUB_SHORT_NAME;
 use super::crew::IS_COX as CREW_IS_COX;
 use super::crew::ROUND_TO as CREW_ROUND_TO;
 use super::entry::ID as ENTRY_ID;
-use super::get_rows;
 use super::heat::HEAT_ID;
 use super::heat::HEAT_ROUND;
 use super::race::ID as RACE_ID;
@@ -20,6 +19,7 @@ use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusClient;
 use crate::tiberius::TryRowColumn;
+use crate::tiberius::get_entities;
 use ::serde::Serialize;
 use ::tiberius::Query;
 use ::tiberius::Row;
@@ -72,15 +72,10 @@ impl Score {
         ));
         query.bind(regatta_id);
 
-        let scores = get_rows(query.query(client).await?).await?;
-        Ok(scores
-            .into_iter()
-            .enumerate()
-            .map(|(index, row)| {
-                let mut score = Score::from(&row);
-                score.rank = Some((index + 1) as i16);
-                score
-            })
-            .collect())
+        let mut scores: Vec<Score> = get_entities(query.query(client).await?).await?;
+        for (index, score) in scores.iter_mut().enumerate() {
+            score.rank = Some((index + 1) as i16);
+        }
+        Ok(scores)
     }
 }

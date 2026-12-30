@@ -7,12 +7,12 @@ use super::TryToEntity;
 use super::athlete::ID as ATHLETE_ID;
 use super::club::ID as CLUB_ID;
 use super::crew::ROUND_TO as CREW_ROUND_TO;
-use super::get_rows;
 use super::race::ID as RACE_ID;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusPool;
 use crate::tiberius::TryRowColumn;
+use crate::tiberius::get_entities;
 use ::futures::join;
 use ::serde::Serialize;
 use ::tiberius::Query;
@@ -208,11 +208,7 @@ impl Entry {
 async fn execute_query(pool: &TiberiusPool, query: Query<'_>, round: i16) -> Result<Vec<Entry>, DbError> {
     let mut client = pool.get().await?;
     let stream = query.query(&mut client).await?;
-    let mut entries: Vec<Entry> = get_rows(stream)
-        .await?
-        .into_iter()
-        .map(|row| Entry::from(&row))
-        .collect();
+    let mut entries: Vec<Entry> = get_entities(stream).await?;
     drop(client);
 
     if entries.is_empty() {

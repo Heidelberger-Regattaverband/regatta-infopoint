@@ -7,13 +7,14 @@ use super::block::Block;
 use super::boat_class::BC_COXED;
 use super::boat_class::BC_ID;
 use super::boat_class::BC_NUM_ROWERS;
-use super::get_rows;
 use super::heat::HEAT_DATE_TIME;
 use super::heat::HEAT_ROUND;
 use super::heat::HEAT_ROUND_CODE;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusPool;
+use crate::tiberius::fold_rows;
+use crate::tiberius::get_entities;
 use ::chrono::NaiveDate;
 use ::futures::join;
 use ::serde::Serialize;
@@ -99,8 +100,7 @@ async fn query_boat_classes(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<
     query.bind(regatta_id);
 
     let mut client = pool.get().await?;
-    let rows = get_rows(query.query(&mut client).await?).await?;
-    Ok(rows.into_iter().map(|row| BoatClass::from(&row)).collect())
+    get_entities(query.query(&mut client).await?).await
 }
 
 async fn query_age_classes(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<AgeClass>, DbError> {
@@ -114,8 +114,7 @@ async fn query_age_classes(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<A
     query.bind(regatta_id);
 
     let mut client = pool.get().await?;
-    let rows = get_rows(query.query(&mut client).await?).await?;
-    Ok(rows.into_iter().map(|row| AgeClass::from(&row)).collect())
+    get_entities(query.query(&mut client).await?).await
 }
 
 async fn query_dates(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<NaiveDate>, DbError> {
@@ -127,8 +126,10 @@ async fn query_dates(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<NaiveDa
     query.bind(regatta_id);
 
     let mut client = pool.get().await?;
-    let rows = get_rows(query.query(&mut client).await?).await?;
-    Ok(rows.into_iter().map(|row| row.get_column("Comp_Date")).collect())
+    fold_rows(query.query(&mut client).await?, Vec::new(), |dates, row| {
+        dates.push(row.get_column("Comp_Date"));
+    })
+    .await
 }
 
 async fn query_distances(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<i16>, DbError> {
@@ -136,8 +137,10 @@ async fn query_distances(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<i16
     query.bind(regatta_id);
 
     let mut client = pool.get().await?;
-    let rows = get_rows(query.query(&mut client).await?).await?;
-    Ok(rows.into_iter().map(|row| row.get_column("Offer_Distance")).collect())
+    fold_rows(query.query(&mut client).await?, Vec::new(), |distances, row| {
+        distances.push(row.get_column("Offer_Distance"));
+    })
+    .await
 }
 
 async fn query_lightweight(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<bool>, DbError> {
@@ -145,11 +148,10 @@ async fn query_lightweight(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<b
     query.bind(regatta_id);
 
     let mut client = pool.get().await?;
-    let rows = get_rows(query.query(&mut client).await?).await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| row.get_column("Offer_IsLightweight"))
-        .collect())
+    fold_rows(query.query(&mut client).await?, Vec::new(), |lightweight, row| {
+        lightweight.push(row.get_column("Offer_IsLightweight"));
+    })
+    .await
 }
 
 async fn query_rounds(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<Round>, DbError> {
@@ -161,12 +163,11 @@ async fn query_rounds(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<Round>
     query.bind(regatta_id);
 
     let mut client = pool.get().await?;
-    let rows = get_rows(query.query(&mut client).await?).await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| Round {
+    fold_rows(query.query(&mut client).await?, Vec::new(), |rounds, row| {
+        rounds.push(Round {
             id: row.get_column(HEAT_ROUND),
             code: row.get_column(HEAT_ROUND_CODE),
-        })
-        .collect())
+        });
+    })
+    .await
 }

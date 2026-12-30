@@ -1,9 +1,9 @@
 use super::TryToEntity;
-use super::get_rows;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusPool;
 use crate::tiberius::TryRowColumn;
+use crate::tiberius::get_entities;
 use ::serde::Serialize;
 use ::tiberius::Query;
 use ::tiberius::Row;
@@ -47,8 +47,7 @@ impl Referee {
         query.bind(heat_id);
 
         let mut client = pool.get().await?;
-        let heats = get_rows(query.query(&mut client).await?).await?;
-        Ok(heats.into_iter().map(|row| Referee::from(&row)).collect())
+        get_entities(query.query(&mut client).await?).await
     }
 
     fn select_columns(alias: &str) -> String {

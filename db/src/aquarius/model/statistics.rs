@@ -10,17 +10,17 @@ use super::club::ID as CLUB_ID;
 use super::crew::IS_COX as CREW_IS_COX;
 use super::entry::CANCELLED as ENTRY_CANCELLED;
 use super::entry::ID as ENTRY_ID;
-use super::get_row;
 use super::heat::HEAT_CANCELLED;
 use super::heat::HEAT_DATE_TIME;
 use super::heat::HEAT_STATE;
 use super::race::CANCELLED as RACE_CANCELLED;
 use super::race::DRIVEN as RACE_DRIVEN;
 use super::race::ID as RACE_ID;
-use super::try_get_row;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusPool;
+use crate::tiberius::fold_rows;
+use crate::tiberius::get_entity;
 use ::futures::join;
 use ::serde::Serialize;
 use ::tiberius::Query;
@@ -206,7 +206,7 @@ impl Statistics {
         query.bind(regatta_id);
 
         let mut client = pool.get().await?;
-        let mut stats = Statistics::from(&get_row(query.query(&mut client).await?).await?);
+        let mut stats: Statistics = get_entity(query.query(&mut client).await?).await?;
         drop(client);
 
         let result = join!(
@@ -238,10 +238,9 @@ impl Statistics {
         query.bind(gender);
 
         let mut client = pool.get().await?;
-        if let Some(row) = try_get_row(query.query(&mut client).await?).await? {
-            Ok(row.try_to_entity())
-        } else {
-            Ok(None)
-        }
+        fold_rows(query.query(&mut client).await?, None, |oldest, row| {
+            *oldest = row.try_to_entity();
+        })
+        .await
     }
 }

@@ -3,13 +3,13 @@ use super::athlete::ID as ATHLETE_ID;
 use super::crew::ROUND_TO as CREW_ROUND_TO;
 use super::entry::CANCELLED as ENTRY_CANCELLED;
 use super::entry::ID as ENTRY_ID;
-use super::get_row;
-use super::get_rows;
 use crate::aquarius::flags_scraper::ClubFlag;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusClient;
 use crate::tiberius::TryRowColumn;
+use crate::tiberius::get_entities;
+use crate::tiberius::get_entity;
 use ::serde::Serialize;
 use ::tiberius::Query;
 use ::tiberius::Row;
@@ -137,8 +137,7 @@ impl Club {
         let mut query = Query::new(sql);
         query.bind(regatta_id);
 
-        let clubs = get_rows(query.query(client).await?).await?;
-        Ok(clubs.into_iter().map(|row| Club::from(&row)).collect())
+        get_entities(query.query(client).await?).await
     }
 
     /// Query a single club by its identifier with additional aggregations such as the number of participations and athletes
@@ -186,7 +185,7 @@ impl Club {
         query.bind(regatta_id);
         query.bind(club_id);
 
-        Ok(Club::from(&get_row(query.query(client).await?).await?))
+        get_entity(query.query(client).await?).await
     }
 
     pub(crate) fn select_all_columns(alias: &str) -> String {

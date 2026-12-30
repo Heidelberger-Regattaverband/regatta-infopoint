@@ -5,12 +5,12 @@ use super::club::ID as CLUB_ID;
 use super::crew::ROUND_TO as CREW_ROUND_TO;
 use super::entry::CANCELLED as ENTRY_CANCELLED;
 use super::entry::ID as ENTRY_ID;
-use super::get_row;
-use super::get_rows;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusClient;
 use crate::tiberius::TryRowColumn;
+use crate::tiberius::get_entities;
+use crate::tiberius::get_entity;
 use ::serde::Serialize;
 use ::tiberius::Query;
 use ::tiberius::Row;
@@ -77,8 +77,7 @@ impl Athlete {
         query.bind(ROUND_FINAL);
 
         let stream = query.query(client).await?;
-        let athletes = get_rows(stream).await?;
-        Ok(athletes.into_iter().map(|row| Athlete::from(&row)).collect())
+        get_entities(stream).await
     }
 
     pub async fn query_athlete(
@@ -106,8 +105,7 @@ impl Athlete {
         query.bind(ROUND_FINAL);
 
         let stream = query.query(client).await?;
-        let row = get_row(stream).await?;
-        Ok(Athlete::from(&row))
+        get_entity(stream).await
     }
 
     pub(crate) fn select_columns(alias: &str) -> String {
