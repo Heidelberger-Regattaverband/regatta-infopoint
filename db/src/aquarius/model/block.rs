@@ -1,13 +1,12 @@
-use super::get_rows;
 use super::heat::HEAT_DATE_TIME;
 use crate::error::DbError;
 use crate::tiberius::TiberiusPool;
 use crate::tiberius::TryRowColumn;
+use crate::tiberius::accumulate_rows;
 use ::chrono::DateTime;
 use ::chrono::Utc;
 use ::serde::Serialize;
 use ::tiberius::Query;
-use ::tiberius::Row;
 use ::utoipa::ToSchema;
 
 /// A block of heats.
@@ -43,21 +42,22 @@ impl Block {
 
         let mut client = pool.get().await?;
         let stream = query.query(&mut client).await?;
-        let rows = get_rows(stream).await?;
+        let dates: Vec<Option<DateTime<Utc>>> = accumulate_rows(stream, Vec::new(), |dates, row| {
+            dates.push(row.try_get_column(HEAT_DATE_TIME));
+        })
+        .await?;
 
         let mut blocks = Vec::new();
-        if !rows.is_empty()
-            && let Some(mut begin) = <Row as TryRowColumn<DateTime<Utc>>>::try_get_column(&rows[0], HEAT_DATE_TIME)
+        if !dates.is_empty()
+            && let Some(mut begin) = dates[0]
         {
             let mut end = begin;
             let mut heats: i32 = 0;
 
-            if rows.len() >= 2 {
-                for i in 0..rows.len() - 1 {
-                    if let Some(current) =
-                        <Row as TryRowColumn<DateTime<Utc>>>::try_get_column(&rows[i], HEAT_DATE_TIME)
-                        && let Some(next) =
-                            <Row as TryRowColumn<DateTime<Utc>>>::try_get_column(&rows[i + 1], HEAT_DATE_TIME)
+            if dates.len() >= 2 {
+                for i in 0..dates.len() - 1 {
+                    if let Some(current) = dates[i]
+                        && let Some(next) = dates[i + 1]
                     {
                         heats += 1;
 

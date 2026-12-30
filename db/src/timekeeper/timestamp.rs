@@ -1,9 +1,10 @@
-use crate::aquarius::model::get_row;
-use crate::aquarius::model::get_rows;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusClient;
 use crate::tiberius::TryRowColumn;
+use crate::tiberius::get_entities;
+use crate::tiberius::get_entity;
+use crate::tiberius::try_get_entity;
 use ::chrono::DateTime;
 use ::chrono::Utc;
 use ::serde::Deserialize;
@@ -113,8 +114,7 @@ impl Timestamp {
         if let Some(before) = before {
             query.bind(before);
         }
-        let rows = get_rows(query.query(client).await?).await?;
-        Ok(rows.iter().map(Timestamp::from).collect())
+        get_entities(query.query(client).await?).await
     }
 
     fn page_statement(has_cursor: bool) -> String {
@@ -152,8 +152,7 @@ impl Timestamp {
         let mut query = Query::new(sql);
         query.bind(regatta_id);
         query.bind(heat_nr);
-        let rows = get_rows(query.query(client).await?).await?;
-        Ok(rows.iter().map(Timestamp::from).collect())
+        get_entities(query.query(client).await?).await
     }
 
     pub(crate) async fn update_heat_by_time(
@@ -172,8 +171,7 @@ impl Timestamp {
         query.bind(time);
         query.bind(regatta_id);
         query.bind(heat_nr);
-        let row = get_row(query.query(client).await?).await?;
-        Ok(Timestamp::from(&row))
+        get_entity(query.query(client).await?).await
     }
 
     pub(crate) async fn delete_by_time(
@@ -189,8 +187,7 @@ impl Timestamp {
         let mut query = Query::new(delete_sql);
         query.bind(time);
         query.bind(regatta_id);
-        let row = get_row(query.query(client).await?).await?;
-        Ok(Timestamp::from(&row))
+        get_entity(query.query(client).await?).await
     }
 
     pub(crate) async fn persist(&mut self, regatta_id: i32, client: &mut TiberiusClient) -> Result<(), DbError> {
@@ -232,11 +229,9 @@ impl Timestamp {
         query.bind(time);
         query.bind(regatta_id);
         query.bind(u8::from(&split));
-        let rows = get_rows(query.query(client).await?).await?;
-        let row = rows
-            .first()
-            .ok_or_else(|| DbError::Custom("Timestamp could not be confirmed for this regatta and split".to_owned()))?;
-        Ok(Timestamp::from(row))
+        try_get_entity(query.query(client).await?)
+            .await?
+            .ok_or_else(|| DbError::Custom("Timestamp could not be confirmed for this regatta and split".to_owned()))
     }
 
     pub(crate) async fn update_bib(
@@ -256,8 +251,7 @@ impl Timestamp {
         query.bind(regatta_id);
         query.bind(heat_nr);
         query.bind(self.bib);
-        let row = get_row(query.query(client).await?).await?;
-        Ok(Timestamp::from(&row))
+        get_entity(query.query(client).await?).await
     }
 }
 
@@ -325,10 +319,12 @@ impl From<&Split> for String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ::futures::stream;
     use ::serde_json::json;
     use ::tiberius::ColumnData;
     use ::tiberius::ColumnType;
     use ::tiberius::IntoSql;
+    use ::tiberius::QueryItem;
     use ::utoipa::PartialSchema;
 
     fn timestamp_row(bib: Option<i16>) -> Row {
@@ -412,6 +408,42 @@ mod tests {
             assert!(sql.ends_with("ORDER BY timestamp DESC"));
             assert_eq!(sql.contains("AND timestamp < @P3"), has_cursor);
             assert!(!sql.contains("OFFSET"));
+        }
+    }
+
+    #[tokio::test]
+    async fn typed_reads_preserve_submillisecond_precision_and_bib_types() {
+        let first = DateTime::<Utc>::from_timestamp(1_700_000_000, 123_456_700).unwrap();
+        let second = first + ::chrono::Duration::nanoseconds(100);
+        let response = stream::iter(
+            [
+                (first, ColumnType::Int1, ColumnData::U8(Some(255))),
+                (second, ColumnType::Int2, ColumnData::I16(Some(i16::MAX))),
+            ]
+            .map(|(time, bib_type, bib)| {
+                Ok(QueryItem::Row(
+                    Row::builder()
+                        .column(TIMESTAMP, ColumnType::Datetime2, time.naive_utc().into_sql())
+                        .column(SPLIT_NR, ColumnType::Int1, SPLIT_FINISH.into_sql())
+                        .column(HEAT_NR, ColumnType::Int2, ColumnData::I16(None))
+                        .column(BIB, bib_type, bib)
+                        .build(),
+                ))
+            }),
+        );
+        let timestamps: Vec<Timestamp> = get_entities(response).await.unwrap();
+        assert_eq!(timestamps.len(), 2);
+        assert_eq!(timestamps[0].time, first);
+        assert_eq!(timestamps[1].time, second);
+        assert_eq!(timestamps[0].bib(), Some(255));
+        assert_eq!(timestamps[1].bib(), Some(i16::MAX));
+        assert!(timestamps.iter().all(|timestamp| {
+            timestamp.is_persisted() && timestamp.split() == &Split::Finish && timestamp.heat_nr().is_none()
+        }));
+        for timestamp in timestamps {
+            let payload = ::serde_json::to_value(&timestamp).unwrap();
+            let serialized = DateTime::parse_from_rfc3339(payload["time"].as_str().unwrap()).unwrap();
+            assert_eq!(serialized.with_timezone(&Utc), timestamp.time);
         }
     }
 }

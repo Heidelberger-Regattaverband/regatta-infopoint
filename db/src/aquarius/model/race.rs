@@ -1,8 +1,6 @@
 use super::age_class::AC_ID;
 use super::boat_class::BC_ID;
 use super::entry::CANCELLED as ENTRY_CANCELLED;
-use super::get_row;
-use super::get_rows;
 use super::heat::HEAT_CANCELLED;
 use super::heat::HEAT_DATE_TIME;
 use crate::aquarius::model::AgeClass;
@@ -15,6 +13,8 @@ use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusClient;
 use crate::tiberius::TiberiusPool;
 use crate::tiberius::TryRowColumn;
+use crate::tiberius::get_entities;
+use crate::tiberius::get_entity;
 use ::chrono::DateTime;
 use ::chrono::Utc;
 use ::serde::Serialize;
@@ -185,8 +185,7 @@ impl Race {
         query.bind(regatta_id);
 
         let stream = query.query(client).await?;
-        let races = get_rows(stream).await?;
-        Ok(races.into_iter().map(|row| Race::from(&row)).collect())
+        get_entities(stream).await
     }
 
     /// Query a race, releasing its pooled connection when the query completes.
@@ -204,6 +203,6 @@ impl Race {
         query.bind(race_id);
         let mut client = pool.get().await?;
         let stream = query.query(&mut client).await?;
-        Ok(Race::from(&get_row(stream).await?))
+        get_entity(stream).await
     }
 }

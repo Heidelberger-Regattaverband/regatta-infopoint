@@ -6,13 +6,14 @@ use super::Referee;
 use super::TryToEntity;
 use super::age_class::AC_ID;
 use super::boat_class::BC_ID;
-use super::get_row;
-use super::get_rows;
 use super::race::ID as RACE_ID;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusPool;
 use crate::tiberius::TryRowColumn;
+use crate::tiberius::accumulate_rows;
+use crate::tiberius::get_entities;
+use crate::tiberius::get_entity;
 use ::chrono::DateTime;
 use ::chrono::Utc;
 use ::futures::future::join;
@@ -105,8 +106,7 @@ impl Heat {
         query.bind(regatta_id);
 
         let mut client = pool.get().await?;
-        let heats = get_rows(query.query(&mut client).await?).await?;
-        Ok(heats.into_iter().map(|row| Heat::from(&row)).collect())
+        get_entities(query.query(&mut client).await?).await
     }
 
     pub async fn query_heats_started(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<Self>, DbError> {
@@ -121,8 +121,7 @@ impl Heat {
         query.bind(regatta_id);
 
         let mut client = pool.get().await?;
-        let heats = get_rows(query.query(&mut client).await?).await?;
-        Ok(heats.into_iter().map(|row| Heat::from(&row)).collect())
+        get_entities(query.query(&mut client).await?).await
     }
 
     /// Query all heats of a regatta. The heats are ordered by their date and time.
@@ -150,8 +149,7 @@ impl Heat {
         query.bind(regatta_id);
 
         let mut client = pool.get().await?;
-        let heats = get_rows(query.query(&mut client).await?).await?;
-        Ok(heats.into_iter().map(|row| Heat::from(&row)).collect())
+        get_entities(query.query(&mut client).await?).await
     }
 
     /// Query all heats of a race. The heats are ordered by their number.
@@ -172,8 +170,7 @@ impl Heat {
         query.bind(race_id);
 
         let mut client = pool.get().await?;
-        let heats = get_rows(query.query(&mut client).await?).await?;
-        Ok(heats.into_iter().map(|row| Heat::from(&row)).collect())
+        get_entities(query.query(&mut client).await?).await
     }
 
     pub(crate) async fn query_heats_for_entries(
@@ -199,13 +196,15 @@ impl Heat {
             query.bind(id);
         }
         let mut client = pool.get().await?;
-        let rows = get_rows(query.query(&mut client).await?).await?;
-        let mut map: HashMap<i32, Vec<Heat>> = HashMap::new();
-        for row in &rows {
-            let entry_id: i32 = row.get_column(CE_ENTRY_ID_FK);
-            map.entry(entry_id).or_default().push(Heat::from(row));
-        }
-        Ok(map)
+        accumulate_rows(
+            query.query(&mut client).await?,
+            HashMap::<i32, Vec<Heat>>::new(),
+            |map, row| {
+                let entry_id: i32 = row.get_column(CE_ENTRY_ID_FK);
+                map.entry(entry_id).or_default().push(Heat::from(row));
+            },
+        )
+        .await
     }
 
     /// Query a single heat.
@@ -231,7 +230,7 @@ impl Heat {
         query.bind(heat_id);
 
         let mut client = pool.get().await?;
-        let mut heat = Heat::from(&get_row(query.query(&mut client).await?).await?);
+        let mut heat: Heat = get_entity(query.query(&mut client).await?).await?;
         // Dependent queries need to acquire their own connections from this pool.
         drop(client);
 

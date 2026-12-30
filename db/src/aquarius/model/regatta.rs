@@ -1,9 +1,9 @@
-use super::get_row;
-use super::try_get_row;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusClient;
 use crate::tiberius::TryRowColumn;
+use crate::tiberius::get_entity;
+use crate::tiberius::try_get_entity;
 use ::serde::Serialize;
 use ::tiberius::Query;
 use ::tiberius::Row;
@@ -69,7 +69,7 @@ impl Regatta {
         ))
         .query(client)
         .await?;
-        Ok(Regatta::from(&get_row(stream).await?))
+        get_entity(stream).await
     }
 
     pub async fn query_by_id(regatta_id: i32, client: &mut TiberiusClient) -> Result<Option<Regatta>, DbError> {
@@ -79,12 +79,7 @@ impl Regatta {
         ));
         query.bind(regatta_id);
 
-        let row = try_get_row(query.query(client).await?).await?;
-        if let Some(row) = row {
-            Ok(Some(Regatta::from(&row)))
-        } else {
-            Ok(None)
-        }
+        try_get_entity(query.query(client).await?).await
     }
 
     fn select_columns(alias: &str) -> String {

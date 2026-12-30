@@ -1,9 +1,10 @@
-use super::get_row;
-use super::get_rows;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusClient;
 use crate::tiberius::TryRowColumn;
+use crate::tiberius::get_entities;
+use crate::tiberius::get_entity;
+use crate::tiberius::try_get_entity;
 use ::chrono::DateTime;
 use ::chrono::Utc;
 use ::serde::Deserialize;
@@ -188,12 +189,7 @@ impl Notification {
         let mut query = Query::new(&sql);
         query.bind(regatta_id);
 
-        let notifications = get_rows(query.query(client).await?)
-            .await?
-            .into_iter()
-            .map(|row| Notification::from(&row))
-            .collect();
-        Ok(notifications)
+        get_entities(query.query(client).await?).await
     }
 
     pub async fn query_all_notifications_for_regatta(
@@ -207,12 +203,7 @@ impl Notification {
         let mut query = Query::new(&sql);
         query.bind(regatta_id);
 
-        let notifications = get_rows(query.query(client).await?)
-            .await?
-            .into_iter()
-            .map(|row| Notification::from(&row))
-            .collect();
-        Ok(notifications)
+        get_entities(query.query(client).await?).await
     }
 
     pub async fn create_notification(
@@ -234,8 +225,7 @@ impl Notification {
         query.bind(request.visible);
         query.bind(now);
 
-        let row = get_row(query.query(client).await?).await?;
-        Ok(Notification::from(&row))
+        get_entity(query.query(client).await?).await
     }
 
     pub async fn update_notification(
@@ -248,8 +238,7 @@ impl Notification {
         };
         let query = bind_update_query(sql, values, notification_id, Utc::now());
 
-        let rows = get_rows(query.query(client).await?).await?;
-        Ok(rows.into_iter().map(|row| Notification::from(&row)).next())
+        try_get_entity(query.query(client).await?).await
     }
 
     pub async fn delete_notification(
@@ -265,8 +254,7 @@ impl Notification {
         query.bind(notification_id);
 
         let result = query.query(client).await?;
-        let rows = get_rows(result).await?;
-        Ok(rows.into_iter().map(|row| Notification::from(&row)).next())
+        try_get_entity(result).await
     }
 
     async fn query_notification_by_id(
@@ -280,8 +268,7 @@ impl Notification {
         let mut query = Query::new(&sql);
         query.bind(notification_id);
 
-        let rows = get_rows(query.query(client).await?).await?;
-        Ok(rows.into_iter().map(|row| Notification::from(&row)).next())
+        try_get_entity(query.query(client).await?).await
     }
 }
 
@@ -534,8 +521,7 @@ mod tests {
                     17,
                     now,
                 );
-                let row = get_row(query.query(&mut client).await.unwrap()).await.unwrap();
-                let response = Notification::from(&row);
+                let response: Notification = get_entity(query.query(&mut client).await.unwrap()).await.unwrap();
                 assert_eq!(response.priority, expected_priority);
                 assert_eq!(response.text.as_deref(), expected_text);
                 assert_eq!(response.title, expected_title);

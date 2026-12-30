@@ -1,5 +1,4 @@
 use super::entry::CANCELLED as ENTRY_CANCELLED;
-use super::get_rows;
 use super::heat::HEAT_CANCELLED;
 use super::heat::HEAT_DATE_TIME;
 use super::heat::HEAT_ROUND_CODE;
@@ -8,6 +7,7 @@ use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusClient;
 use crate::tiberius::TryRowColumn;
+use crate::tiberius::get_entities;
 use ::chrono::DateTime;
 use ::chrono::NaiveDateTime;
 use ::chrono::Utc;
@@ -96,12 +96,8 @@ impl Schedule {
         query.bind(regatta_id);
 
         let stream = query.query(client).await?;
-        let entries: Vec<ScheduleEntry> = get_rows(stream)
-            .await?
-            .into_iter()
-            .map(|row| ScheduleEntry::from(&row))
-            .filter(|entry| entry.final_heats > 0 || entry.forerun_heats > 0)
-            .collect();
+        let mut entries: Vec<ScheduleEntry> = get_entities(stream).await?;
+        entries.retain(|entry| entry.final_heats > 0 || entry.forerun_heats > 0);
         Ok(Schedule {
             generated: Utc::now(),
             entries,

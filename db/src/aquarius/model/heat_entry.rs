@@ -7,7 +7,6 @@ use super::club::ID as CLUB_ID;
 use super::crew::Crew;
 use super::entry::Entry;
 use super::entry::ID as ENTRY_ID;
-use super::get_rows;
 use super::heat::HEAT_ID;
 use super::heat::HEAT_ROUND;
 use super::heat::HEAT_STATE;
@@ -18,6 +17,7 @@ use super::race::Race;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusPool;
+use crate::tiberius::get_entities;
 use ::serde::Serialize;
 use ::std::time::Duration;
 use ::tiberius::Query;
@@ -89,22 +89,16 @@ impl HeatEntry {
         query.bind(heat.id);
 
         let mut client = pool.get().await?;
-        let rows = get_rows(query.query(&mut client).await?).await?;
+        let mut heat_entries: Vec<HeatEntry> = get_entities(query.query(&mut client).await?).await?;
         // Release the completed query's connection before loading crews.
         drop(client);
 
-        // convert rows into HeatEntry
-        let mut heat_entries: Vec<HeatEntry> = rows
-            .into_iter()
-            .map(|row| {
-                let mut heat_entry = HeatEntry::from(&row);
-                // if a result is available, the entry isn't cancelled yet
-                if heat_entry.result.is_some() {
-                    heat_entry.entry.cancelled = false;
-                }
-                heat_entry
-            })
-            .collect();
+        for heat_entry in &mut heat_entries {
+            // if a result is available, the entry isn't cancelled yet
+            if heat_entry.result.is_some() {
+                heat_entry.entry.cancelled = false;
+            }
+        }
 
         // Keep missing/unranked results after ranked boats so the first time is
         // the fastest available result. Stable sorting preserves lane order for ties.
@@ -146,8 +140,10 @@ impl HeatEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ::futures::stream;
     use ::tiberius::ColumnData;
     use ::tiberius::ColumnType;
+    use ::tiberius::QueryItem;
 
     fn entry_row(rank: Option<u8>) -> Row {
         Row::builder()
@@ -202,5 +198,18 @@ mod tests {
     fn unranked_result_remains_unranked() {
         let entry = HeatEntry::from(&entry_row(Some(0)));
         assert_eq!(entry.result.unwrap().rank_sort, u8::MAX);
+    }
+
+    #[tokio::test]
+    async fn typed_reads_preserve_nested_entries_and_optional_results() {
+        let response = stream::iter([
+            Ok(QueryItem::Row(entry_row(None))),
+            Ok(QueryItem::Row(entry_row(Some(1)))),
+        ]);
+        let entries: Vec<HeatEntry> = get_entities(response).await.unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|entry| entry.entry.id == 20 && entry.lane == 2));
+        assert!(entries[0].result.is_none());
+        assert_eq!(entries[1].result.as_ref().unwrap().rank_sort, 1);
     }
 }

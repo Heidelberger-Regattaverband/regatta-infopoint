@@ -1,9 +1,11 @@
-use super::get_rows;
 use crate::error::DbError;
+use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusPool;
+use crate::tiberius::get_entities;
 use ::serde::Serialize;
 use ::std::collections::HashMap;
 use ::tiberius::Query;
+use ::tiberius::Row;
 use ::utoipa::ToSchema;
 
 /// Maximum number of boats per heat (number of lanes).
@@ -68,6 +70,23 @@ struct RaceEntryRow {
     club_name: String,
 }
 
+/// Converts a query row into the entry data used to find club conflicts.
+impl From<&Row> for RaceEntryRow {
+    fn from(row: &Row) -> Self {
+        let short_label: String = row.get_column("RaceShortLabel");
+        let long_label: String = row.get_column("RaceLongLabel");
+        Self {
+            race_id: row.get_column("RaceId"),
+            race_number: row.get_column("RaceNumber"),
+            race_short_label: short_label.trim().to_owned(),
+            race_long_label: long_label.trim().to_owned(),
+            bib: row.get_column("Bib"),
+            club_id: row.get_column("ClubId"),
+            club_name: row.get_column("ClubName"),
+        }
+    }
+}
+
 impl ClubConflictRace {
     /// Query all races of a regatta that have club conflicts in their hypothetical heat assignments.
     ///
@@ -99,26 +118,7 @@ impl ClubConflictRace {
         query.bind(regatta_id);
 
         let mut client = pool.get().await?;
-        let rows = get_rows(query.query(&mut client).await?).await?;
-
-        // Parse rows into intermediate structs
-        use crate::tiberius::RowColumn;
-        let entries: Vec<RaceEntryRow> = rows
-            .iter()
-            .map(|row| {
-                let short_label: String = row.get_column("RaceShortLabel");
-                let long_label: String = row.get_column("RaceLongLabel");
-                RaceEntryRow {
-                    race_id: row.get_column("RaceId"),
-                    race_number: row.get_column("RaceNumber"),
-                    race_short_label: short_label.trim().to_owned(),
-                    race_long_label: long_label.trim().to_owned(),
-                    bib: row.get_column("Bib"),
-                    club_id: row.get_column("ClubId"),
-                    club_name: row.get_column("ClubName"),
-                }
-            })
-            .collect();
+        let entries: Vec<RaceEntryRow> = get_entities(query.query(&mut client).await?).await?;
 
         Ok(find_club_conflicts(entries))
     }
