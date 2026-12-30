@@ -1,10 +1,10 @@
-use super::super::WS_CLIENT_TIMEOUT;
-use super::super::WS_HEARTBEAT_INTERVAL;
 use super::ServerEvent;
 use super::TimekeepingCommand;
 use super::heat_transfer::HeatSendErrorCode;
 use super::heat_transfer::submit_heat;
 use crate::config::CONFIG;
+use crate::http::ws::WS_CLIENT_TIMEOUT;
+use crate::http::ws::WS_HEARTBEAT_INTERVAL;
 use ::actix::Actor;
 use ::actix::ActorContext;
 use ::actix::ActorFutureExt;

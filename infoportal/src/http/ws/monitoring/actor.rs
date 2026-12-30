@@ -1,7 +1,7 @@
-use super::super::WS_CLIENT_TIMEOUT;
-use super::super::WS_HEARTBEAT_INTERVAL;
 use super::MonitoringEvent;
 use crate::http::monitoring::Monitoring;
+use crate::http::ws::WS_CLIENT_TIMEOUT;
+use crate::http::ws::WS_HEARTBEAT_INTERVAL;
 use ::actix::Actor;
 use ::actix::ActorContext;
 use ::actix::AsyncContext;
