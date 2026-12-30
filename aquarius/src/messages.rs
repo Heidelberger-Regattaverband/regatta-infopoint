@@ -9,9 +9,11 @@ use ::std::fmt::Formatter;
 use ::std::fmt::Result as FmtResult;
 use ::std::str::FromStr;
 
-// Non-negative SMALLINT range, matching Entry_Bib and HRV_Timestamp.bib.
+/// Non-negative SMALLINT range, matching Entry_Bib and HRV_Timestamp.bib.
 pub(super) type Bib = i16;
+/// Lane number type.
 type Lane = u8;
+/// Heat number type.
 pub(super) type HeatNr = i16;
 
 /// A CRLF-terminated message to request the list of open heats from Aquarius.
@@ -46,7 +48,7 @@ impl FromStr for ResponseListOpenHeats {
 
 /// A CRLF-terminated message to request the start list of a heat from Aquarius.
 pub(crate) struct RequestStartList {
-    /// The heat identifier.
+    /// The heat identifier, not the heat number.
     id: u16,
 }
 
