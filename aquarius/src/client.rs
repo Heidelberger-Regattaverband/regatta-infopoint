@@ -1,5 +1,6 @@
 use crate::connection::Connection;
 use crate::error::AquariusErr;
+use crate::error::HeatSendError;
 use crate::event::AquariusEvent;
 use crate::messages::Bib;
 use crate::messages::EventHeatChanged;
@@ -10,6 +11,7 @@ use crate::messages::RequestStartList;
 use crate::messages::ResponseListOpenHeats;
 use crate::messages::ResponseStartList;
 use crate::utils;
+use ::db::timekeeper::Split;
 use ::db::timekeeper::Timestamp;
 use ::std::io::Error as IoError;
 use ::std::io::ErrorKind as IoErrorKind;
@@ -119,6 +121,17 @@ impl AquariusClient {
         })
     }
 
+    /// Send a heat's timestamps oldest first, omitting start bibs and using each finish's saved bib.
+    /// # Arguments
+    /// * `timestamps` - Heat-assigned timestamps; the caller validates saved-data completeness and consistency.
+    /// # Returns
+    /// The number of completed writes, not an Aquarius receipt acknowledgement.
+    /// # Errors
+    /// Stops on the first send failure, returning its source and partial write count; never retries.
+    pub fn send_heat(&self, timestamps: &[Timestamp]) -> Result<usize, HeatSendError> {
+        send_heat_timestamps(timestamps, |timestamp, bib| self.send_time(timestamp, bib))
+    }
+
     /// Starts the worker that connects to Aquarius and receives its events.
     /// # Arguments
     /// * `host` - The host of the Aquarius server.
@@ -209,6 +222,34 @@ impl AquariusClient {
     {
         self.state.execute_command(func)
     }
+}
+
+/// Order and send a validated batch while retaining its completed write count on failure.
+/// # Arguments
+/// * `timestamps` - The batch to send without changing the original timestamp values.
+/// * `send` - Writes one timestamp command with its split-specific bib.
+/// # Returns
+/// Completed writes, or the first error and its partial count; no commands are replayed.
+fn send_heat_timestamps(
+    timestamps: &[Timestamp],
+    mut send: impl FnMut(&Timestamp, Option<Bib>) -> Result<(), AquariusErr>,
+) -> Result<usize, HeatSendError> {
+    let mut ordered: Vec<_> = timestamps.iter().collect();
+    ordered.sort_by_key(|timestamp| timestamp.time);
+    for (timestamps_sent, timestamp) in ordered.iter().enumerate() {
+        let bib = match timestamp.split() {
+            Split::Start => None,
+            Split::Finish => timestamp.bib(),
+        };
+        if let Err(source) = send(timestamp, bib) {
+            warn!(?source, heat_nr = ?timestamp.heat_nr(), timestamps_sent, "Heat submission to Aquarius failed");
+            return Err(HeatSendError {
+                timestamps_sent,
+                source,
+            });
+        }
+    }
+    Ok(ordered.len())
 }
 
 impl ConnectionState {

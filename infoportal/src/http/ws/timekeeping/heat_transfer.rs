@@ -1,5 +1,6 @@
 use super::ServerEvent;
 use ::aquarius::error::AquariusErr;
+use ::aquarius::error::HeatSendError;
 use ::db::error::DbError;
 use ::db::timekeeper::Split;
 use ::db::timekeeper::Timestamp;
@@ -9,7 +10,6 @@ use ::std::future::Future;
 use ::std::time::Duration;
 use ::tokio::time::timeout;
 use ::tracing::error;
-use ::tracing::warn;
 
 /// Stable heat-submission failure codes translated by the browser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ::ts_rs::TS)]
@@ -44,7 +44,9 @@ pub(super) enum HeatSendErrorCode {
 /// A known pre-write failure or a delivery failure with an optional reliable write count.
 #[derive(Debug, PartialEq, Eq)]
 struct HeatSendFailure {
+    /// The stable failure code describing the reason for the failure.
     error: HeatSendErrorCode,
+    /// The number of timestamps successfully sent before the failure, if known.
     timestamps_sent: Option<usize>,
 }
 
@@ -58,18 +60,32 @@ impl From<HeatSendErrorCode> for HeatSendFailure {
     }
 }
 
+impl From<HeatSendError> for HeatSendFailure {
+    /// Translate a transport failure while preserving its completed write count.
+    fn from(failure: HeatSendError) -> Self {
+        Self {
+            error: if failure.timestamps_sent == 0 && matches!(failure.source, AquariusErr::NotConnectedError()) {
+                HeatSendErrorCode::NotConnected
+            } else {
+                HeatSendErrorCode::WriteFailed
+            },
+            timestamps_sent: Some(failure.timestamps_sent),
+        }
+    }
+}
+
 /// Load and submit one heat, translating its result into a WebSocket event once.
 /// # Arguments
 /// * `heat_nr` - The heat number requested by the operator.
 /// * `read` - Loads every saved timestamp for the heat through the user's database pool.
-/// * `send` - The available Aquarius sender; absent when no client exists.
+/// * `send` - Sends the validated batch through Aquarius; absent when no client exists.
 /// * `deadline` - Bounds the database read, including pool acquisition.
 /// # Returns
 /// A correlated outcome; worker failures preserve an unknown write count and never replay commands.
 pub(super) async fn submit_heat(
     heat_nr: i16,
     read: impl Future<Output = Result<Vec<Timestamp>, DbError>>,
-    send: Option<impl FnMut(&Timestamp, Option<i16>) -> Result<(), AquariusErr> + Send + 'static>,
+    send: Option<impl FnOnce(&[Timestamp]) -> Result<usize, HeatSendError> + Send + 'static>,
     deadline: Duration,
 ) -> ServerEvent {
     let result: Result<usize, HeatSendFailure> = async {
@@ -81,7 +97,7 @@ pub(super) async fn submit_heat(
                 HeatSendErrorCode::ReadFailed
             })?;
         let send = send.ok_or(HeatSendErrorCode::NotConnected)?;
-        tokio::task::spawn_blocking(move || send_heat_timestamps(heat_nr, timestamps, send))
+        tokio::task::spawn_blocking(move || send_validated_heat(heat_nr, timestamps, send))
             .await
             .unwrap_or_else(|err| {
                 error!(?err, heat_nr, "Heat submission worker failed");
@@ -105,38 +121,20 @@ pub(super) async fn submit_heat(
     }
 }
 
-/// Validate the entire saved heat before writing its start and bib-specific finish commands.
+/// Validate the entire saved heat before delegating its communication to Aquarius.
 /// # Arguments
 /// * `heat_nr` - The positive heat number requested by the operator.
 /// * `timestamps` - All database-confirmed timestamps assigned to this heat.
-/// * `send` - Writes one Aquarius command; failures stop submission without replay.
+/// * `send` - Sends the validated batch and returns its write count or transport failure.
 /// # Returns
 /// The number of written commands or a failure retaining the partial count.
-fn send_heat_timestamps(
+fn send_validated_heat(
     heat_nr: i16,
-    mut timestamps: Vec<Timestamp>,
-    mut send: impl FnMut(&Timestamp, Option<i16>) -> Result<(), AquariusErr>,
+    timestamps: Vec<Timestamp>,
+    send: impl FnOnce(&[Timestamp]) -> Result<usize, HeatSendError>,
 ) -> Result<usize, HeatSendFailure> {
-    timestamps.sort_by_key(|timestamp| timestamp.time);
     validate_heat(heat_nr, &timestamps)?;
-    for (timestamps_sent, timestamp) in timestamps.iter().enumerate() {
-        let bib = match timestamp.split() {
-            Split::Start => None,
-            Split::Finish => timestamp.bib(),
-        };
-        if let Err(err) = send(timestamp, bib) {
-            warn!(?err, heat_nr, timestamps_sent, "Heat submission to Aquarius failed");
-            return Err(HeatSendFailure {
-                timestamps_sent: Some(timestamps_sent),
-                error: if timestamps_sent == 0 && matches!(err, AquariusErr::NotConnectedError()) {
-                    HeatSendErrorCode::NotConnected
-                } else {
-                    HeatSendErrorCode::WriteFailed
-                },
-            });
-        }
-    }
-    Ok(timestamps.len())
+    send(&timestamps).map_err(HeatSendFailure::from)
 }
 
 /// Reject incomplete or ambiguous assignments before any Aquarius command is written.
@@ -181,10 +179,12 @@ fn validate_heat(heat_nr: i16, timestamps: &[Timestamp]) -> Result<(), HeatSendE
 #[cfg(test)]
 mod tests {
     use super::HeatSendErrorCode;
-    use super::send_heat_timestamps;
+    use super::HeatSendFailure;
+    use super::send_validated_heat;
     use super::submit_heat;
     use crate::http::ws::timekeeping::ServerEvent;
     use ::aquarius::error::AquariusErr;
+    use ::aquarius::error::HeatSendError;
     use ::chrono::DateTime;
     use ::db::error::DbError;
     use ::db::tiberius_client::ColumnData;
@@ -204,7 +204,7 @@ mod tests {
     async fn heat_reads_have_a_deadline_and_distinct_error_codes() {
         let deadline = Duration::from_millis(5);
         assert!(matches!(
-            submit_heat(7, pending(), Some(|_: &Timestamp, _| Ok(())), deadline).await,
+            submit_heat(7, pending(), Some(|_: &[Timestamp]| Ok(0)), deadline).await,
             ServerEvent::HeatSendError {
                 timestamps_sent: Some(0),
                 error: HeatSendErrorCode::ReadTimedOut,
@@ -215,7 +215,7 @@ mod tests {
             submit_heat(
                 7,
                 ready(Err(DbError::Custom("read failed".to_owned()))),
-                Some(|_: &Timestamp, _| Ok(())),
+                Some(|_: &[Timestamp]| Ok(0)),
                 deadline
             )
             .await,
@@ -234,16 +234,14 @@ mod tests {
         let event = submit_heat(
             7,
             ready(Ok(complete_heat())),
-            Some(move |_: &Timestamp, _| {
-                if worker_attempts.fetch_add(1, Ordering::SeqCst) > 0 {
-                    panic!("synthetic worker failure after the first write");
-                }
-                Ok(())
+            Some(move |_: &[Timestamp]| -> Result<usize, HeatSendError> {
+                worker_attempts.fetch_add(1, Ordering::SeqCst);
+                panic!("synthetic worker failure after the first write");
             }),
             Duration::from_secs(1),
         )
         .await;
-        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
         assert!(matches!(
             event,
             ServerEvent::HeatSendError {
@@ -276,32 +274,15 @@ mod tests {
     }
 
     #[test]
-    fn complete_heats_send_the_start_first_and_each_finish_with_its_saved_bib() {
-        let mut timestamps = complete_heat();
-        timestamps.reverse();
-        let mut sent = Vec::new();
-        let result = send_heat_timestamps(7, timestamps, |timestamp, bib| {
-            sent.push((timestamp.time, timestamp.split().clone(), bib));
-            Ok(())
-        });
-        assert_eq!(result, Ok(3));
-        assert_eq!(sent[0].1, Split::Start);
-        assert_eq!(sent[0].2, None);
-        assert_eq!(sent[1].2, Some(256));
-        assert_eq!(sent[2].2, Some(i16::MAX));
-        assert_eq!(sent[0].0.timestamp_subsec_nanos(), 123_456_700);
-    }
-
-    #[test]
     fn a_saved_start_can_be_sent_before_any_finishes_are_recorded() {
         let start = timestamp(100, Split::Start, Some(7), None);
-        let mut sent = Vec::new();
-        let result = send_heat_timestamps(7, vec![start.clone()], |timestamp, bib| {
-            sent.push((timestamp.time, timestamp.split().clone(), bib));
-            Ok(())
+        let result = send_validated_heat(7, vec![start.clone()], |timestamps| {
+            assert_eq!(timestamps.len(), 1);
+            assert_eq!(timestamps[0].time, start.time);
+            assert_eq!(timestamps[0].split(), &Split::Start);
+            Ok(1)
         });
         assert_eq!(result, Ok(1));
-        assert_eq!(sent, vec![(start.time, Split::Start, None)]);
     }
 
     #[test]
@@ -323,43 +304,22 @@ mod tests {
         ];
         cases.push(vec![Timestamp::from_time(finish.time, Split::Start), finish]);
         for timestamps in cases {
-            let result = send_heat_timestamps(7, timestamps, |_, _| panic!("invalid heat must not send"));
+            let result = send_validated_heat(7, timestamps, |_| panic!("invalid heat must not send"));
             assert_eq!(result.unwrap_err().timestamps_sent, Some(0));
         }
         for heat_nr in [0, -1] {
-            let result = send_heat_timestamps(heat_nr, complete_heat(), |_, _| panic!("invalid heat must not send"));
+            let result = send_validated_heat(heat_nr, complete_heat(), |_| panic!("invalid heat must not send"));
             assert_eq!(result.unwrap_err().timestamps_sent, Some(0));
         }
     }
 
     #[test]
-    fn full_heats_are_not_truncated_to_the_fifty_row_display_page_and_zero_bibs_are_sent() {
-        let mut timestamps = vec![complete_heat()[0].clone()];
-        timestamps.extend((0..60).map(|bib| timestamp(110 + i64::from(bib), Split::Finish, Some(7), Some(bib))));
-        let mut sent = Vec::new();
-        let result = send_heat_timestamps(7, timestamps, |_, bib| {
-            sent.push(bib);
-            Ok(())
-        });
-        assert_eq!(result, Ok(61));
-        assert_eq!(sent[1], Some(0));
-        assert_eq!(sent[60], Some(59));
-    }
-
-    #[test]
-    fn transport_failures_stop_immediately_report_partial_writes_and_never_replay() {
+    fn transport_failures_keep_their_write_count_and_localized_error_code() {
         for fail_after in 0..3 {
-            let mut attempts = 0;
-            let result = send_heat_timestamps(7, complete_heat(), |_, _| {
-                attempts += 1;
-                if attempts > fail_after {
-                    Err(AquariusErr::NotConnectedError())
-                } else {
-                    Ok(())
-                }
+            let failure = HeatSendFailure::from(HeatSendError {
+                timestamps_sent: fail_after,
+                source: AquariusErr::NotConnectedError(),
             });
-            assert_eq!(attempts, fail_after + 1);
-            let failure = result.unwrap_err();
             assert_eq!(failure.timestamps_sent, Some(fail_after));
             assert_eq!(
                 failure.error,
@@ -377,7 +337,7 @@ mod tests {
         let event = submit_heat(
             7,
             ready(Ok(complete_heat())),
-            Some(|_: &Timestamp, _| Ok(())),
+            Some(|timestamps: &[Timestamp]| Ok(timestamps.len())),
             Duration::from_secs(1),
         )
         .await;

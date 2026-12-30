@@ -329,7 +329,7 @@ impl TimekeepingActor {
         let send = self
             .aquarius_client
             .clone()
-            .map(|client| move |timestamp: &Timestamp, bib| client.send_time(timestamp, bib));
+            .map(|client| move |timestamps: &[Timestamp]| client.send_heat(timestamps));
         ctx.spawn(
             actix::fut::wrap_future(submit_heat(
                 heat_nr,

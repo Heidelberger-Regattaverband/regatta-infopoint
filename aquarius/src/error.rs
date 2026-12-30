@@ -37,6 +37,17 @@ pub enum AquariusErr {
     NotConnectedError(),
 }
 
+/// A batch-send failure with the number of completed command writes before the error.
+#[derive(Debug, Error)]
+#[error("Heat submission failed after {timestamps_sent} completed writes: {source}")]
+pub struct HeatSendError {
+    /// Successfully written commands; receipt of the failed command may still be uncertain.
+    pub timestamps_sent: usize,
+    /// The underlying Aquarius or transport error.
+    #[source]
+    pub source: AquariusErr,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

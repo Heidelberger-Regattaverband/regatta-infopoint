@@ -4,6 +4,7 @@ use ::chrono::Local;
 use ::db::tiberius_client::ColumnType;
 use ::db::tiberius_client::IntoSql;
 use ::db::tiberius_client::Row;
+use ::db::timekeeper::Split;
 use ::std::io;
 use ::std::io::BufRead;
 use ::std::io::BufReader;
@@ -455,24 +456,105 @@ fn timestamp_commands_send_large_bibs_and_reject_negative_values_before_io() {
 #[test]
 fn consecutive_start_and_finish_commands_have_independent_crlf_frames() {
     let mut fixture = ConnectedClient::new();
-    let time = DateTime::from_timestamp(0, 0).unwrap();
-    for (split, bib) in [(0_u8, None), (64, Some(1_i16)), (64, Some(2))] {
-        let row = Row::builder()
-            .column("timestamp", ColumnType::Datetime2, time.naive_utc().into_sql())
-            .column("splitNr", ColumnType::Int1, split.into_sql())
-            .column("heatNr", ColumnType::Int2, 10_i16.into_sql())
-            .column("bib", ColumnType::Int2, bib.into_sql())
-            .build();
-        fixture.client.send_time(&Timestamp::from(&row), bib).unwrap();
+    let mut timestamps = Vec::new();
+    for (seconds, split, bib) in [
+        (0, Split::Start, Some(999)),
+        (1, Split::Finish, Some(1)),
+        (2, Split::Finish, Some(2)),
+    ] {
+        timestamps.push(heat_timestamp(seconds, split, bib));
     }
-    let time = time.with_timezone(&Local).format("%H:%M:%S%.3f");
-    for suffix in ["split=0", "split=64 bib=1", "split=64 bib=2"] {
+    timestamps.reverse();
+    assert_eq!(fixture.client.send_heat(&timestamps).unwrap(), 3);
+    for (seconds, suffix) in [(0, "split=0"), (1, "split=64 bib=1"), (2, "split=64 bib=2")] {
+        let time = DateTime::from_timestamp(seconds, 123_456_700).unwrap();
+        let time = time.with_timezone(&Local).format("%H:%M:%S%.3f");
         let mut command = String::new();
         fixture.commands.read_line(&mut command).unwrap();
         assert_eq!(command, format!("TIME time={time} comp=10 {suffix}\r\n"));
     }
     fixture.client.shutdown();
+    let failure = fixture.client.send_heat(&timestamps).unwrap_err();
+    assert_eq!(failure.timestamps_sent, 0);
+    assert!(matches!(failure.source, AquariusErr::NotConnectedError()));
     fixture.assert_stopped();
+}
+
+/// Build a saved timestamp for batch-send tests without a database connection.
+/// # Arguments
+/// * `seconds` - The captured UTC second, retaining a precise fractional timestamp.
+/// * `split` - Start or finish.
+/// * `bib` - The saved bib, including values above 255.
+/// # Returns
+/// A complete timestamp assigned to heat 10.
+fn heat_timestamp(seconds: i64, split: Split, bib: Option<i16>) -> Timestamp {
+    let time = DateTime::from_timestamp(seconds, 123_456_700).unwrap();
+    let row = Row::builder()
+        .column("timestamp", ColumnType::Datetime2, time.naive_utc().into_sql())
+        .column("splitNr", ColumnType::Int1, u8::from(&split).into_sql())
+        .column("heatNr", ColumnType::Int2, 10_i16.into_sql())
+        .column("bib", ColumnType::Int2, bib.into_sql())
+        .build();
+    Timestamp::from(&row)
+}
+
+/// A complete heat with a stored start bib that must not be included in its TIME command.
+fn heat_timestamps() -> Vec<Timestamp> {
+    vec![
+        heat_timestamp(100, Split::Start, Some(999)),
+        heat_timestamp(110, Split::Finish, Some(256)),
+        heat_timestamp(120, Split::Finish, Some(i16::MAX)),
+    ]
+}
+
+#[test]
+fn batch_sends_the_start_first_and_each_finish_with_its_saved_bib() {
+    let mut timestamps = heat_timestamps();
+    timestamps.reverse();
+    let mut sent = Vec::new();
+    let result = send_heat_timestamps(&timestamps, |timestamp, bib| {
+        sent.push((timestamp.time, timestamp.split().clone(), bib));
+        Ok(())
+    });
+    assert_eq!(result.unwrap(), 3);
+    assert_eq!(sent[0].1, Split::Start);
+    assert_eq!(sent[0].2, None);
+    assert_eq!(sent[1].2, Some(256));
+    assert_eq!(sent[2].2, Some(i16::MAX));
+    assert_eq!(sent[0].0.timestamp_subsec_nanos(), 123_456_700);
+}
+
+#[test]
+fn batch_sends_all_rows_and_zero_bibs_without_page_limits() {
+    let mut timestamps = vec![heat_timestamps()[0].clone()];
+    timestamps.extend((0..60).map(|bib| heat_timestamp(110 + i64::from(bib), Split::Finish, Some(bib))));
+    let mut sent = Vec::new();
+    let result = send_heat_timestamps(&timestamps, |_, bib| {
+        sent.push(bib);
+        Ok(())
+    });
+    assert_eq!(result.unwrap(), 61);
+    assert_eq!(sent[1], Some(0));
+    assert_eq!(sent[60], Some(59));
+}
+
+#[test]
+fn batch_stops_on_the_first_failure_and_reports_partial_writes_without_retrying() {
+    for fail_after in 0..3 {
+        let mut attempts = 0;
+        let failure = send_heat_timestamps(&heat_timestamps(), |_, _| {
+            attempts += 1;
+            if attempts > fail_after {
+                Err(AquariusErr::NotConnectedError())
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap_err();
+        assert_eq!(attempts, fail_after + 1);
+        assert_eq!(failure.timestamps_sent, fail_after);
+        assert!(matches!(failure.source, AquariusErr::NotConnectedError()));
+    }
 }
 
 #[test]
