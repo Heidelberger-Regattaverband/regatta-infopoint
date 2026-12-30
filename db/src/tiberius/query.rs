@@ -3,6 +3,7 @@ use ::futures::Stream;
 use ::futures::TryStreamExt;
 use ::tiberius::QueryItem;
 use ::tiberius::Row;
+use ::tiberius::error::Error as TiberiusError;
 
 /// Converts the first result set into models as rows arrive, without buffering rows.
 ///
@@ -17,7 +18,7 @@ use ::tiberius::Row;
 pub async fn get_entities<T, S>(stream: S) -> Result<Vec<T>, DbError>
 where
     T: for<'a> From<&'a Row>,
-    S: Stream<Item = Result<QueryItem, ::tiberius::error::Error>> + Unpin,
+    S: Stream<Item = Result<QueryItem, TiberiusError>> + Unpin,
 {
     fold_rows(stream, Vec::new(), |entities, row| entities.push(T::from(row))).await
 }
@@ -35,7 +36,7 @@ where
 pub async fn get_entity<T, S>(stream: S) -> Result<T, DbError>
 where
     T: for<'a> From<&'a Row>,
-    S: Stream<Item = Result<QueryItem, ::tiberius::error::Error>> + Unpin,
+    S: Stream<Item = Result<QueryItem, TiberiusError>> + Unpin,
 {
     try_get_entity(stream)
         .await?
@@ -54,7 +55,7 @@ where
 pub async fn try_get_entity<T, S>(stream: S) -> Result<Option<T>, DbError>
 where
     T: for<'a> From<&'a Row>,
-    S: Stream<Item = Result<QueryItem, ::tiberius::error::Error>> + Unpin,
+    S: Stream<Item = Result<QueryItem, TiberiusError>> + Unpin,
 {
     fold_rows(stream, None, |entity, row| {
         if entity.is_none() {
@@ -78,7 +79,7 @@ where
 /// Returns an error if reading any part of the query response fails.
 pub async fn fold_rows<T, S, F>(mut stream: S, mut value: T, mut accumulate: F) -> Result<T, DbError>
 where
-    S: Stream<Item = Result<QueryItem, ::tiberius::error::Error>> + Unpin,
+    S: Stream<Item = Result<QueryItem, TiberiusError>> + Unpin,
     F: FnMut(&mut T, &Row),
 {
     while let Some(item) = stream.try_next().await? {
