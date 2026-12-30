@@ -143,23 +143,17 @@ impl Timestamp {
         heat_nr: i16,
         client: &mut TiberiusClient,
     ) -> Result<Vec<Timestamp>, DbError> {
-        let mut query = Query::new(Self::heat_statement());
-        query.bind(regatta_id);
-        query.bind(heat_nr);
-        let rows = get_rows(query.query(client).await?).await?;
-        Ok(rows.iter().map(Timestamp::from).collect())
-    }
-
-    /// Select a complete heat independently of the displayed timestrip page.
-    /// # Returns
-    /// Parameterized SQL binding the regatta to `@P1` and the heat number to `@P2`.
-    fn heat_statement() -> String {
-        format!(
+        let sql = format!(
             "SELECT {TIMESTAMP}, {SPLIT_NR}, {HEAT_NR}, {BIB} FROM HRV_Timestamp \
              WHERE {EVENT_ID} = @P1 AND {HEAT_NR} = @P2 \
                AND EXISTS (SELECT 1 FROM Comp c WHERE c.Comp_Event_ID_FK = @P1 AND c.Comp_Number = @P2) \
              ORDER BY {TIMESTAMP} ASC"
-        )
+        );
+        let mut query = Query::new(sql);
+        query.bind(regatta_id);
+        query.bind(heat_nr);
+        let rows = get_rows(query.query(client).await?).await?;
+        Ok(rows.iter().map(Timestamp::from).collect())
     }
 
     pub(crate) async fn update_heat_by_time(
@@ -187,19 +181,16 @@ impl Timestamp {
         time: DateTime<Utc>,
         client: &mut TiberiusClient,
     ) -> Result<Timestamp, DbError> {
-        let mut query = Query::new(Self::delete_statement());
+        let delete_sql = format!(
+            "DELETE FROM HRV_Timestamp \
+             OUTPUT DELETED.{TIMESTAMP}, DELETED.{SPLIT_NR}, DELETED.{HEAT_NR}, DELETED.{BIB} \
+             WHERE {TIMESTAMP} = @P1 AND {EVENT_ID} = @P2"
+        );
+        let mut query = Query::new(delete_sql);
         query.bind(time);
         query.bind(regatta_id);
         let row = get_row(query.query(client).await?).await?;
         Ok(Timestamp::from(&row))
-    }
-
-    fn delete_statement() -> String {
-        format!(
-            "DELETE FROM HRV_Timestamp \
-             OUTPUT DELETED.{TIMESTAMP}, DELETED.{SPLIT_NR}, DELETED.{HEAT_NR}, DELETED.{BIB} \
-             WHERE {TIMESTAMP} = @P1 AND {EVENT_ID} = @P2"
-        )
     }
 
     pub(crate) async fn persist(&mut self, regatta_id: i32, client: &mut TiberiusClient) -> Result<(), DbError> {
