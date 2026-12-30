@@ -13,8 +13,8 @@ build = "build.rs"
 aquarius = { path = "../aquarius" }
 db = { path = "../db" }
 
-clap.workspace = true
-chrono.workspace = true
+clap = { workspace = true, features = ["derive"] }
+chrono = { workspace = true, features = ["serde"] }
 
 # UI + terminal
 ratatui = { version = "0.30", features = ["crossterm"] }
@@ -30,14 +30,14 @@ strum.workspace = true
 strum_macros.workspace = true
 
 # Async stuff
-tokio.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros"] }
 
 thiserror.workspace = true
 
 [dev-dependencies]
 
 [build-dependencies]
-built.workspace = true
+built = { workspace = true, features = ["jiff", "git2"] }
 
 [lints]
 workspace = true

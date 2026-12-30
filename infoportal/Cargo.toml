@@ -19,8 +19,8 @@ db = { path = "../db" }
 
 # Async stuff
 futures.workspace = true
-tokio.workspace = true
-tokio-util.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros"] }
+tokio-util = { workspace = true, features = ["compat"] }
 
 # Actix + Middlewares
 actix = { version = "0.13" }
@@ -37,27 +37,27 @@ rustls-pki-types.workspace = true
 rustls-pemfile.workspace = true
 
 # OpenAPI
-utoipa.workspace = true
+utoipa = { workspace = true, features = ["actix_extras", "chrono", "decimal"] }
 utoipa-swagger-ui = { version = "10.0", features = ["actix-web"] }
 
 # Utils
-chrono.workspace = true
+chrono = { workspace = true, features = ["serde"] }
 dotenv.workspace = true
-secret-string.workspace = true
-serde.workspace = true
-ts-rs.workspace = true
+secret-string = { workspace = true, features = ["serde"] }
+serde = { workspace = true, features = ["derive"] }
+ts-rs = { workspace = true, features = ["chrono-impl"] }
 serde_json.workspace = true
 sysinfo.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
 uptime_lib.workspace = true
 
 [dev-dependencies]
 tokio-shared-rt = "0"
 
 [build-dependencies]
-built.workspace = true
+built = { workspace = true, features = ["jiff", "git2"] }
 
 [lints.rust]
 # Allow unsafe at Cargo level so the module-level #[allow] in peak_alloc.rs can
