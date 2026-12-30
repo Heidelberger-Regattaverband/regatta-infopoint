@@ -18,9 +18,6 @@ mod schedule;
 mod score;
 mod statistics;
 
-use crate::error::DbError;
-use ::tiberius::QueryStream;
-use ::tiberius::Row;
 pub use age_class::AgeClass;
 pub use athlete::Athlete;
 pub use block::Block;
@@ -50,34 +47,4 @@ pub(crate) const ROUND_FINAL: i16 = 64;
 
 pub trait TryToEntity<T> {
     fn try_to_entity(&self) -> Option<T>;
-}
-
-/// Extract a single row from a query stream, returning an error if no row is found.
-/// Prefer [`crate::tiberius::get_entity`] when reading a model.
-///
-/// # Errors
-/// Returns an error if the query fails or if no row is returned.
-pub async fn get_row(stream: QueryStream<'_>) -> Result<Row, DbError> {
-    stream
-        .into_row()
-        .await?
-        .ok_or_else(|| DbError::NotFound("No row returned from query".into()))
-}
-
-/// Extract an optional row from a query stream.
-/// Prefer [`crate::tiberius::try_get_entity`] when reading a model.
-///
-/// # Errors
-/// Returns an error if the query fails, but returns `Ok(None)` if no row is found.
-pub async fn try_get_row(stream: QueryStream<'_>) -> Result<Option<Row>, DbError> {
-    stream.into_row().await.map_err(DbError::from)
-}
-
-/// Extract all rows from a query stream.
-/// Prefer [`crate::tiberius::get_entities`] to avoid buffering intermediate rows.
-///
-/// # Errors
-/// Returns an error if the query fails.
-pub async fn get_rows(stream: QueryStream<'_>) -> Result<Vec<Row>, DbError> {
-    stream.into_first_result().await.map_err(DbError::from)
 }

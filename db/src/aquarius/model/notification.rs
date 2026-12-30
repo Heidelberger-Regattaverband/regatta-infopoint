@@ -289,7 +289,6 @@ impl From<&Row> for Notification {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aquarius::model::get_row;
     use ::serde_json::Map;
     use ::serde_json::Value;
     use ::serde_json::json;
@@ -522,8 +521,7 @@ mod tests {
                     17,
                     now,
                 );
-                let row = get_row(query.query(&mut client).await.unwrap()).await.unwrap();
-                let response = Notification::from(&row);
+                let response: Notification = get_entity(query.query(&mut client).await.unwrap()).await.unwrap();
                 assert_eq!(response.priority, expected_priority);
                 assert_eq!(response.text.as_deref(), expected_text);
                 assert_eq!(response.title, expected_title);
