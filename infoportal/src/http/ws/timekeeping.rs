@@ -185,7 +185,9 @@ struct PageRequest {
 /// One active page read and at most one replaceable newest request.
 #[derive(Default)]
 struct PageReads {
+    /// Indicates whether a page read is currently active.
     active: bool,
+    /// The next page request to process once the active read finishes.
     pending: Option<PageRequest>,
 }
 

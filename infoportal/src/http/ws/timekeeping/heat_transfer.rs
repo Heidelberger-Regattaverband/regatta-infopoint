@@ -42,7 +42,7 @@ pub(super) enum HeatSendErrorCode {
 }
 
 /// A known pre-write failure or a delivery failure with an optional reliable write count.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 struct HeatSendFailure {
     /// The stable failure code describing the reason for the failure.
     error: HeatSendErrorCode,
