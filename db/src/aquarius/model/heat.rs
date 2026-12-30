@@ -11,7 +11,7 @@ use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusPool;
 use crate::tiberius::TryRowColumn;
-use crate::tiberius::fold_rows;
+use crate::tiberius::accumulate_rows;
 use crate::tiberius::get_entities;
 use crate::tiberius::get_entity;
 use ::chrono::DateTime;
@@ -196,7 +196,7 @@ impl Heat {
             query.bind(id);
         }
         let mut client = pool.get().await?;
-        fold_rows(
+        accumulate_rows(
             query.query(&mut client).await?,
             HashMap::<i32, Vec<Heat>>::new(),
             |map, row| {

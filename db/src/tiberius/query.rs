@@ -20,7 +20,7 @@ where
     T: for<'a> From<&'a Row>,
     S: Stream<Item = Result<QueryItem, TiberiusError>> + Unpin,
 {
-    fold_rows(stream, Vec::new(), |entities, row| entities.push(T::from(row))).await
+    accumulate_rows(stream, Vec::new(), |entities, row| entities.push(T::from(row))).await
 }
 
 /// Converts the first row of the first result set into a required model.
@@ -57,7 +57,7 @@ where
     T: for<'a> From<&'a Row>,
     S: Stream<Item = Result<QueryItem, TiberiusError>> + Unpin,
 {
-    fold_rows(stream, None, |entity, row| {
+    accumulate_rows(stream, None, |entity, row| {
         if entity.is_none() {
             *entity = Some(T::from(row));
         }
@@ -77,7 +77,7 @@ where
 /// The accumulated value, unchanged when the first result set is empty.
 /// # Errors
 /// Returns an error if reading any part of the query response fails.
-pub(crate) async fn fold_rows<T, S, F>(mut stream: S, mut value: T, mut accumulate: F) -> Result<T, DbError>
+pub(crate) async fn accumulate_rows<T, S, F>(mut stream: S, mut value: T, mut accumulate: F) -> Result<T, DbError>
 where
     S: Stream<Item = Result<QueryItem, TiberiusError>> + Unpin,
     F: FnMut(&mut T, &Row),
@@ -223,7 +223,7 @@ mod tests {
             assert_eq!(accumulated.get(), id);
             Ok(row(id, "entry", 0))
         }));
-        let ids = fold_rows(response, Vec::new(), |ids, row| {
+        let ids = accumulate_rows(response, Vec::new(), |ids, row| {
             ids.push(row.get::<i32, _>("id").unwrap());
             accumulated.set(accumulated.get() + 1);
         })
@@ -235,7 +235,7 @@ mod tests {
     #[tokio::test]
     async fn rows_can_be_grouped_directly_into_models() {
         let response = stream::iter([Ok(row(1, "a", 0)), Ok(row(2, "b", 0)), Ok(row(1, "c", 0))]);
-        let groups = fold_rows(response, HashMap::<i32, Vec<Entity>>::new(), |groups, row| {
+        let groups = accumulate_rows(response, HashMap::<i32, Vec<Entity>>::new(), |groups, row| {
             let entity = Entity::from(row);
             groups.entry(entity.id).or_default().push(entity);
         })

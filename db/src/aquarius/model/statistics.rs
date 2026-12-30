@@ -19,7 +19,7 @@ use super::race::ID as RACE_ID;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusPool;
-use crate::tiberius::fold_rows;
+use crate::tiberius::accumulate_rows;
 use crate::tiberius::get_entity;
 use ::futures::join;
 use ::serde::Serialize;
@@ -238,7 +238,7 @@ impl Statistics {
         query.bind(gender);
 
         let mut client = pool.get().await?;
-        fold_rows(query.query(&mut client).await?, None, |oldest, row| {
+        accumulate_rows(query.query(&mut client).await?, None, |oldest, row| {
             *oldest = row.try_to_entity();
         })
         .await

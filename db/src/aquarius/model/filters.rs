@@ -13,7 +13,7 @@ use super::heat::HEAT_ROUND_CODE;
 use crate::error::DbError;
 use crate::tiberius::RowColumn;
 use crate::tiberius::TiberiusPool;
-use crate::tiberius::fold_rows;
+use crate::tiberius::accumulate_rows;
 use crate::tiberius::get_entities;
 use ::chrono::NaiveDate;
 use ::futures::join;
@@ -126,7 +126,7 @@ async fn query_dates(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<NaiveDa
     query.bind(regatta_id);
 
     let mut client = pool.get().await?;
-    fold_rows(query.query(&mut client).await?, Vec::new(), |dates, row| {
+    accumulate_rows(query.query(&mut client).await?, Vec::new(), |dates, row| {
         dates.push(row.get_column("Comp_Date"));
     })
     .await
@@ -137,7 +137,7 @@ async fn query_distances(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<i16
     query.bind(regatta_id);
 
     let mut client = pool.get().await?;
-    fold_rows(query.query(&mut client).await?, Vec::new(), |distances, row| {
+    accumulate_rows(query.query(&mut client).await?, Vec::new(), |distances, row| {
         distances.push(row.get_column("Offer_Distance"));
     })
     .await
@@ -148,7 +148,7 @@ async fn query_lightweight(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<b
     query.bind(regatta_id);
 
     let mut client = pool.get().await?;
-    fold_rows(query.query(&mut client).await?, Vec::new(), |lightweight, row| {
+    accumulate_rows(query.query(&mut client).await?, Vec::new(), |lightweight, row| {
         lightweight.push(row.get_column("Offer_IsLightweight"));
     })
     .await
@@ -163,7 +163,7 @@ async fn query_rounds(regatta_id: i32, pool: &TiberiusPool) -> Result<Vec<Round>
     query.bind(regatta_id);
 
     let mut client = pool.get().await?;
-    fold_rows(query.query(&mut client).await?, Vec::new(), |rounds, row| {
+    accumulate_rows(query.query(&mut client).await?, Vec::new(), |rounds, row| {
         rounds.push(Round {
             id: row.get_column(HEAT_ROUND),
             code: row.get_column(HEAT_ROUND_CODE),

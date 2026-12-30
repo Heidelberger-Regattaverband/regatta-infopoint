@@ -2,7 +2,7 @@ use super::heat::HEAT_DATE_TIME;
 use crate::error::DbError;
 use crate::tiberius::TiberiusPool;
 use crate::tiberius::TryRowColumn;
-use crate::tiberius::fold_rows;
+use crate::tiberius::accumulate_rows;
 use ::chrono::DateTime;
 use ::chrono::Utc;
 use ::serde::Serialize;
@@ -42,7 +42,7 @@ impl Block {
 
         let mut client = pool.get().await?;
         let stream = query.query(&mut client).await?;
-        let dates: Vec<Option<DateTime<Utc>>> = fold_rows(stream, Vec::new(), |dates, row| {
+        let dates: Vec<Option<DateTime<Utc>>> = accumulate_rows(stream, Vec::new(), |dates, row| {
             dates.push(row.try_get_column(HEAT_DATE_TIME));
         })
         .await?;
