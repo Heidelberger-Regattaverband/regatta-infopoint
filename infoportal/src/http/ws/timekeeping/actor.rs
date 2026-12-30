@@ -394,7 +394,13 @@ impl TimekeepingActor {
     }
 }
 
-/// Bound pool acquisition and the query together; every outcome retains its request ID.
+/// Generate a `ServerEvent` for a timestrip page request, handling both successful and failed database reads.
+/// # Arguments
+/// * `request_id` - The unique identifier for the timestrip page request.
+/// * `read` - The future representing the database read operation for the timestrip page.
+/// * `deadline` - The maximum duration to wait for the database read operation to complete.
+/// # Returns
+/// A `ServerEvent` representing the outcome of the timestrip page request.
 async fn timestrip_page_event(
     request_id: u32,
     read: impl Future<Output = Result<TimeStripPage, DbError>>,
