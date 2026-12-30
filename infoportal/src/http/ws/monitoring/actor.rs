@@ -76,6 +76,8 @@ impl Actor for MonitoringActor {
     type Context = WebsocketContext<Self>;
 
     /// Method is called on actor start. We start the heartbeat process here.
+    /// # Arguments
+    /// * `ctx` - The WebSocket context used to send the initial monitoring update and start the heartbeat.
     fn started(&mut self, ctx: &mut Self::Context) {
         trace!("Monitoring websocket actor started");
         self.send_monitoring(ctx);
@@ -83,8 +85,11 @@ impl Actor for MonitoringActor {
     }
 
     /// Method is called on actor stop.
-    fn stopped(&mut self, _ctx: &mut Self::Context) {
+    /// # Arguments
+    /// * `ctx` - The WebSocket context used during actor stop.
+    fn stopped(&mut self, ctx: &mut Self::Context) {
         trace!("Monitoring websocket actor stopped");
+        ctx.stop();
     }
 }
 
