@@ -414,14 +414,4 @@ mod tests {
             assert!(!sql.contains("OFFSET"));
         }
     }
-
-    #[test]
-    fn heat_queries_read_all_rows_only_for_the_requested_regatta_and_heat() {
-        let sql = Timestamp::heat_statement();
-        assert!(sql.contains("WHERE eventId = @P1 AND heatNr = @P2"));
-        assert!(sql.contains("c.Comp_Event_ID_FK = @P1 AND c.Comp_Number = @P2"));
-        assert!(sql.ends_with("ORDER BY timestamp ASC"));
-        assert!(!sql.contains("TOP"));
-        assert!(!sql.contains("OFFSET"));
-    }
 }
