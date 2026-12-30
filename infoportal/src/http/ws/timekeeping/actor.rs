@@ -419,6 +419,9 @@ async fn timestrip_page_event(
 impl Actor for TimekeepingActor {
     type Context = WebsocketContext<Self>;
 
+    /// Method is called on actor start. We start the heartbeat process here.
+    /// # Arguments
+    /// * `ctx` - The WebSocket context used to send the initial monitoring update and start the heartbeat.
     fn started(&mut self, ctx: &mut Self::Context) {
         trace!("Timekeeping websocket actor started");
         self.start_heart_beat(ctx);
@@ -437,11 +440,15 @@ impl Actor for TimekeepingActor {
         }
     }
 
-    fn stopped(&mut self, _ctx: &mut Self::Context) {
+    /// Method is called on actor stop.
+    /// # Arguments
+    /// * `ctx` - The WebSocket context used during actor stop.
+    fn stopped(&mut self, ctx: &mut Self::Context) {
         trace!("Timekeeping websocket actor stopped");
         if let Some(aquarius_client) = self.aquarius_client.take() {
             aquarius_client.shutdown();
         }
+        ctx.stop();
     }
 }
 
