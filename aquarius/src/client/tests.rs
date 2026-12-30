@@ -431,12 +431,12 @@ fn timestamp_commands_send_large_bibs_and_reject_negative_values_before_io() {
         fixture.client.send_time(&timestamp, Some(bib)).unwrap();
         request.clear();
         fixture.commands.read_line(&mut request).unwrap();
-        assert_eq!(request, format!("TIME time={time} comp=10 split=0 bib={bib}\n"));
+        assert_eq!(request, format!("TIME time={time} comp=10 split=0 bib={bib}\r\n"));
     }
     fixture.client.send_time(&timestamp, None).unwrap();
     request.clear();
     fixture.commands.read_line(&mut request).unwrap();
-    assert_eq!(request, format!("TIME time={time} comp=10 split=0\n"));
+    assert_eq!(request, format!("TIME time={time} comp=10 split=0\r\n"));
     for bib in [-1, i16::MIN] {
         assert!(matches!(
             fixture.client.send_time(&timestamp, Some(bib)),
@@ -449,6 +449,29 @@ fn timestamp_commands_send_large_bibs_and_reject_negative_values_before_io() {
         fixture.client.send_time(&timestamp, Some(-1)),
         Err(AquariusErr::InvalidMessage(_))
     ));
+    fixture.assert_stopped();
+}
+
+#[test]
+fn consecutive_start_and_finish_commands_have_independent_crlf_frames() {
+    let mut fixture = ConnectedClient::new();
+    let time = DateTime::from_timestamp(0, 0).unwrap();
+    for (split, bib) in [(0_u8, None), (64, Some(1_i16)), (64, Some(2))] {
+        let row = Row::builder()
+            .column("timestamp", ColumnType::Datetime2, time.naive_utc().into_sql())
+            .column("splitNr", ColumnType::Int1, split.into_sql())
+            .column("heatNr", ColumnType::Int2, 10_i16.into_sql())
+            .column("bib", ColumnType::Int2, bib.into_sql())
+            .build();
+        fixture.client.send_time(&Timestamp::from(&row), bib).unwrap();
+    }
+    let time = time.with_timezone(&Local).format("%H:%M:%S%.3f");
+    for suffix in ["split=0", "split=64 bib=1", "split=64 bib=2"] {
+        let mut command = String::new();
+        fixture.commands.read_line(&mut command).unwrap();
+        assert_eq!(command, format!("TIME time={time} comp=10 {suffix}\r\n"));
+    }
+    fixture.client.shutdown();
     fixture.assert_stopped();
 }
 

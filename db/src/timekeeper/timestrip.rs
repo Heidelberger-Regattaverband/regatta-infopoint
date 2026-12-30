@@ -33,6 +33,21 @@ impl TimeStrip {
         Ok(TimeStripPage::from_timestamps(timestamps))
     }
 
+    /// Read every saved timestamp for the requested heat in this regatta, oldest first.
+    /// # Arguments
+    /// * `heat_nr` - The positive heat number to submit to Aquarius.
+    /// # Returns
+    /// All assigned timestamps, including those outside the displayed page.
+    /// # Errors
+    /// Returns an error for an invalid heat number or a failed database read.
+    pub async fn heat_timestamps(&self, heat_nr: i16) -> Result<Vec<Timestamp>, DbError> {
+        if heat_nr < 1 {
+            return Err(DbError::Custom("Heat number must be positive".to_owned()));
+        }
+        let mut client = self.pool.get().await?;
+        Timestamp::query_heat(self.regatta_id, heat_nr, &mut client).await
+    }
+
     /// Persist a capture of the declared type; `None` samples the current UTC time.
     pub async fn persist_timestamp(&self, split: Split, time: Option<DateTime<Utc>>) -> Result<Timestamp, DbError> {
         let mut timestamp = Timestamp::from_time(time.unwrap_or_else(Utc::now), split);

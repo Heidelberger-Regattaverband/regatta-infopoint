@@ -9,7 +9,10 @@
     growingScrollToLoad="true"
     growingThreshold="30"
     updateStarted=".onTimestripUpdateStarted"
+    updateFinished=".onTimestripSelectionChange"
+    selectionChange=".onTimestripSelectionChange"
     mode="SingleSelectMaster"
+    rememberSelections="false"
     sticky="HeaderToolbar,ColumnHeaders"
     class="sapUiNoContentPadding"
   >
@@ -26,6 +29,14 @@
             press=".onLatestPage"
           />
           <ToolbarSpacer />
+          <Button
+            id="sendHeatButton"
+            text="{=!${device>/system/phone}?${i18n>timekeeping.sendHeat.action}:''}"
+            tooltip="{i18n>timekeeping.sendHeat.action}"
+            icon="sap-icon://upload"
+            enabled="{= %{heatSend>/hasSelection} === true &amp;&amp; %{aquariusStatus>/connected} === true &amp;&amp; !%{heatSend>/busy} }"
+            press=".onSendHeat"
+          />
           <!-- Refresh button -->
           <Button
             text="{=!${device>/system/phone}?${i18n>common.refresh}:''}"

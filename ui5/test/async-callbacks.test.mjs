@@ -2717,6 +2717,238 @@ function connectedTimekeepingFixture() {
   return fixture;
 }
 
+function heatSubmissionFixture() {
+  const fixture = connectedTimekeepingFixture();
+  const { controller } = fixture;
+  controller.models.get("aquariusStatus").setData({ connected: true });
+  controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => storedTimestamp }) });
+  controller.onTimestripSelectionChange({});
+  return fixture;
+}
+
+test("heat submission selection state follows selecting, clearing and list updates without resetting busy state", () => {
+  const { controller } = connectedTimekeepingFixture();
+  const model = controller.models.get("heatSend");
+  assert.equal(model.getProperty("/hasSelection"), false);
+  controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => storedTimestamp }) });
+  controller.onTimestripSelectionChange({});
+  assert.equal(model.getProperty("/hasSelection"), true);
+
+  model.setProperty("/busy", true);
+  controller.table.getSelectedItem = () => null;
+  controller.onTimestripSelectionChange({});
+  assert.equal(model.getProperty("/hasSelection"), false);
+  assert.equal(model.getProperty("/busy"), true);
+
+  controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => storedTimestamp }) });
+  controller.onTimestripSelectionChange({});
+  controller.resetHeatSend();
+  assert.equal(model.getProperty("/hasSelection"), true, "submission cleanup preserves selection");
+  assert.equal(model.getProperty("/busy"), false);
+
+  controller.replaceTimestrip([storedTimestamp]);
+  assert.equal(model.getProperty("/hasSelection"), true, "unchanged rows preserve selection");
+
+  controller.replaceTimestrip([]);
+  assert.equal(model.getProperty("/hasSelection"), false, "row replacement disables send before rendering");
+  controller.table.getSelectedItem = () => null;
+  controller.onTimestripSelectionChange({});
+  assert.equal(model.getProperty("/hasSelection"), false);
+});
+
+test("heat submission requires confirmation and sends only the heat number, never the displayed page", () => {
+  for (const action of ["OK", "CANCEL"]) {
+    const { controller } = heatSubmissionFixture();
+    const rows = controller.models.get("timestrip").getData();
+    const before = confirmations.length;
+    controller.onSendHeat({});
+    controller.onSendHeat({});
+    assert.equal(confirmations.length, before + 1, "only one confirmation may be open");
+    assert.equal(confirmations.at(-1).title, "timekeeping.sendHeat.title");
+    assert.equal(confirmations.at(-1).initialFocus, "CANCEL");
+    assert.deepEqual(controller.socket.sent, []);
+    popupState.dialog = false;
+    confirmations.at(-1).onClose(action);
+    assert.deepEqual(controller.socket.sent, action === "OK" ? [{ SendHeat: { heat_nr: 7 } }] : []);
+    assert.equal(controller.models.get("heatSend").getProperty("/busy"), action === "OK");
+    assert.equal(controller.models.get("timestrip").getData(), rows);
+    assert.deepEqual(controller.infoToasts, [], "writing the WebSocket command is not Aquarius success");
+    controller.onSendHeat({});
+    if (action === "OK") assert.equal(confirmations.length, before + 1, "pending submission blocks another send");
+  }
+});
+
+test("heat submission rejects missing or unsaved selections and disconnected Aquarius", () => {
+  for (const row of [undefined, { ...storedTimestamp, persisted: false }, { ...storedTimestamp, heat_nr: null }]) {
+    const { controller } = heatSubmissionFixture();
+    controller.table.getSelectedItem = () => ({ getBindingContext: () => ({ getObject: () => row }) });
+    const before = confirmations.length;
+    controller.onSendHeat({});
+    assert.equal(confirmations.length, before);
+    assert.deepEqual(controller.socket.sent, []);
+    assert.deepEqual(controller.errorToasts, ["timekeeping.sendHeat.selectHeat"]);
+  }
+  const { controller } = heatSubmissionFixture();
+  controller.models.get("aquariusStatus").setData({ connected: false });
+  controller.onSendHeat({});
+  assert.deepEqual(controller.socket.sent, []);
+  assert.deepEqual(controller.errorToasts, ["timekeeping.aquarius.disconnected"]);
+});
+
+test("heat submission outcomes are correlated, release busy state and leave saved timestamps untouched", () => {
+  for (const kind of ["HeatSent", "HeatSendError"]) {
+    const { controller } = heatSubmissionFixture();
+    const rows = controller.models.get("timestrip").getData();
+    controller.onSendHeat({});
+    popupState.dialog = false;
+    confirmations.at(-1).onClose("OK");
+    const result = {
+      heat_nr: 8,
+      timestamps_sent: 1,
+      ...(kind === "HeatSendError" ? { error: "WriteFailed" } : {})
+    };
+    controller.socket.onmessage({ data: JSON.stringify({ [kind]: result }) });
+    assert.equal(controller.models.get("heatSend").getProperty("/busy"), true, "ignore another heat's outcome");
+    result.heat_nr = 7;
+    controller.socket.onmessage({ data: JSON.stringify({ [kind]: result }) });
+    assert.equal(controller.models.get("heatSend").getProperty("/busy"), false);
+    assert.equal(controller.sendingHeat, undefined);
+    assert.deepEqual(controller.infoToasts, kind === "HeatSent" ? ["timekeeping.sendHeat.sent"] : []);
+    assert.deepEqual(
+      controller.errorToasts,
+      kind === "HeatSendError" ? ["timekeeping.sendHeat.error.WriteFailed"] : []
+    );
+    assert.equal(controller.models.get("timestrip").getData(), rows);
+    assert.deepEqual(controller.socket.sent, [{ SendHeat: { heat_nr: 7 } }], "errors never trigger a retry");
+  }
+});
+
+test("unknown heat outcomes remain unknown and duplicate-in-progress errors do not release the active send", () => {
+  const { controller } = heatSubmissionFixture();
+  controller.onSendHeat({});
+  popupState.dialog = false;
+  confirmations.at(-1).onClose("OK");
+  const socket = controller.socket;
+  socket.onmessage({
+    data: JSON.stringify({ HeatSendError: { heat_nr: 7, timestamps_sent: 0, error: "InProgress" } })
+  });
+  assert.equal(controller.models.get("heatSend").getProperty("/busy"), true);
+  const translations = [];
+  controller.component.getResourceBundle = () => ({
+    getText: (key, args) => {
+      translations.push({ key, args });
+      return key;
+    }
+  });
+  socket.onmessage({
+    data: JSON.stringify({ HeatSendError: { heat_nr: 7, timestamps_sent: null, error: "UnknownOutcome" } })
+  });
+  assert.equal(controller.models.get("heatSend").getProperty("/busy"), false);
+  assert.deepEqual(Array.from(translations[0].args), ["7", ""], "an unknown write count must not become zero");
+  assert.deepEqual(controller.errorToasts, [
+    "timekeeping.sendHeat.error.InProgress",
+    "timekeeping.sendHeat.error.UnknownOutcome"
+  ]);
+  assert.equal(socket.sent.length, 1, "no error automatically resends a heat");
+});
+
+test("lost submission replies report uncertainty and reconnect never replays the heat", () => {
+  for (const close of ["remote", "reconnect", "hide"]) {
+    const { controller } = heatSubmissionFixture();
+    controller.onSendHeat({});
+    popupState.dialog = false;
+    confirmations.at(-1).onClose("OK");
+    const oldSocket = controller.socket;
+    const oldReply = oldSocket.onmessage;
+    if (close === "remote") oldSocket.onclose({});
+    if (close === "reconnect") controller.onStatusButtonPress();
+    if (close === "hide") controller.onBeforeHide();
+    assert.deepEqual(controller.errorToasts, ["timekeeping.sendHeat.connectionLost"]);
+    assert.equal(controller.models.get("heatSend").getProperty("/busy"), false);
+    if (!controller.socket) controller.onStatusButtonPress();
+    controller.socket.readyState = FakeWebSocket.OPEN;
+    controller.socket.onopen({});
+    oldReply({ data: JSON.stringify({ HeatSent: { heat_nr: 7, timestamps_sent: 3 } }) });
+    assert.deepEqual(controller.infoToasts, []);
+    assert.deepEqual(controller.socket.sent, [{ GetTimestripPage: { before: null, request_id: 2 } }]);
+  }
+});
+
+test("obsolete heat confirmation and failed socket writes cannot start a submission", () => {
+  const { controller } = heatSubmissionFixture();
+  controller.onSendHeat({});
+  const confirmation = confirmations.at(-1);
+  controller.onStatusButtonPress();
+  popupState.dialog = false;
+  confirmation.onClose("OK");
+  assert.deepEqual(controller.socket.sent, []);
+  assert.equal(controller.models.get("heatSend").getProperty("/busy"), false);
+
+  const fixture = heatSubmissionFixture();
+  fixture.controller.onSendHeat({});
+  fixture.controller.socket.send = () => {
+    throw new Error("Synthetic heat submission failure");
+  };
+  popupState.dialog = false;
+  confirmations.at(-1).onClose("OK");
+  assert.equal(fixture.controller.models.get("heatSend").getProperty("/busy"), false);
+  assert.deepEqual(fixture.controller.errorToasts, ["timekeeping.sendFailed"]);
+});
+
+test("the heat submission toolbar binds selection/connection/busy state and has concise warnings", () => {
+  const fragment = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
+  const button = fragment.match(/<Button\b[\s\S]*?\/>/g)?.find((entry) => entry.includes('press=".onSendHeat"'));
+  assert.ok(button);
+  assert.match(button, /id="sendHeatButton"/);
+  assert.match(fragment, /selectionChange="\.onTimestripSelectionChange"/);
+  assert.match(fragment, /updateFinished="\.onTimestripSelectionChange"/);
+  assert.match(fragment, /rememberSelections="false"/, "array replacements must not select a different timestamp");
+  const enabled = button
+    .match(/enabled="([^"]+)"/)[1]
+    .slice(2, -1)
+    .replaceAll("&amp;", "&")
+    .replaceAll("%{heatSend>/hasSelection}", "selected")
+    .replaceAll("%{aquariusStatus>/connected}", "connected")
+    .replaceAll("%{heatSend>/busy}", "busy");
+  for (const selected of [false, true]) {
+    for (const connected of [null, false, true]) {
+      for (const busy of [false, true]) {
+        assert.equal(
+          vm.runInNewContext(enabled, { selected, connected, busy }),
+          selected && connected === true && !busy
+        );
+      }
+    }
+  }
+  assert.match(button, /tooltip="\{i18n>timekeeping.sendHeat.action\}"/);
+  for (const locale of ["en", "de"]) {
+    const bundle = readBundle(locale);
+    for (const key of ["action", "title", "selectHeat", "message", "sent", "connectionLost"]) {
+      const text = bundle.getText(`timekeeping.sendHeat.${key}`);
+      assert.ok(text.length <= (key === "message" ? 180 : 90), `${locale}: ${key} should stay concise`);
+    }
+    assert.match(bundle.getText("timekeeping.sendHeat.message"), locale === "en" ? /resent/ : /erneut gesendet/);
+    assert.match(
+      bundle.getText("timekeeping.sendHeat.connectionLost"),
+      locale === "en" ? /no automatic retry/ : /keine automatische Wiederholung/
+    );
+    const codes = readFileSync(new URL("../webapp/model/generated/ws/HeatSendErrorCode.ts", import.meta.url), "utf8")
+      .match(/"([A-Za-z]+)"/g)
+      .map((code) => code.slice(1, -1));
+    for (const code of codes) {
+      assert.doesNotMatch(
+        bundle.getText(`timekeeping.sendHeat.error.${code}`),
+        /(?<!')'(?!')/,
+        "message-format apostrophes must be escaped"
+      );
+      assert.ok(
+        bundle.getText(`timekeeping.sendHeat.error.${code}`).length <= 120,
+        `${locale}: ${code} should be localized and concise`
+      );
+    }
+  }
+});
+
 function respondTimestripPage(
   controller,
   timestamps,

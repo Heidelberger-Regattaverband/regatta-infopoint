@@ -1,3 +1,7 @@
+mod heat_transfer;
+
+use self::heat_transfer::HeatSendErrorCode;
+use self::heat_transfer::submit_heat;
 use crate::config::CONFIG;
 use crate::http::rest_api::get_user_pool;
 use ::actix::Actor;
@@ -95,6 +99,8 @@ enum TimekeepingCommand {
     GetHeatsReadyToStart,
     /// Get heats in the Started state for finish timestamp assignment.
     GetHeatsStarted,
+    /// Explicitly submit all saved start/finish timestamps for one heat to Aquarius.
+    SendHeat { heat_nr: i16 },
 }
 
 /// Events sent from the server to the client to update the UI with timekeeping-related information.
@@ -106,14 +112,17 @@ enum TimekeepingCommand {
 enum ServerEvent {
     /// Reports the server's connection to Aquarius independently of the WebSocket and heat list
     AquariusConnectionStatus {
+        /// Whether the server is currently connected to Aquarius
         connected: bool,
     },
     /// Event to send the current heats open in Aquarius to the client
     AquariusHeats {
+        /// The list of heats currently open in Aquarius
         heats: Vec<AquariusHeat>,
     },
     /// A fresh database page correlated with its client request.
     TimeStripPage {
+        /// The client request ID associated with this page response
         request_id: u32,
         #[serde(flatten)]
         page: TimeStripPage,
@@ -136,6 +145,18 @@ enum ServerEvent {
     },
     HeatsStarted {
         heats: Vec<DbHeat>,
+    },
+    /// All timestamp commands were written to Aquarius; its protocol provides no receipt acknowledgement.
+    HeatSent {
+        heat_nr: i16,
+        timestamps_sent: usize,
+    },
+    /// Submission failed; already-written commands are not rolled back or automatically retried.
+    HeatSendError {
+        heat_nr: i16,
+        /// Number of successfully written commands, or null when the worker's outcome is unknown.
+        timestamps_sent: Option<usize>,
+        error: HeatSendErrorCode,
     },
     /// Event to send an error message to the client
     Error {
@@ -194,6 +215,8 @@ struct TimekeepingActor {
     event_receiver: Option<Receiver<AquariusEvent>>,
     time_strip: Arc<TimeStrip>,
     page_reads: PageReads,
+    /// At most one operator-requested heat submission is active in this connection.
+    sending_heat: bool,
 }
 
 impl TimekeepingActor {
@@ -217,6 +240,7 @@ impl TimekeepingActor {
             event_receiver: Some(event_receiver),
             time_strip: Arc::new(TimeStrip::new(aquarius_db.active_regatta_id(), pool)),
             page_reads: PageReads::default(),
+            sending_heat: false,
             aquarius_db,
         }
     }
@@ -259,6 +283,7 @@ impl StreamHandler<Result<Message, ProtocolError>> for TimekeepingActor {
                     }
                     TimekeepingCommand::GetHeatsReadyToStart => self.load_heats_ready_to_start(ctx),
                     TimekeepingCommand::GetHeatsStarted => self.load_started_heats(ctx),
+                    TimekeepingCommand::SendHeat { heat_nr } => self.send_heat(heat_nr, ctx),
                 },
                 Err(err) => {
                     ServerEvent::Error {
@@ -285,6 +310,40 @@ impl Handler<ServerEvent> for TimekeepingActor {
 }
 
 impl TimekeepingActor {
+    /// Load a heat's saved timestamps and submit them off the actor thread without replaying failed writes.
+    /// # Arguments
+    /// * `heat_nr` - The heat number explicitly selected for submission.
+    /// * `ctx` - The WebSocket context receiving the correlated submission outcome.
+    fn send_heat(&mut self, heat_nr: i16, ctx: &mut WebsocketContext<Self>) {
+        if self.sending_heat {
+            ServerEvent::HeatSendError {
+                heat_nr,
+                timestamps_sent: Some(0),
+                error: HeatSendErrorCode::InProgress,
+            }
+            .send(ctx);
+            return;
+        }
+        self.sending_heat = true;
+        let time_strip = self.time_strip.clone();
+        let send = self
+            .aquarius_client
+            .clone()
+            .map(|client| move |timestamp: &Timestamp, bib| client.send_time(timestamp, bib));
+        ctx.spawn(
+            actix::fut::wrap_future(submit_heat(
+                heat_nr,
+                async move { time_strip.heat_timestamps(heat_nr).await },
+                send,
+                PAGE_READ_TIMEOUT,
+            ))
+            .map(|event, actor: &mut Self, ctx| {
+                actor.sending_heat = false;
+                event.send(ctx);
+            }),
+        );
+    }
+
     fn add_timestamp(&mut self, time: Option<DateTime<Utc>>, split: Split, ctx: &mut WebsocketContext<Self>) {
         let time_strip = self.time_strip.clone();
 
@@ -554,6 +613,7 @@ fn receive_aquarius_events(
 
 #[cfg(test)]
 mod tests {
+    use super::HeatSendErrorCode;
     use super::PageReads;
     use super::PageRequest;
     use super::ServerEvent;
@@ -594,6 +654,7 @@ mod tests {
         assert!(commands.contains("bib?: number | null"));
         assert!(commands.contains("\"GetHeatsReadyToStart\""));
         assert!(commands.contains("\"GetHeatsStarted\""));
+        assert!(commands.contains("\"SendHeat\""));
         for command in ["GetHeatsReadyToStart", "GetHeatsStarted"] {
             assert!(serde_json::from_value::<TimekeepingCommand>(json!(command)).is_ok());
             // Legacy frontend commands remain accepted; only the sender changes.
@@ -607,6 +668,8 @@ mod tests {
         assert!(events.contains("next_before: string | null"));
         assert!(!events.contains("page: TimeStripPage"));
         assert!(events.contains("Array<AquariusHeat>"));
+        assert!(events.contains("\"HeatSent\""));
+        assert!(events.contains("\"HeatSendError\""));
     }
 
     const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -856,6 +919,48 @@ mod tests {
         assert_eq!(
             serde_json::to_value(event).unwrap(),
             json!({ "Error": { "error": "Failed to delete timestamp" } })
+        );
+    }
+
+    #[test]
+    fn heat_submission_commands_and_outcomes_preserve_heat_numbers_and_partial_counts() {
+        assert!(matches!(
+            serde_json::from_value::<TimekeepingCommand>(json!({ "SendHeat": { "heat_nr": 7 } })).unwrap(),
+            TimekeepingCommand::SendHeat { heat_nr: 7 }
+        ));
+        for payload in [
+            json!({}),
+            json!({ "heat_nr": null }),
+            json!({ "heat_nr": 32768 }),
+            json!({ "heat_nr": 1.5 }),
+        ] {
+            assert!(serde_json::from_value::<TimekeepingCommand>(json!({ "SendHeat": payload })).is_err());
+        }
+        assert_eq!(
+            serde_json::to_value(ServerEvent::HeatSent {
+                heat_nr: 7,
+                timestamps_sent: 3
+            })
+            .unwrap(),
+            json!({ "HeatSent": { "heat_nr": 7, "timestamps_sent": 3 } })
+        );
+        assert_eq!(
+            serde_json::to_value(ServerEvent::HeatSendError {
+                heat_nr: 7,
+                timestamps_sent: Some(1),
+                error: HeatSendErrorCode::WriteFailed
+            })
+            .unwrap(),
+            json!({ "HeatSendError": { "heat_nr": 7, "timestamps_sent": 1, "error": "WriteFailed" } })
+        );
+        assert_eq!(
+            serde_json::to_value(ServerEvent::HeatSendError {
+                heat_nr: 7,
+                timestamps_sent: None,
+                error: HeatSendErrorCode::UnknownOutcome
+            })
+            .unwrap(),
+            json!({ "HeatSendError": { "heat_nr": 7, "timestamps_sent": null, "error": "UnknownOutcome" } })
         );
     }
 

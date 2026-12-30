@@ -14,17 +14,17 @@ pub(super) type Bib = i16;
 type Lane = u8;
 pub(super) type HeatNr = i16;
 
-/// A message to request the list of open heats.
+/// A CRLF-terminated message to request the list of open heats from Aquarius.
 #[derive(Default)]
 pub struct RequestListOpenHeats {}
 
 impl Display for RequestListOpenHeats {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        writeln!(f, "?OPEN")
+        write!(f, "?OPEN\r\n")
     }
 }
 
-/// A message to respond with the list of open heats.
+/// A message to respond with the list of open heats from Aquarius.
 #[derive(Debug)]
 pub struct ResponseListOpenHeats {
     /// A list of open heats.
@@ -44,8 +44,9 @@ impl FromStr for ResponseListOpenHeats {
     }
 }
 
-/// A message to request the start list of a heat.
+/// A CRLF-terminated message to request the start list of a heat from Aquarius.
 pub(crate) struct RequestStartList {
+    /// The heat identifier.
     id: u16,
 }
 
@@ -62,11 +63,11 @@ impl RequestStartList {
 
 impl Display for RequestStartList {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        writeln!(f, "?STARTLIST id={}", self.id)
+        write!(f, "?STARTLIST id={}\r\n", self.id)
     }
 }
 
-/// A message to respond with the start list of a heat.
+/// A message to respond with the start list of a heat from Aquarius.
 #[derive(Debug)]
 pub(crate) struct ResponseStartList {
     /// A list of boats in the heat.
@@ -86,10 +87,15 @@ impl FromStr for ResponseStartList {
     }
 }
 
+/// Aquarius separates commands on CRLF, including when TCP combines consecutive TIME writes.
 pub(super) struct RequestSetTime {
+    /// The time to set in Aquarius.
     pub(super) time: DateTime<Local>,
+    /// The split to set in Aquarius.
     pub(super) split: Split,
+    /// The heat number to set the time for in Aquarius.
     pub(super) heat_nr: HeatNr,
+    /// The bib number to set the time for in Aquarius, if applicable.
     pub(super) bib: Option<Bib>,
 }
 
@@ -98,8 +104,8 @@ impl Display for RequestSetTime {
         let time = format!("{}", self.time.format("%H:%M:%S%.3f"));
         let split = u8::from(&self.split);
         match self.bib {
-            Some(bib) => writeln!(f, "TIME time={time} comp={} split={split} bib={bib}", self.heat_nr),
-            _ => writeln!(f, "TIME time={time} comp={} split={split}", self.heat_nr),
+            Some(bib) => write!(f, "TIME time={time} comp={} split={split} bib={bib}\r\n", self.heat_nr),
+            _ => write!(f, "TIME time={time} comp={} split={split}\r\n", self.heat_nr),
         }
     }
 }
@@ -274,7 +280,7 @@ mod tests {
     #[test]
     fn test_request_list_open_heats() {
         let request = RequestListOpenHeats::default();
-        assert_eq!(request.to_string(), "?OPEN\n");
+        assert_eq!(request.to_string(), "?OPEN\r\n");
     }
 
     #[test]
@@ -325,7 +331,7 @@ mod tests {
     #[test]
     fn test_request_start_list() {
         let request = RequestStartList::new(1);
-        assert_eq!(request.to_string(), "?STARTLIST id=1\n");
+        assert_eq!(request.to_string(), "?STARTLIST id=1\r\n");
     }
 
     #[test]
@@ -408,7 +414,7 @@ mod tests {
             };
             assert_eq!(
                 request.to_string(),
-                format!("TIME time=10:20:30.000 comp=10 split=0 bib={bib}\n")
+                format!("TIME time=10:20:30.000 comp=10 split=0 bib={bib}\r\n")
             );
         }
         let request = RequestSetTime {
@@ -417,7 +423,32 @@ mod tests {
             heat_nr: 10,
             bib: None,
         };
-        assert_eq!(request.to_string(), "TIME time=10:20:30.000 comp=10 split=0\n");
+        assert_eq!(request.to_string(), "TIME time=10:20:30.000 comp=10 split=0\r\n");
+    }
+
+    #[test]
+    fn time_commands_remain_separate_when_coalesced_in_one_tcp_read() {
+        let time = Local.with_ymd_and_hms(2026, 12, 11, 10, 20, 30).single().unwrap();
+        let commands: String = [(Split::Start, None), (Split::Finish, Some(1)), (Split::Finish, Some(2))]
+            .into_iter()
+            .map(|(split, bib)| {
+                RequestSetTime {
+                    time,
+                    split,
+                    heat_nr: 10,
+                    bib,
+                }
+                .to_string()
+            })
+            .collect();
+        assert_eq!(
+            commands.split_terminator("\r\n").collect::<Vec<_>>(),
+            [
+                "TIME time=10:20:30.000 comp=10 split=0",
+                "TIME time=10:20:30.000 comp=10 split=64 bib=1",
+                "TIME time=10:20:30.000 comp=10 split=64 bib=2",
+            ]
+        );
     }
 
     #[test]

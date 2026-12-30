@@ -97,6 +97,30 @@ Timekeeping unit commands use JSON strings (`"GetHeatsStarted"` and
 `"GetHeatsReadyToStart"`), matching Rust's canonical enum representation. Existing
 object/null commands remain accepted by the backend; other wire formats are unchanged.
 
+### Submit timekeeping results to Aquarius
+
+Save the start and assign its heat number. Select that row in the timestrip and
+choose **Send heat to Aquarius**, then confirm. The start can be sent before any
+finishes are recorded. Later, save finishes with their heat and bib assignments
+and send the heat again. Login and an Aquarius connection are required. Any
+authenticated user who can read the saved timestamps may submit them; SQL UPDATE
+permission is not checked. Reading the saved heat has a ten-second deadline. The server
+reads all saved timestamps for that heat in the active regatta, including older
+pages; it requires exactly one start and, for any recorded finishes, distinct bibs
+and times after the start. Check the recorded assignments before sending;
+submission does not infer completeness from the boat count.
+
+The start is sent without a bib; each finish includes its saved bib. Saving or
+editing timestamps alone never sends them to Aquarius. Saved timestamps remain
+unchanged after submission. Commands use CRLF framing so consecutive times remain
+separate when TCP combines writes. Aquarius's `TIME` protocol has no receipt acknowledgement:
+the success message confirms command writes, not imported results. On a partial
+failure or lost connection, inspect Aquarius before explicitly sending again.
+Resubmission sends the whole heat again; there is no automatic retry.
+Concurrent operators must coordinate submissions; the duplicate-send guard is
+per WebSocket connection, not global across tabs or devices. Submission failures
+are localized in the browser; an unknown delivery count is never reported as zero.
+
 ## Shared controllers and application state
 
 - `webapp/controller/Base.controller.ts` centralizes component/view model access,

@@ -3,6 +3,8 @@ import { ComboBox$ChangeEvent } from "sap/m/ComboBox";
 import { ComboBoxBase$LoadItemsEvent } from "sap/m/ComboBoxBase";
 import InstanceManager from "sap/m/InstanceManager";
 import { InputBase$ChangeEvent } from "sap/m/InputBase";
+import type { ListBase$SelectionChangeEvent } from "sap/m/ListBase";
+import type { ListBase$UpdateFinishedEvent } from "sap/m/ListBase";
 import type { ListBase$UpdateStartedEvent } from "sap/m/ListBase";
 import MessageBox from "sap/m/MessageBox";
 import ScrollContainer from "sap/m/ScrollContainer";
@@ -47,6 +49,7 @@ export default class TimekeepingController extends BaseController {
   private static readonly HEATS_MODEL: string = "heats";
   private static readonly STARTED_HEATS_MODEL: string = "startedHeats";
   private static readonly PAGE_MODEL = "timestripPage";
+  private static readonly HEAT_SEND_MODEL = "heatSend";
 
   readonly formatter: Formatter = Formatter;
   // The XML view's controls are assigned by UI5's onInit hook before event handlers run.
@@ -62,6 +65,7 @@ export default class TimekeepingController extends BaseController {
   private nextBefore: string | null = null;
   private pageRequest: PageRequest | undefined;
   private pageRequestId = 0;
+  private sendingHeat: number | undefined;
   // Keep bound handlers stable for listener registration and removal.
   private readonly keyListener: (event: KeyboardEvent) => void = this.onKeyDown.bind(this);
   private readonly keyUpListener: (event: KeyboardEvent) => void = this.onKeyUp.bind(this);
@@ -90,6 +94,10 @@ export default class TimekeepingController extends BaseController {
     super.setViewModel(
       new JSONModel({ ...INITIAL_PAGE_STATE }).setDefaultBindingMode(BindingMode.OneWay),
       TimekeepingController.PAGE_MODEL
+    );
+    super.setViewModel(
+      new JSONModel({ busy: false, hasSelection: false }).setDefaultBindingMode(BindingMode.OneWay),
+      TimekeepingController.HEAT_SEND_MODEL
     );
     super
       .getRouter()
@@ -147,6 +155,67 @@ export default class TimekeepingController extends BaseController {
    */
   onRefreshButtonPress(_event: Button$PressEvent): void {
     this.requestTimestripPage(null);
+  }
+
+  /**
+   * Updates send-button selection state after user selection or a timestrip binding update.
+   *
+   * @param _event - Selection-change or update-finished event; the table provides its current selection.
+   */
+  onTimestripSelectionChange(_event: ListBase$SelectionChangeEvent | ListBase$UpdateFinishedEvent): void {
+    super
+      .getViewJSONModel(TimekeepingController.HEAT_SEND_MODEL)
+      .setProperty("/hasSelection", Boolean(this.table.getSelectedItem()));
+  }
+
+  /**
+   * Confirms submission of all saved timestamps for the selected row's heat, not just the loaded page.
+   *
+   * @param _event - Toolbar-button press event; the selected table row identifies the heat.
+   */
+  onSendHeat(_event: Button$PressEvent): void {
+    if (this.sendingHeat !== undefined || InstanceManager.hasOpenDialog()) return;
+    const timestamp = this.table
+      .getSelectedItem()
+      ?.getBindingContext(TimekeepingController.TIMESTRIP_MODEL)
+      ?.getObject() as TimekeepingTimestamp | undefined;
+    const heatNr = timestamp?.heat_nr;
+    if (!timestamp?.persisted || heatNr === null || heatNr === undefined || heatNr < 1) {
+      super.showErrorMessageToast(super.i18n("timekeeping.sendHeat.selectHeat"));
+      return;
+    }
+    if (super.getViewJSONModel(TimekeepingController.AQUARIUS_STATUS_MODEL).getProperty("/connected") !== true) {
+      super.showErrorMessageToast(super.i18n("timekeeping.aquarius.disconnected"));
+      return;
+    }
+    const socket = this.socket;
+    MessageBox.confirm(super.i18n("timekeeping.sendHeat.message", [String(heatNr)]), {
+      title: super.i18n("timekeeping.sendHeat.title"),
+      emphasizedAction: MessageBox.Action.CANCEL,
+      initialFocus: MessageBox.Action.CANCEL,
+      actions: [MessageBox.Action.OK, MessageBox.Action.CANCEL],
+      onClose: (action: string | null) => {
+        if (action !== MessageBox.Action.OK || this.socket !== socket || this.sendingHeat !== undefined) return;
+        if (this.sendCommand({ SendHeat: { heat_nr: heatNr } })) {
+          this.sendingHeat = heatNr;
+          super.getViewJSONModel(TimekeepingController.HEAT_SEND_MODEL).setProperty("/busy", true);
+        }
+      }
+    });
+  }
+
+  /** Clears submission state without changing or discarding any saved timestamps. */
+  private resetHeatSend(): void {
+    this.sendingHeat = undefined;
+    super.getViewJSONModel(TimekeepingController.HEAT_SEND_MODEL).setProperty("/busy", false);
+  }
+
+  /** Lost WebSocket replies leave delivery uncertain; the operator must inspect Aquarius before retrying. */
+  private interruptHeatSend(): void {
+    if (this.sendingHeat !== undefined) {
+      super.showErrorMessageToast(super.i18n("timekeeping.sendHeat.connectionLost"));
+    }
+    this.resetHeatSend();
   }
 
   private onTimestripScroll(event: Event): void {
@@ -397,6 +466,7 @@ export default class TimekeepingController extends BaseController {
         return;
       }
       delete this.socket;
+      this.interruptHeatSend();
       this.pageRequest = undefined;
       this.setPageState({ busy: false });
       this.statusButton?.setIcon("sap-icon://disconnected");
@@ -415,6 +485,26 @@ export default class TimekeepingController extends BaseController {
         super.getViewJSONModel(TimekeepingController.AQUARIUS_STATUS_MODEL).setData(data.AquariusConnectionStatus);
       } else if ("AquariusHeats" in data) {
         super.getViewJSONModel(TimekeepingController.AQUARIUS_HEATS_MODEL).setData(data.AquariusHeats.heats);
+      } else if ("HeatSent" in data) {
+        if (this.sendingHeat === data.HeatSent.heat_nr) {
+          this.resetHeatSend();
+          super.showInfoMessageToast(
+            super.i18n("timekeeping.sendHeat.sent", [
+              String(data.HeatSent.heat_nr),
+              String(data.HeatSent.timestamps_sent)
+            ])
+          );
+        }
+      } else if ("HeatSendError" in data) {
+        if (this.sendingHeat === data.HeatSendError.heat_nr) {
+          if (data.HeatSendError.error !== "InProgress") this.resetHeatSend();
+          super.showErrorMessageToast(
+            super.i18n(`timekeeping.sendHeat.error.${data.HeatSendError.error}`, [
+              String(data.HeatSendError.heat_nr),
+              String(data.HeatSendError.timestamps_sent ?? "")
+            ])
+          );
+        }
       } else if ("Timestamp" in data) {
         this.updateTimestamp(data.Timestamp.timestamp);
         if (
@@ -517,6 +607,10 @@ export default class TimekeepingController extends BaseController {
     }
     if (!browsing) rows.splice(PAGE_SIZE);
     const unconfirmed = Array.from(this.unconfirmedCaptures.values()).reverse();
+    // An empty page has no selection, even before updateFinished fires.
+    if (!unconfirmed.length && !rows.length) {
+      super.getViewJSONModel(TimekeepingController.HEAT_SEND_MODEL).setProperty("/hasSelection", false);
+    }
     super
       .getViewJSONModel(TimekeepingController.TIMESTRIP_MODEL)
       .setData([
@@ -644,6 +738,7 @@ export default class TimekeepingController extends BaseController {
 
   /** Invalidates socket ownership and detaches callbacks before closing; safe to call more than once. */
   private disconnect() {
+    this.interruptHeatSend();
     this.pageRequest = undefined;
     this.setPageState({ busy: false });
     // Without the WebSocket, the server's Aquarius connection status is unknown.

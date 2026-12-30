@@ -53,4 +53,5 @@ export type TimekeepingCommand =
       };
     }
   | "GetHeatsReadyToStart"
-  | "GetHeatsStarted";
+  | "GetHeatsStarted"
+  | { SendHeat: { heat_nr: number } };

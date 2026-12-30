@@ -129,6 +129,39 @@ impl Timestamp {
         )
     }
 
+    /// Read all saved timestamps for one heat, scoped to its regatta and ordered by time.
+    /// # Arguments
+    /// * `regatta_id` - The regatta owning the heat and timestamps.
+    /// * `heat_nr` - The heat number whose assigned timestamps are requested.
+    /// * `client` - The SQL connection used for this read.
+    /// # Returns
+    /// All matching database-confirmed timestamps, oldest first.
+    /// # Errors
+    /// Returns an error when the database query or row retrieval fails.
+    pub(crate) async fn query_heat(
+        regatta_id: i32,
+        heat_nr: i16,
+        client: &mut TiberiusClient,
+    ) -> Result<Vec<Timestamp>, DbError> {
+        let mut query = Query::new(Self::heat_statement());
+        query.bind(regatta_id);
+        query.bind(heat_nr);
+        let rows = get_rows(query.query(client).await?).await?;
+        Ok(rows.iter().map(Timestamp::from).collect())
+    }
+
+    /// Select a complete heat independently of the displayed timestrip page.
+    /// # Returns
+    /// Parameterized SQL binding the regatta to `@P1` and the heat number to `@P2`.
+    fn heat_statement() -> String {
+        format!(
+            "SELECT {TIMESTAMP}, {SPLIT_NR}, {HEAT_NR}, {BIB} FROM HRV_Timestamp \
+             WHERE {EVENT_ID} = @P1 AND {HEAT_NR} = @P2 \
+               AND EXISTS (SELECT 1 FROM Comp c WHERE c.Comp_Event_ID_FK = @P1 AND c.Comp_Number = @P2) \
+             ORDER BY {TIMESTAMP} ASC"
+        )
+    }
+
     pub(crate) async fn update_heat_by_time(
         regatta_id: i32,
         time: DateTime<Utc>,
@@ -240,11 +273,18 @@ impl Timestamp {
 impl From<&Row> for Timestamp {
     fn from(row: &Row) -> Self {
         let split_nr: u8 = row.get_column(SPLIT_NR);
+        // Aquarius uses TINYINT here; normalize it to the API's i16 without losing SMALLINT support.
+        let bib = row
+            .try_get::<u8, _>(BIB)
+            .ok()
+            .flatten()
+            .map(i16::from)
+            .or_else(|| row.try_get_column(BIB));
         Timestamp {
             time: row.get_column(TIMESTAMP),
             split: Split::from(split_nr),
             heat_nr: row.try_get_column(HEAT_NR),
-            bib: row.try_get_column(BIB),
+            bib,
             persisted: true,
         }
     }
@@ -321,6 +361,22 @@ mod tests {
     }
 
     #[test]
+    fn tinyint_bibs_decode_and_serialize_without_disappearing() {
+        for bib in [None, Some(0_u8), Some(12), Some(u8::MAX)] {
+            let time = DateTime::from_timestamp(0, 0).unwrap();
+            let row = Row::builder()
+                .column(TIMESTAMP, ColumnType::Datetime2, time.naive_utc().into_sql())
+                .column(SPLIT_NR, ColumnType::Int1, SPLIT_FINISH.into_sql())
+                .column(HEAT_NR, ColumnType::Int2, 10_i16.into_sql())
+                .column(BIB, ColumnType::Int1, ColumnData::U8(bib))
+                .build();
+            let timestamp = Timestamp::from(&row);
+            assert_eq!(timestamp.bib(), bib.map(i16::from));
+            assert_eq!(::serde_json::to_value(timestamp).unwrap()[BIB], json!(bib));
+        }
+    }
+
+    #[test]
     fn null_bib_stays_null_in_the_timestamp_payload() {
         let timestamp = Timestamp::from(&timestamp_row(None));
         assert_eq!(timestamp.bib(), None);
@@ -366,5 +422,15 @@ mod tests {
             assert_eq!(sql.contains("AND timestamp < @P3"), has_cursor);
             assert!(!sql.contains("OFFSET"));
         }
+    }
+
+    #[test]
+    fn heat_queries_read_all_rows_only_for_the_requested_regatta_and_heat() {
+        let sql = Timestamp::heat_statement();
+        assert!(sql.contains("WHERE eventId = @P1 AND heatNr = @P2"));
+        assert!(sql.contains("c.Comp_Event_ID_FK = @P1 AND c.Comp_Number = @P2"));
+        assert!(sql.ends_with("ORDER BY timestamp ASC"));
+        assert!(!sql.contains("TOP"));
+        assert!(!sql.contains("OFFSET"));
     }
 }

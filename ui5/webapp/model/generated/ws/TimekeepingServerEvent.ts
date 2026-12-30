@@ -2,20 +2,55 @@
 import type { AquariusHeat } from "../aquarius/AquariusHeat";
 import type { Heat } from "../rest/Heat";
 import type { Timestamp } from "../timekeeping/Timestamp";
+import type { HeatSendErrorCode } from "./HeatSendErrorCode";
 
 /**
  * Events sent from the server to the client to update the UI with timekeeping-related information.
  * Direction: Server -> Client
  */
 export type TimekeepingServerEvent =
-  | { AquariusConnectionStatus: { connected: boolean } }
-  | { AquariusHeats: { heats: Array<AquariusHeat> } }
-  | { TimeStripPage: { request_id: number; time_stamps: Array<Timestamp>; next_before: string | null } }
+  | {
+      AquariusConnectionStatus: {
+        /**
+         * Whether the server is currently connected to Aquarius
+         */
+        connected: boolean;
+      };
+    }
+  | {
+      AquariusHeats: {
+        /**
+         * The list of heats currently open in Aquarius
+         */
+        heats: Array<AquariusHeat>;
+      };
+    }
+  | {
+      TimeStripPage: {
+        /**
+         * The client request ID associated with this page response
+         */
+        request_id: number;
+        time_stamps: Array<Timestamp>;
+        next_before: string | null;
+      };
+    }
   | { TimeStripPageError: { request_id: number; error: string } }
   | { Timestamp: { timestamp: Timestamp } }
   | { TimestampDeleted: { time: string } }
   | { HeatsReadyToStart: { heats: Array<Heat> } }
   | { HeatsStarted: { heats: Array<Heat> } }
+  | { HeatSent: { heat_nr: number; timestamps_sent: number } }
+  | {
+      HeatSendError: {
+        heat_nr: number;
+        /**
+         * Number of successfully written commands, or null when the worker's outcome is unknown.
+         */
+        timestamps_sent: number | null;
+        error: HeatSendErrorCode;
+      };
+    }
   | {
       Error: {
         /**
