@@ -160,7 +160,7 @@
                   </Column>
                   <Column
                     hAlign="Begin"
-                    width="12rem"
+                    width="13rem"
                     importance="Medium"
                     popinDisplay="Inline"
                     visible="{=${raceEntries>/heatsCount}>0}"
