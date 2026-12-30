@@ -9,12 +9,7 @@ repository.workspace = true
 [dependencies]
 # Utils
 futures.workspace = true
-tokio = { workspace = true, features = [
-  "net",
-  "rt-multi-thread",
-  "macros",
-  "time",
-] }
+tokio = { workspace = true, features = ["net", "sync", "time"] }
 tokio-util = { workspace = true, features = ["compat"] }
 serde = { workspace = true, features = ["derive"] }
 ts-rs = { workspace = true, features = ["chrono-impl"] }
@@ -35,7 +30,7 @@ bb8.workspace = true
 stretto = { workspace = true, features = ["tokio"] }
 
 # OpenAPI
-utoipa = { workspace = true, features = ["actix_extras", "chrono", "decimal"] }
+utoipa = { workspace = true, features = ["chrono", "decimal"] }
 
 # Enum and string utils: https://github.com/Peternator7/strum
 strum_macros.workspace = true
@@ -43,11 +38,9 @@ strum_macros.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 tokio = { workspace = true, features = [
-  "net",
   "rt-multi-thread",
   "macros",
   "io-util",
-  "sync",
   "test-util",
 ] }
 tokio-shared-rt = "0"

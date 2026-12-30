@@ -2261,7 +2261,6 @@ dependencies = [
  "thiserror 2.0.27",
  "tokio",
  "tokio-shared-rt",
- "tokio-util",
  "tracing",
  "tracing-subscriber",
  "ts-rs",

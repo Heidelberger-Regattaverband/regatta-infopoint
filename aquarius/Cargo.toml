@@ -11,14 +11,14 @@ repository.workspace = true
 [dependencies]
 db = { path = "../db" }
 encoding_rs = { version = "0.8" }
-chrono = { workspace = true, features = ["serde"] }
+chrono.workspace = true
 serde = { workspace = true, features = ["derive"] }
-ts-rs = { workspace = true, features = ["chrono-impl"] }
+ts-rs.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-tracing-subscriber = { workspace = true, features = ["env-filter"] }
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
