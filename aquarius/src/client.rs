@@ -93,7 +93,7 @@ impl AquariusClient {
             let response = connection.receive_all()?;
             let mut heats = response.parse::<ResponseListOpenHeats>()?;
             for heat in heats.heats.iter_mut() {
-                AquariusClient::read_start_list(connection, heat)?;
+                read_start_list(connection, heat)?;
             }
             Ok(heats.heats)
         })
@@ -205,14 +205,6 @@ impl AquariusClient {
             watchdog.thread().unpark();
             let _ = watchdog.join();
         }
-    }
-
-    fn read_start_list(comm: &mut Connection, heat: &mut Heat) -> Result<(), AquariusErr> {
-        comm.write(&RequestStartList::new(heat.id).to_string())?;
-        let response = comm.receive_all()?;
-        let start_list = response.parse::<ResponseStartList>()?;
-        heat.boats = Some(start_list.boats);
-        Ok(())
     }
 
     /// Runs one command using this client's connection and socket handles.
@@ -345,6 +337,15 @@ fn send_connection_status(sender: &Sender<AquariusEvent>, status: bool) {
     }
 }
 
+/// Receives events from the Aquarius server and processes them.
+/// This function runs in a loop until the shutdown flag is set in the connection state.
+/// # Arguments
+/// * `event_connection` - The connection to receive events from.
+/// * `state` - The connection state containing the shutdown flag and command executor.
+/// * `sender` - The channel sender to communicate events to the application.
+/// # Returns
+/// * `Ok(())` - If the event loop exits without errors.
+/// * `Err(AquariusErr)` - If an error occurs while receiving or processing events.
 fn receive_events(
     mut event_connection: Connection,
     state: &ConnectionState,
@@ -358,7 +359,7 @@ fn receive_events(
                 Ok(mut event) => {
                     if event.opened {
                         // Keep the push socket event-only and serialize queries with callers' commands.
-                        state.execute_command(|command| AquariusClient::read_start_list(command, &mut event.heat))?;
+                        state.execute_command(|command| read_start_list(command, &mut event.heat))?;
                     }
                     sender.send(AquariusEvent::HeatListChanged(event))?;
                 }
@@ -368,6 +369,21 @@ fn receive_events(
             debug!(line = utils::print_whitespaces(&received), "Ignoring:");
         }
     }
+    Ok(())
+}
+
+/// Reads the start list for a given heat from the Aquarius server.
+/// # Arguments
+/// * `comm` - The connection to communicate with the Aquarius server.
+/// * `heat` - The heat for which to read the start list.
+/// # Returns
+/// * `Ok(())` - If the start list is successfully read and updated.
+/// * `Err(AquariusErr)` - If an error occurs while reading the start list.
+fn read_start_list(comm: &mut Connection, heat: &mut Heat) -> Result<(), AquariusErr> {
+    comm.write(&RequestStartList::new(heat.id).to_string())?;
+    let response = comm.receive_all()?;
+    let start_list = response.parse::<ResponseStartList>()?;
+    heat.boats = Some(start_list.boats);
     Ok(())
 }
 
