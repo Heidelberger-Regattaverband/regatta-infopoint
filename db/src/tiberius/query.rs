@@ -15,7 +15,7 @@ use ::tiberius::error::Error as TiberiusError;
 /// Models in query order, or an empty vector when the first result set is empty.
 /// # Errors
 /// Returns an error if reading the query response fails.
-pub async fn get_entities<T, S>(stream: S) -> Result<Vec<T>, DbError>
+pub(crate) async fn get_entities<T, S>(stream: S) -> Result<Vec<T>, DbError>
 where
     T: for<'a> From<&'a Row>,
     S: Stream<Item = Result<QueryItem, TiberiusError>> + Unpin,
@@ -33,7 +33,7 @@ where
 /// # Errors
 /// Returns an error if reading the response fails, or `DbError::NotFound` if
 /// the first result set has no rows, even when later result sets contain rows.
-pub async fn get_entity<T, S>(stream: S) -> Result<T, DbError>
+pub(crate) async fn get_entity<T, S>(stream: S) -> Result<T, DbError>
 where
     T: for<'a> From<&'a Row>,
     S: Stream<Item = Result<QueryItem, TiberiusError>> + Unpin,
@@ -52,7 +52,7 @@ where
 /// The first model, or `None` when the first result set has no rows.
 /// # Errors
 /// Returns an error if reading any part of the query response fails.
-pub async fn try_get_entity<T, S>(stream: S) -> Result<Option<T>, DbError>
+pub(crate) async fn try_get_entity<T, S>(stream: S) -> Result<Option<T>, DbError>
 where
     T: for<'a> From<&'a Row>,
     S: Stream<Item = Result<QueryItem, TiberiusError>> + Unpin,
@@ -77,7 +77,7 @@ where
 /// The accumulated value, unchanged when the first result set is empty.
 /// # Errors
 /// Returns an error if reading any part of the query response fails.
-pub async fn fold_rows<T, S, F>(mut stream: S, mut value: T, mut accumulate: F) -> Result<T, DbError>
+pub(crate) async fn fold_rows<T, S, F>(mut stream: S, mut value: T, mut accumulate: F) -> Result<T, DbError>
 where
     S: Stream<Item = Result<QueryItem, TiberiusError>> + Unpin,
     F: FnMut(&mut T, &Row),
