@@ -1,6 +1,6 @@
-use crate::http::rest_api::ApiError;
-use crate::http::rest_api::INTERNAL_SERVER_ERROR;
-use crate::http::rest_api::PATH;
+use super::ApiError;
+use super::INTERNAL_SERVER_ERROR;
+use super::PATH;
 use ::actix_identity::Identity;
 use ::actix_web::Error;
 use ::actix_web::Responder;

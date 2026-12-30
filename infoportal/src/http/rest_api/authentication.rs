@@ -1,8 +1,8 @@
+use super::ApiError;
+use super::PATH;
 use crate::auth::Credentials;
 use crate::auth::Scope;
 use crate::auth::User;
-use crate::http::rest_api::ApiError;
-use crate::http::rest_api::PATH;
 use ::actix_identity::Identity;
 use ::actix_web::Error;
 use ::actix_web::HttpMessage;

@@ -1,8 +1,8 @@
-use crate::http::rest_api::ApiError;
-use crate::http::rest_api::INTERNAL_SERVER_ERROR;
-use crate::http::rest_api::PATH;
-use crate::http::rest_api::get_user_pool;
-use crate::http::rest_api::require_admin;
+use super::ApiError;
+use super::INTERNAL_SERVER_ERROR;
+use super::PATH;
+use super::get_user_pool;
+use super::require_admin;
 use ::actix_identity::Identity;
 use ::actix_session::Session;
 use ::actix_web::Error;

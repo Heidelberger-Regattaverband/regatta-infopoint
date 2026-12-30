@@ -88,7 +88,7 @@ mod tests {
         let app = test::init_service(
             App::new().service(
                 scope(PATH)
-                    .service(rest_api::get_heats)
+                    .service(rest_api::heat::get_heats)
                     .wrap(IdentityMiddleware::default())
                     .app_data(Data::clone(&app_data)),
             ),

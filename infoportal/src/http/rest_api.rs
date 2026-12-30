@@ -1,6 +1,7 @@
 pub(crate) mod athlete;
 pub(crate) mod authentication;
 pub(crate) mod club;
+pub(crate) mod heat;
 pub(crate) mod misc;
 pub(crate) mod notification;
 pub(crate) mod race;
@@ -22,7 +23,6 @@ use ::actix_web::web::Path;
 use ::actix_web::web::ServiceConfig;
 use ::db::aquarius::Aquarius;
 use ::db::aquarius::model::Filters;
-use ::db::aquarius::model::Heat;
 use ::db::aquarius::model::Regatta;
 use ::db::error::DbError;
 use ::db::tiberius::TiberiusPool;
@@ -108,55 +108,13 @@ async fn get_active_regatta(aquarius: Data<Aquarius>, identity: Option<Identity>
     Ok(Json(regatta))
 }
 
-// Heats Endpoints
-
-#[utoipa::path(
-    description = "Get all heats of a regatta.",
-    context_path = PATH,
-    responses(
-        (status = 200, description = "Heats of regatta", body = Vec<Heat>),
-        (status = 500, description = INTERNAL_SERVER_ERROR)
-    )
-)]
-#[get("/regattas/{regatta_id}/heats")]
-async fn get_heats(
-    regatta_id: Path<i32>,
-    aquarius: Data<Aquarius>,
-    identity: Option<Identity>,
-) -> Result<impl Responder, Error> {
-    let heats = aquarius
-        .get_heats(regatta_id.into_inner(), identity.is_some())
-        .await
-        .map_err(ApiError::from)?;
-    Ok(Json(heats))
-}
-
-#[utoipa::path(
-    description = "Get a specific heat by ID.",
-    context_path = PATH,
-    responses(
-        (status = 200, description = "Heat found", body = Heat),
-        (status = 500, description = INTERNAL_SERVER_ERROR)
-    )
-)]
-#[get("/heats/{id}")]
-async fn get_heat(
-    heat_id: Path<i32>,
-    aquarius: Data<Aquarius>,
-    identity: Option<Identity>,
-) -> Result<impl Responder, Error> {
-    let heat = aquarius
-        .get_heat(heat_id.into_inner(), identity.is_some())
-        .await
-        .map_err(ApiError::from)?;
-    Ok(Json(heat))
-}
-
 /// Register REST endpoints within the shared HTTP API scope.
 pub(crate) fn config(cfg: &mut ServiceConfig) {
     cfg.service(club::get_regatta_club)
         .service(club::get_club_entries)
         .service(club::get_participating_clubs)
+        .service(heat::get_heat)
+        .service(heat::get_heats)
         .service(athlete::get_athlete)
         .service(athlete::get_athlete_entries)
         .service(athlete::get_participating_athletes)
@@ -164,9 +122,7 @@ pub(crate) fn config(cfg: &mut ServiceConfig) {
         .service(race::get_club_conflict_races)
         .service(race::get_race)
         .service(race::get_races)
-        .service(get_heats)
         .service(get_filters)
-        .service(get_heat)
         .service(misc::calculate_scoring)
         .service(misc::get_statistics)
         .service(misc::get_schedule)
