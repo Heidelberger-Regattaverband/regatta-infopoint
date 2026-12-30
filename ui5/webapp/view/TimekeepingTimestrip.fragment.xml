@@ -83,7 +83,7 @@
           <VBox>
             <ComboBox
               value="{timestrip>heat_nr}"
-              enabled="{timestrip>persisted}"
+              enabled="{= %{timestripPage>/connected} === true &amp;&amp; %{timestrip>persisted} === true }"
               visible="{= %{timestrip>split} === 'Start' }"
               items="{path:'heats>/',templateShareable:false}"
               loadItems=".onLoadHeats"
@@ -93,7 +93,7 @@
             </ComboBox>
             <ComboBox
               value="{timestrip>heat_nr}"
-              enabled="{timestrip>persisted}"
+              enabled="{= %{timestripPage>/connected} === true &amp;&amp; %{timestrip>persisted} === true }"
               visible="{= %{timestrip>split} === 'Finish' }"
               items="{path:'startedHeats>/',templateShareable:false}"
               loadItems=".onLoadHeats"

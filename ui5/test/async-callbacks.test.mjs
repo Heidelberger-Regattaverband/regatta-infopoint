@@ -4303,7 +4303,7 @@ test("heat choice loading requests seeded heats for Start and started heats for 
   }
 });
 
-test("Start and Finish heat ComboBoxes bind separate lists with split-specific visibility", () => {
+test("Start and Finish heat ComboBoxes require a connected WebSocket and persisted rows", () => {
   const source = readFileSync(new URL("../webapp/view/TimekeepingTimestrip.fragment.xml", import.meta.url), "utf8");
   const combos = Array.from(source.matchAll(/<ComboBox\b(?:[^>"']|"[^"]*"|'[^']*')*>/g), (match) => match[0]);
   assert.equal(combos.length, 2);
@@ -4320,6 +4320,17 @@ test("Start and Finish heat ComboBoxes bind separate lists with split-specific v
       .replaceAll("%{timestrip>split}", "split");
     for (const actual of ["Start", "Finish"]) {
       assert.equal(vm.runInNewContext(expression, { split: actual }), actual === split);
+    }
+    const enabled = combos[index]
+      .match(/enabled="([^"]+)"/)[1]
+      .slice(2, -1)
+      .replaceAll("&amp;", "&")
+      .replaceAll("%{timestripPage>/connected}", "connected")
+      .replaceAll("%{timestrip>persisted}", "persisted");
+    for (const connected of [undefined, null, false, true]) {
+      for (const persisted of [undefined, null, false, true]) {
+        assert.equal(vm.runInNewContext(enabled, { connected, persisted }), connected === true && persisted === true);
+      }
     }
   }
 });
