@@ -30,7 +30,7 @@
     "@ui5/cli": "^4.1.0",
     "@ui5/linter": "^1.23.10",
     "eslint": "^10.17.0",
-    "eslint-config-prettier": "^10.2.0",
+    "eslint-config-prettier": "^10.3.0",
     "globals": "^17.15.1",
     "onchange": "^7.1.0",
     "prettier": "^3.10.3",
