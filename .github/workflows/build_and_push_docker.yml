@@ -15,10 +15,12 @@ jobs:
         with:
           # Full history so libgit2 in the `built` crate can resolve the commit.
           fetch-depth: 0
+          # Intermediate cached layers include .git. Do not store the checkout
+          # authentication token there, since those layers are exported below.
+          persist-credentials: false
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
-
+      # Buildx uses BuildKit to build the multi-stage Dockerfile and import/export
+      # its cached layers. QEMU is unnecessary for the native amd64 build below.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
@@ -34,6 +36,14 @@ jobs:
           # Build from the workspace so `.git` is present. BuildKit strips it from
           # the default Git context, which leaves the commit hash empty in the build.
           context: .
+          # ubuntu-latest is an amd64 runner, so no CPU emulation is needed.
           platforms: linux/amd64
           push: true
           tags: ofterdinger/regatta-infoportal:latest
+          # A fresh runner has no previous Docker layers. Restore them from the
+          # GitHub Actions cache; the scope keeps this image's cache separate.
+          cache-from: type=gha,scope=regatta-infoportal-amd64
+          # Save layers for the next run. mode=max includes the intermediate
+          # Rust/npm dependency stages, not just the small final runtime image.
+          # Without it, the expensive dependency layers would not be exported.
+          cache-to: type=gha,scope=regatta-infoportal-amd64,mode=max
