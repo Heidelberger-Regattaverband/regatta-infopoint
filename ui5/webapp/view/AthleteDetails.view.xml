@@ -10,7 +10,11 @@
 
     <!-- see: https://sapui5.hana.ondemand.com/#/entity/sap.ui.core.ContainerPadding and
     https://sapui5.hana.ondemand.com/#/topic/c71f6df62dae47ca8284310a6f5fc80a -->
-    <f:DynamicPage toggleHeaderOnTitleClick="false" class="sapUiNoContentPadding">
+    <f:DynamicPage
+      headerExpanded="{:= !%{device>/system/phone} }"
+      toggleHeaderOnTitleClick="true"
+      class="sapUiNoContentPadding"
+    >
       <f:title>
         <f:DynamicPageTitle>
           <f:heading>

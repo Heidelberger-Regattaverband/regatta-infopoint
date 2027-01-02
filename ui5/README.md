@@ -171,8 +171,12 @@ Race and heat lists use `ObjectIdentifier` for the primary label and secondary
 race description. Race, heat, and club entry tables use it for boat/bib labels
 and crews. List descriptions are hidden on phones, but detail-table crews remain
 visible. Heat result cells also use `ObjectIdentifier`, with the result as the
-title and delta as secondary text. Page headings retain their existing layouts.
-Titles are non-clickable; row selection/navigation retains its existing behavior.
+title and delta as secondary text. Detail DynamicPage headers start collapsed on
+phones and expanded on other devices. A one-time binding initializes this state;
+users can expand/collapse the header through the native title interaction without
+changing the device model. Existing headings, actions, and scrolling remain intact.
+Table ObjectIdentifier titles remain non-clickable; row selection/navigation
+retains its existing behavior.
 
 `webapp/css/style.css` reduces UI5's default `0.5rem` title-to-description margin
 to `0.125rem` inside application tables. This override targets the framework's

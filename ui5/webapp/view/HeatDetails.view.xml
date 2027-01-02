@@ -54,7 +54,11 @@
       </headerContent>
 
       <content>
-        <f:DynamicPage toggleHeaderOnTitleClick="false" class="sapUiNoContentPadding">
+        <f:DynamicPage
+          headerExpanded="{:= !%{device>/system/phone} }"
+          toggleHeaderOnTitleClick="true"
+          class="sapUiNoContentPadding"
+        >
           <!-- DynamicPage Title -->
           <f:title>
             <f:DynamicPageTitle>

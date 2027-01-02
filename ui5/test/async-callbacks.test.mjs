@@ -1016,6 +1016,36 @@ test("main table pages put touch-enabled pull-to-refresh first in the page's scr
   }
 });
 
+test("all DynamicPages initialize phone headers collapsed once and allow native expansion", () => {
+  const viewDirectory = new URL("../webapp/view/", import.meta.url);
+  const dynamicPages = [];
+  for (const file of readdirSync(viewDirectory).filter((name) => name.endsWith(".view.xml"))) {
+    const source = readFileSync(new URL(file, viewDirectory), "utf8");
+    const pageTag = source.match(/<f:DynamicPage\b(?:[^>"']|"[^"]*"|'[^']*')*>/)?.[0];
+    if (!pageTag) continue;
+    dynamicPages.push(file);
+    const expression = pageTag.match(/headerExpanded="\{:=\s*([^"]*?)\s*\}"/)?.[1];
+    assert.ok(expression, `${file} uses a one-time expression so user toggles remain independent`);
+    assert.match(expression, /^!%\{device>\/system\/phone\}$/);
+    for (const phone of [true, false]) {
+      assert.equal(
+        vm.runInNewContext(expression.replace("%{device>/system/phone}", "phone"), { phone }),
+        !phone,
+        `${file}: initial header state for phone=${phone}`
+      );
+    }
+    assert.match(pageTag, /toggleHeaderOnTitleClick="true"/, `${file} keeps metadata accessible by expansion`);
+    assert.match(pageTag, /class="sapUiNoContentPadding"/);
+    assert.doesNotMatch(source, /<f:snappedTitleOnMobile\b/, `${file} retains snapped headings and actions`);
+  }
+  assert.deepEqual(dynamicPages.sort(), [
+    "AthleteDetails.view.xml",
+    "ClubDetails.view.xml",
+    "HeatDetails.view.xml",
+    "RaceDetails.view.xml"
+  ]);
+});
+
 test("detail views put touch-enabled pull-to-refresh before their tables inside the DynamicPage's scrolling content", () => {
   for (const [name] of pullRefreshDetails) {
     const source = readFileSync(new URL(`../webapp/view/${name}.view.xml`, import.meta.url), "utf8");
