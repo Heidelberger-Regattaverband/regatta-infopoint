@@ -522,7 +522,7 @@ export default class Formatter {
    */
   static roundLabel(roundCode?: Heat["roundCode"]): string | undefined {
     const key = ROUND_LABELS.get(roundCode ?? "");
-    return key === undefined ? undefined : Formatter.i18n(key);
+    return !key ? undefined : Formatter.i18n(key);
   }
 
   // -----------------
@@ -581,7 +581,7 @@ export default class Formatter {
    */
   private static weekdayLabel(weekday: number): string {
     const key = WEEKDAY_LABELS.get(weekday === 7 ? 0 : weekday);
-    return key === undefined ? "" : Formatter.i18n(key);
+    return !key ? "" : Formatter.i18n(key);
   }
 
   /**

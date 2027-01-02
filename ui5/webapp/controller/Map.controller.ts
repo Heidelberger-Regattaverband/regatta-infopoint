@@ -61,7 +61,7 @@ export default class MapController extends BaseController {
    */
   private onRouteMatched(event: Route$MatchedEvent): void {
     const args = event.getParameters().arguments as { clubId?: string } | undefined;
-    const clubId = args?.clubId === undefined ? undefined : Number(args.clubId);
+    const clubId = !args?.clubId ? undefined : Number(args.clubId);
     this.selectedClubId = Number.isInteger(clubId) ? clubId : undefined;
     this.updateMapViewport();
     void this.loadModel().catch((err: unknown) => {

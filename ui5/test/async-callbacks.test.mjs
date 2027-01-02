@@ -1464,6 +1464,24 @@ test("map renders fixed regatta locations even when the first club request fails
   assert.equal(leafletState.maps.length, 1);
 });
 
+test("map route focus treats an empty club ID as absent and preserves the string zero", async () => {
+  const { controller } = mapFixture();
+  controller.loadModel = async () => {};
+  for (const [clubId, expected] of [
+    [undefined, undefined],
+    ["", undefined],
+    ["0", 0],
+    ["7", 7],
+    ["invalid", undefined]
+  ]) {
+    controller.onRouteMatched({ getParameters: () => ({ arguments: { clubId } }) });
+    assert.equal(controller.selectedClubId, expected);
+  }
+  controller.onRouteMatched({ getParameters: () => ({}) });
+  assert.equal(controller.selectedClubId, undefined);
+  await setImmediate();
+});
+
 test("map renders fixed locations when active-regatta lookup fails", async () => {
   const { controller, match } = mapFixture();
   controller.component.getActiveRegatta = () => Promise.reject(new Error("Synthetic regatta failure"));
@@ -1789,7 +1807,7 @@ test("statistics and monitoring retain localized group headers and share their r
     for (const [index, title] of titles.entries()) {
       assert.equal(controller.getGroupHeader({ key: String(index + 1) }).getTitle(), title);
     }
-    for (const group of [undefined, null, { key: "unknown" }, { key: "constructor" }, { key: 1 }]) {
+    for (const group of [undefined, null, { key: "" }, { key: "unknown" }, { key: "constructor" }, { key: 1 }]) {
       assert.equal(controller.getGroupHeader(group).getTitle(), "");
     }
     assert.equal(controller.getGroup({ getProperty: (name) => (name === "group" ? "2" : undefined) }), "2");
@@ -2402,13 +2420,26 @@ test("notification dialog mode follows only its optional ID, including zero, and
 test("notification title validation remains effective in both Add and Edit modes", () => {
   const { controller, writes } = notificationDialogFixture();
   controller.onAddNotification();
-  controller.onSaveNotification();
+  for (const title of [undefined, null, "", "   ", "\t\n"]) {
+    controller.dialogModel.setData({ ...controller.dialogModel.getData(), title });
+    controller.onSaveNotification();
+  }
   controller.onEditNotification({
     getSource: () => ({ getBindingContext: () => ({ getObject: () => ({ id: 7, title: "   ", priority: 0 }) }) })
   });
   controller.onSaveNotification();
   assert.equal(writes.length, 0);
   assert.equal(controller.currentNotificationId, 7, "validation does not discard edit identity");
+});
+
+test("notification text payloads distinguish omitted, null, empty, and nonempty strings", () => {
+  const controller = new (loadController("Notifications"))();
+  const fields = { title: "Update", priority: "2", visible: true };
+  for (const text of [undefined, null, "", "Body"]) {
+    const payload = controller.notificationPayload({ ...fields, text });
+    assert.equal(Object.hasOwn(payload, "text"), text !== undefined);
+    assert.equal(payload.text, text);
+  }
 });
 
 test("typed notification writes preserve numeric/string priorities, nullable text, and visibility-only payloads", async () => {
@@ -3780,6 +3811,7 @@ test("browser storage failures are visible without preventing capture or claimin
 
 test("invalid browser buffers are reported and are not overwritten by later captures", () => {
   for (const raw of [
+    "",
     "invalid JSON",
     "{}",
     "[null]",

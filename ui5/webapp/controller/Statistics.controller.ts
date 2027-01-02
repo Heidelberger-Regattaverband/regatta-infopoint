@@ -158,7 +158,7 @@ export default class StatisticsController extends BaseController {
   getGroupHeader(group: TableGroup | null | undefined): GroupHeaderListItem {
     const key = GROUP_TITLES.get(group?.key ?? "");
     return new GroupHeaderListItem({
-      title: key === undefined ? "" : this.i18n(key)
+      title: !key ? "" : this.i18n(key)
     });
   }
 

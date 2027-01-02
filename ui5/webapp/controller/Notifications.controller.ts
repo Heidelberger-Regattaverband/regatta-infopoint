@@ -162,7 +162,7 @@ export default class NotificationsController extends BaseController {
     const dialogData = this.dialogModel.getData() as NotificationDraft;
 
     // Validation
-    if (!dialogData.title || dialogData.title.trim() === "") {
+    if (!dialogData.title?.trim()) {
       super.showErrorMessageToast(super.i18n("notifications.validation.titleRequired"));
       return;
     }
